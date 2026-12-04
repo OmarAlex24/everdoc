@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import type { ResolvedConfig } from "@groundtruth/sdk";
 import picomatch from "picomatch";
-import { git, gitAsync, isGitRepo, listTree, readBlobs, type TreeEntry } from "./git.js";
+import { blobSizes, git, gitAsync, isGitRepo, listTree, missingObjects, readBlobs, type TreeEntry } from "./git.js";
 import type { RepoSource } from "./resolve.js";
 
 /** Files above this size are never analyzed. */
@@ -94,8 +94,17 @@ export interface MaterializeOptions {
  * A marker file records the commit and file selection so unchanged trees are reused.
  */
 export async function materialize(options: MaterializeOptions): Promise<ChannelTree> {
+  const remote = options.source.kind === "remote";
   const repoDir = options.source.kind === "local" ? resolve(options.source.path) : await ensureMirror(options.source.url, options.workDir, options.commit);
-  const entries = listTree(repoDir, options.commit);
+  // The blobless mirror has no blob sizes: select by path first (sizes read as 0), fetch those
+  // candidates in one request, then apply the selection again with their real sizes.
+  const entries = listTree(repoDir, options.commit, { sizes: !remote });
+  if (remote) {
+    const candidates = entries.filter(options.select);
+    prefetchBlobs(repoDir, options.commit, candidates.map((entry) => entry.sha));
+    const sizes = blobSizes(repoDir, candidates.map((entry) => entry.sha));
+    for (const entry of candidates) entry.size = sizes.get(entry.sha) ?? 0;
+  }
   const selected = entries.filter(options.select);
   const treeDir = resolve(options.workDir, "src", options.channel);
   const marker = join(treeDir, ".grt-tree");
@@ -110,7 +119,6 @@ export async function materialize(options: MaterializeOptions): Promise<ChannelT
 
   rmSync(treeDir, { recursive: true, force: true });
   mkdirSync(treeDir, { recursive: true });
-  if (options.source.kind === "remote") await prefetchBlobs(repoDir, selected.map((entry) => entry.sha));
   const blobs = await readBlobs(repoDir, selected.map((entry) => entry.sha));
   const dirs = new Set<string>();
   for (const entry of selected) {
@@ -141,13 +149,14 @@ async function ensureMirror(url: string, workDir: string, commit: string): Promi
   return mirror;
 }
 
-async function prefetchBlobs(mirror: string, shas: readonly string[]): Promise<void> {
-  const missing = git(mirror, ["cat-file", "--batch-check"], { input: shas.join("\n") + "\n" })
-    .split("\n")
-    .filter((line) => line.endsWith(" missing"))
-    .map((line) => line.split(" ")[0] as string);
+/** Fetches the blobs of `commit` among `shas` that the mirror lacks, in one request. */
+function prefetchBlobs(mirror: string, commit: string, shas: readonly string[]): void {
+  // Probing with `cat-file --batch-check` would lazily fetch each missing blob on its own.
+  const absent = missingObjects(mirror, commit);
+  const missing = [...new Set(shas)].filter((sha) => absent.has(sha));
   if (missing.length === 0) return;
-  git(mirror, ["fetch", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", "--stdin", "origin"], {
+  // `noop` negotiation (as git's own lazy fetch uses): "have" commits would let the server skip blobs.
+  git(mirror, ["-c", "fetch.negotiationAlgorithm=noop", "fetch", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", "--stdin", "origin"], {
     input: missing.join("\n") + "\n",
   });
 }

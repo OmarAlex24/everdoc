@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 
 /**
  * Environment for every git invocation: never take optional locks (so reads
@@ -61,12 +62,17 @@ export interface TreeEntry {
   path: string;
   /** Git blob SHA: a free, content-addressed hash of the file. */
   sha: string;
+  /** Size in bytes; 0 when listed without sizes. */
   size: number;
 }
 
-/** Every blob of `commit` (`git ls-tree -r -l`), sorted by path. Submodules are skipped. */
-export function listTree(repo: string, commit: string): TreeEntry[] {
-  const out = git(repo, ["ls-tree", "-r", "-l", "-z", "--full-tree", commit]);
+/**
+ * Every blob of `commit` (`git ls-tree -r [-l]`), sorted by path. Submodules are skipped.
+ * Pass `sizes: false` in a partial clone: reading sizes there lazily fetches every missing
+ * blob in its own request.
+ */
+export function listTree(repo: string, commit: string, options: { sizes?: boolean } = {}): TreeEntry[] {
+  const out = git(repo, ["ls-tree", "-r", ...(options.sizes === false ? [] : ["-l"]), "-z", "--full-tree", commit]);
   const entries: TreeEntry[] = [];
   for (const record of out.split("\0")) {
     if (record === "") continue;
@@ -76,6 +82,24 @@ export function listTree(repo: string, commit: string): TreeEntry[] {
     entries.push({ path: record.slice(tab + 1), sha, size: Number(size) || 0 });
   }
   return entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** Objects of `commit` (its tree, recursively) missing from a partial clone. Never fetches. */
+export function missingObjects(repo: string, commit: string): Set<string> {
+  const out = git(repo, ["rev-list", "--objects", "--no-walk", "--missing=print", commit]);
+  return new Set(out.split("\n").filter((line) => line.startsWith("?")).map((line) => line.slice(1)));
+}
+
+/** Sizes of blobs present in `repo`, from one `git cat-file --batch-check` process. */
+export function blobSizes(repo: string, shas: readonly string[]): Map<string, number> {
+  const sizes = new Map<string, number>();
+  if (shas.length === 0) return sizes;
+  const out = git(repo, ["cat-file", "--batch-check=%(objectname) %(objectsize)"], { input: [...new Set(shas)].join("\n") + "\n" });
+  for (const line of out.split("\n")) {
+    const [sha, size] = line.split(" ");
+    if (sha && size && size !== "missing") sizes.set(sha, Number(size));
+  }
+  return sizes;
 }
 
 /**
@@ -189,5 +213,6 @@ export function commitDate(repo: string, commit: string): string {
 
 /** True when `path` is a git repository (bare or not). */
 export function isGitRepo(path: string): boolean {
-  return git(path, ["rev-parse", "--git-dir"], { allowFailure: true }).trim() !== "";
+  // A missing directory cannot be a cwd: spawning git there throws ENOENT instead of failing.
+  return existsSync(path) && git(path, ["rev-parse", "--git-dir"], { allowFailure: true }).trim() !== "";
 }

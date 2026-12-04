@@ -1,5 +1,10 @@
 import { makeEntityId, type GraphEdge, type Workspace } from "@groundtruth/ir";
 import { compileSinkPattern, defineExtractor, foldCandidates, matchCallee, staticString, type StaticValue } from "@groundtruth/sdk";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   ModuleResolver,
@@ -9,7 +14,11 @@ import {
   channelTags,
   defaultExclusion,
   detectFamilies,
+  isGitRepo,
+  listTree,
   matchSinks,
+  materialize,
+  missingObjects,
   parseConventional,
   parseMarkdown,
   registerMemberSinks,
@@ -155,6 +164,47 @@ describe("channels and history", () => {
     expect(channelTags(tags, /^v\d+\.\d+\.\d+$/).map((tag) => tag.name)).toEqual(["v1.10.0", "v1.9.0"]);
     expect(channelTags(tags, /nightly/)[0]?.name).toBe("v0.1.14-nightly.20261204.5719");
     expect(compareVersions("v2.0.0", "v10.0.0")).toBe(-1);
+  });
+
+  it("treats a missing directory as not a git repository (fresh remote mirror)", () => {
+    expect(isGitRepo("/nonexistent/groundtruth/git/mirror.git")).toBe(false);
+  });
+
+  it("materializes a remote source through a fresh blobless mirror, fetching only selected blobs", async () => {
+    const root = mkdtempSync(join(tmpdir(), "grt-remote-"));
+    try {
+      const upstream = join(root, "upstream");
+      const run = (...args: string[]) => execFileSync("git", args, { cwd: upstream, encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", HOME: root } });
+      mkdirSync(join(upstream, "src"), { recursive: true });
+      writeFileSync(join(upstream, "src/a.ts"), "export const a = 1;\n");
+      writeFileSync(join(upstream, "src/big.ts"), `export const big = "${"x".repeat(4096)}";\n`);
+      writeFileSync(join(upstream, "logo.svg"), "<svg/>\n");
+      run("init", "-q", "-b", "main");
+      run("config", "uploadpack.allowFilter", "true");
+      run("config", "uploadpack.allowAnySHA1InWant", "true");
+      run("add", "-A");
+      run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
+      const commit = run("rev-parse", "HEAD").trim();
+      const blob = (path: string) => run("rev-parse", `HEAD:${path}`).trim();
+
+      const tree = await materialize({
+        source: { kind: "remote", url: pathToFileURL(upstream).href },
+        workDir: join(root, ".gt"),
+        channel: "main",
+        commit,
+        select: (entry) => entry.path.endsWith(".ts") && entry.size <= 1024,
+      });
+      expect(readFileSync(join(tree.treeDir, "src/a.ts"), "utf8")).toBe("export const a = 1;\n");
+      expect(existsSync(join(tree.treeDir, "src/big.ts"))).toBe(false);
+      expect(tree.entries.find((entry) => entry.path === "src/a.ts")?.size).toBe(20);
+      // Unselected and oversized-but-candidate blobs: only the candidates were fetched, in one batch.
+      const missing = missingObjects(tree.repoDir, commit);
+      expect(missing.has(blob("logo.svg"))).toBe(true);
+      expect(missing.has(blob("src/a.ts"))).toBe(false);
+      expect(listTree(tree.repoDir, commit, { sizes: false }).map((entry) => entry.path)).toEqual(["logo.svg", "src/a.ts", "src/big.ts"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("parses conventional commits", () => {
