@@ -1,0 +1,11 @@
+---
+import { DIFF_GLYPHS, type DiffMark } from "../lib/protocol.js";
+interface Props {
+  mark: DiffMark;
+  title?: string;
+}
+const { mark, title } = Astro.props;
+const labels: Record<DiffMark, string> = { added: "Added", breaking: "Breaking change", changed: "Changed", removed: "Removed" };
+---
+
+<span class={`dmark dmark-${mark}`} title={title ?? labels[mark]} aria-label={title ?? labels[mark]}>{DIFF_GLYPHS[mark]}</span>

@@ -1,0 +1,59 @@
+{
+  "name": "@groundtruth/site",
+  "version": "0.1.0",
+  "description": "Static Astro documentation site for Groundtruth snapshots: architecture maps, step-through flows, references, guides, and channel diffs",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OmarAlex24/groundtruth.git",
+    "directory": "packages/site"
+  },
+  "exports": {
+    ".": {
+      "@groundtruth/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "astro.config.mjs",
+    "dist",
+    "public",
+    "src"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/bundle-worker.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --root ../.. packages/site",
+    "clean": "rm -rf dist .astro"
+  },
+  "dependencies": {
+    "@astrojs/react": "^7.1.9",
+    "@fontsource-variable/archivo": "^5.3.0",
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@groundtruth/ir": "workspace:^",
+    "@groundtruth/llms": "workspace:^",
+    "@groundtruth/mcp": "workspace:^",
+    "@tailwindcss/vite": "^4.3.5",
+    "@xyflow/react": "^13.0.3",
+    "astro": "^7.4.14",
+    "cmdk": "^1.1.1",
+    "marked": "^18.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "shiki": "^4.6.0",
+    "tailwindcss": "^4.3.5"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2"
+  }
+}

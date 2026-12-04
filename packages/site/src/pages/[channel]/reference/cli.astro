@@ -1,0 +1,43 @@
+---
+import type { CliCommandEntity } from "@groundtruth/ir";
+import EntityGroups from "../../../components/EntityGroups.astro";
+import Layout from "../../../components/Layout.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import { groupBy } from "../../../lib/grouping.js";
+import { channelPaths, ctxFor, routeFor } from "../../../lib/page.js";
+
+export function getStaticPaths() {
+  return channelPaths("cli");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const md = routeFor(`${channel}/reference/cli`)?.md;
+const commands = ctx.snapshot.entities.filter((entity): entity is CliCommandEntity => entity.kind === "cli-command");
+const groups = groupBy(commands, (entity) => (entity as CliCommandEntity).command[0] ?? entity.name, (_title, list) => `${list.length} command${list.length === 1 ? "" : "s"}`).map((group) => ({ ...group, entities: [...group.entities].sort((a, b) => ((a as CliCommandEntity).command.join(" ") < (b as CliCommandEntity).command.join(" ") ? -1 : 1)) }));
+const flags = commands.reduce((sum, command) => sum + command.flags.length, 0);
+---
+
+<Layout title="CLI" channel={channel} sub="reference/cli" {...(md ? { md } : {})}>
+  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Reference", href: ctx.url("reference") }, { label: "CLI" }]} title="CLI" lede={`${commands.length} commands across ${groups.length} programs, ${flags} flags in total.`} {...(md ? { md } : {})} />
+  <section class="panel gt-cli-tree">
+    <div class="panel-head"><span>Command tree</span><span class="faint">{commands.length}</span></div>
+    <div class="panel-body gt-tree-cols">
+      {
+        groups.map((group) => (
+          <ul class="gt-tree">
+            {group.entities.map((entity) => {
+              const command = (entity as CliCommandEntity).command;
+              return (
+                <li style={`--depth:${Math.max(0, command.length - 1)}`}>
+                  <a class="mono" href={ctx.entityHref(entity.id)}>{command[command.length - 1]}</a>
+                  {(entity as CliCommandEntity).flags.length > 0 ? <span class="faint"> {(entity as CliCommandEntity).flags.length} flag{(entity as CliCommandEntity).flags.length === 1 ? "" : "s"}</span> : null}
+                </li>
+              );
+            })}
+          </ul>
+        ))
+      }
+    </div>
+  </section>
+  <EntityGroups ctx={ctx} groups={groups} toc={false} />
+</Layout>

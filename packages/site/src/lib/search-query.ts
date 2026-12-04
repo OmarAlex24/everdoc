@@ -1,0 +1,78 @@
+/**
+ * Client-safe palette search over a prebuilt {@link SearchIndex}: no snapshot imports, so
+ * the command palette island stays small.
+ */
+import type { SearchItem } from "./types.js";
+
+/** Kind prefixes understood by the command palette (`rpc thread`, `env port`, ...). */
+export const SEARCH_PREFIXES: Record<string, { label: string; t?: SearchItem["t"]; kinds?: string[] }> = {
+  rpc: { label: "RPC methods", kinds: ["rpc"] },
+  env: { label: "Environment variables", kinds: ["env-var"] },
+  cli: { label: "CLI commands", kinds: ["cli-command"] },
+  mcp: { label: "MCP tools, resources, prompts", kinds: ["mcp-tool", "mcp-resource", "mcp-prompt"] },
+  ipc: { label: "IPC channels", kinds: ["ipc-channel"] },
+  http: { label: "HTTP routes", kinds: ["http-route"] },
+  route: { label: "UI routes", kinds: ["route"] },
+  schema: { label: "Schemas", kinds: ["schema"] },
+  event: { label: "Events", kinds: ["event"] },
+  proc: { label: "Processes", kinds: ["external-process"] },
+  flow: { label: "Flows", t: "f" },
+  doc: { label: "Guides", t: "d" },
+  ws: { label: "Workspaces", t: "w" },
+};
+
+export interface ParsedQuery {
+  prefix?: string;
+  text: string;
+}
+
+export function parseQuery(query: string): ParsedQuery {
+  const match = /^([a-z]+)\s+(.*)$/i.exec(query.trimStart());
+  if (match && SEARCH_PREFIXES[(match[1] as string).toLowerCase()]) return { prefix: (match[1] as string).toLowerCase(), text: (match[2] as string).trim() };
+  const bare = query.trim().toLowerCase();
+  if (SEARCH_PREFIXES[bare] && query.endsWith(" ")) return { prefix: bare, text: "" };
+  return { text: query.trim() };
+}
+
+const TYPE_BOOST: Record<SearchItem["t"], number> = { p: 6, w: 5, f: 2, d: 3, e: 4 };
+
+function words(text: string): string[] {
+  return text
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+/**
+ * Ranks index items for a palette query: exact and prefix matches on the name first,
+ * then substring, then every query word matching a word of the name or detail.
+ */
+export function searchItems(items: readonly SearchItem[], query: string, limit = 50): SearchItem[] {
+  const { prefix, text } = parseQuery(query);
+  const filter = prefix ? SEARCH_PREFIXES[prefix] : undefined;
+  const pool = filter ? items.filter((item) => (filter.t ? item.t === filter.t : item.t === "e" && (filter.kinds ?? []).includes(item.k))) : items;
+  const needle = text.toLowerCase();
+  if (needle === "") return pool.slice(0, limit);
+  const queryWords = words(text);
+  const scored: Array<{ item: SearchItem; score: number }> = [];
+  for (const item of pool) {
+    const name = item.n.toLowerCase();
+    let score = 0;
+    if (name === needle) score = 1000;
+    else if (name.startsWith(needle)) score = 700 - Math.min(200, name.length);
+    else {
+      const at = name.indexOf(needle);
+      if (at >= 0) score = 500 - Math.min(200, at * 4 + name.length);
+      else if (queryWords.length > 0) {
+        const haystack = words(`${item.n} ${item.d ?? ""}`);
+        const all = queryWords.every((word) => haystack.some((candidate) => candidate.startsWith(word)));
+        if (all) score = 200 - Math.min(150, item.n.length);
+        else if ((item.d ?? "").toLowerCase().includes(needle)) score = 80;
+      }
+    }
+    if (score > 0) scored.push({ item, score: score + TYPE_BOOST[item.t] });
+  }
+  scored.sort((a, b) => b.score - a.score || (a.item.n < b.item.n ? -1 : 1));
+  return scored.slice(0, limit).map((entry) => entry.item);
+}

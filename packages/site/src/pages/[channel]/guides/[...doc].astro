@@ -1,0 +1,92 @@
+---
+import Layout from "../../../components/Layout.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import { readSourceFile } from "../../../lib/data.js";
+import { renderDoc } from "../../../lib/markdown.js";
+import { ctxFor, formatDate, paramPaths, routeFor } from "../../../lib/page.js";
+
+export function getStaticPaths() {
+  return paramPaths("guide", "doc");
+}
+const { channel, doc: docParam } = Astro.params as { channel: string; doc: string };
+const ctx = ctxFor(channel);
+const doc = ctx.snapshot.docs.find((candidate) => ctx.docSlugs.get(candidate.id) === docParam);
+if (!doc) throw new Error(`Unknown doc ${docParam}`);
+const md = routeFor(`${channel}/guides/${docParam}`)?.md;
+const source = readSourceFile(ctx.data, channel, doc.path);
+const rendered = source ? await renderDoc(ctx, doc.path, source) : undefined;
+const status = doc.status ?? "fresh";
+const broken = doc.links.filter((link) => link.broken);
+const resolvedMentions = doc.mentions.filter((mention) => ctx.entities.has(mention.entity));
+const staleDrift = doc.drift.filter((drift) => drift.kind !== "broken-link");
+const changedMentions = resolvedMentions.filter((mention) => ctx.changes.has(mention.entity));
+const permalink = ctx.permalink({ path: doc.path });
+const headline = status === "broken" ? `Broken · ${broken.length} broken link${broken.length === 1 ? "" : "s"}` : status === "stale" ? `Stale · ${staleDrift.length} changed symbol${staleDrift.length === 1 ? "" : "s"}` : "Fresh";
+const toc = doc.headings.filter((heading) => heading.depth >= 2 && heading.depth <= 3).slice(0, 40);
+const uniqueMentions = [...new Map(resolvedMentions.map((mention) => [mention.entity, mention])).values()];
+---
+
+<Layout title={doc.title} channel={channel} sub={`guides/${docParam}`} {...(md ? { md } : {})}>
+  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Guides", href: ctx.url("guides") }, { label: doc.path }]} title={doc.title} {...(md ? { md } : {})} {...(permalink ? { source: { label: doc.path, href: permalink } } : {})} />
+  <section class="drift" data-status={status}>
+    <div class="gt-drift-head">
+      <strong>{headline}</strong>
+      <span class="faint">{doc.updatedAt ? `last edited ${formatDate(doc.updatedAt)}` : ""} · {resolvedMentions.length} code mention{resolvedMentions.length === 1 ? "" : "s"} resolved{changedMentions.length > 0 ? ` · ${changedMentions.length} changed since ${ctx.headDiff?.base.channel}` : ""}</span>
+    </div>
+    {
+      broken.length > 0 ? (
+        <ul class="gt-plain-list">
+          {broken.map((link) => (
+            <li><span class="dmark dmark-breaking">!</span> <code>{link.target}</code>{link.text ? <span class="faint"> “{link.text}”</span> : null}{link.line ? <span class="faint"> · line {link.line}</span> : null}</li>
+          ))}
+        </ul>
+      ) : null
+    }
+    {
+      staleDrift.length > 0 ? (
+        <ul class="gt-plain-list">
+          {staleDrift.slice(0, 12).map((drift) => (
+            <li>
+              <span class="dmark dmark-changed">~</span> {drift.entity && ctx.entityHref(drift.entity) ? <a class="link" href={ctx.entityHref(drift.entity)}>{drift.message}</a> : drift.message}
+              {drift.line ? <span class="faint"> · line {drift.line}</span> : null}
+            </li>
+          ))}
+          {staleDrift.length > 12 ? <li class="faint">+{staleDrift.length - 12} more</li> : null}
+        </ul>
+      ) : null
+    }
+    {
+      uniqueMentions.length > 0 ? (
+        <details>
+          <summary class="faint">Resolved mentions ({uniqueMentions.length})</summary>
+          <div class="gt-chip-list gt-mentions">
+            {uniqueMentions.slice(0, 80).map((mention) => <a class="chip mono" href={ctx.entityHref(mention.entity)}>{ctx.entities.get(mention.entity)?.name ?? mention.text}</a>)}
+          </div>
+        </details>
+      ) : null
+    }
+  </section>
+  {
+    rendered ? (
+      <div class="gt-guide-layout">
+        <article class="prose gt-guide" set:html={rendered.html} />
+        {toc.length > 2 ? (
+          <aside class="gt-guide-toc" aria-label="On this page">
+            <div class="nav-title">On this page</div>
+            {toc.map((heading) => (
+              <a href={`#${heading.slug}`} style={`padding-left:${(heading.depth - 2) * 12 + 8}px`}>{heading.text}</a>
+            ))}
+          </aside>
+        ) : null}
+      </div>
+    ) : (
+      <div class="panel panel-body">
+        <p class="muted">The document body is not bundled in this build. Read it at the source:</p>
+        {permalink ? <p><a class="link" href={permalink}>{doc.path}</a></p> : null}
+        <ul class="gt-plain-list">
+          {doc.headings.map((heading) => <li style={`padding-left:${(heading.depth - 1) * 14}px`}>{heading.text}</li>)}
+        </ul>
+      </div>
+    )
+  }
+</Layout>

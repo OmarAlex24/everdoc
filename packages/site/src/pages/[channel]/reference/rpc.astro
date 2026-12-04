@@ -1,0 +1,75 @@
+---
+import type { RpcEntity } from "@groundtruth/ir";
+import { rpcNamespace } from "@groundtruth/llms";
+import Layout from "../../../components/Layout.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import { changeMark } from "../../../lib/diff.js";
+import { channelPaths, ctxFor, routeFor } from "../../../lib/page.js";
+import { DIFF_GLYPHS } from "../../../lib/protocol.js";
+
+export function getStaticPaths() {
+  return channelPaths("rpc");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const md = routeFor(`${channel}/reference/rpc`)?.md;
+const namespaces = [...ctx.plan.rpcNamespaces].map(([key, list]) => {
+  const rpcs = list as RpcEntity[];
+  const marks = rpcs.map((rpc) => ctx.changes.get(rpc.id)).filter((change) => !!change);
+  return { key, label: rpcs[0] ? rpcNamespace(rpcs[0]) : key, rpcs, streams: rpcs.filter((rpc) => rpc.stream).length, transports: [...new Set(rpcs.map((rpc) => rpc.transport).filter(Boolean))], marks };
+});
+const total = namespaces.reduce((sum, ns) => sum + ns.rpcs.length, 0);
+const big = namespaces.filter((ns) => ns.rpcs.length > 1).sort((a, b) => b.rpcs.length - a.rpcs.length || (a.label < b.label ? -1 : 1));
+const single = namespaces.filter((ns) => ns.rpcs.length === 1);
+---
+
+<Layout title="RPC" channel={channel} sub="reference/rpc" {...(md ? { md } : {})}>
+  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Reference", href: ctx.url("reference") }, { label: "RPC" }]} title="RPC" lede={`${total} methods in ${namespaces.length} namespaces. Each method page shows input, output, and error shapes plus where it is defined, handled, and called.`} {...(md ? { md } : {})} />
+  <div class="gt-ns-grid">
+    {
+      big.map((ns) => (
+        <a class="gt-ns-card" href={ctx.url(`reference/rpc/${ns.key}`)}>
+          <div class="gt-ns-head">
+            <span class="mono gt-ns-name">{ns.label}</span>
+            <span class="gt-ns-count">{ns.rpcs.length}</span>
+          </div>
+          <div class="gt-ns-methods mono">
+            {ns.rpcs.slice(0, 6).map((rpc) => <span>{rpc.method.slice(ns.label.length + 1) || rpc.method}</span>)}
+            {ns.rpcs.length > 6 ? <span class="faint">+{ns.rpcs.length - 6}</span> : null}
+          </div>
+          <div class="gt-ns-foot faint">
+            {ns.streams > 0 ? <span>{ns.streams} streaming</span> : null}
+            {ns.transports.length > 0 ? <span>{ns.transports.join(", ")}</span> : null}
+            {ns.marks.length > 0 ? <span class="gt-ns-marks">{ns.marks.slice(0, 8).map((change) => <span class={`dmark dmark-${changeMark(change)}`}>{DIFF_GLYPHS[changeMark(change)]}</span>)}</span> : null}
+          </div>
+        </a>
+      ))
+    }
+  </div>
+  {
+    single.length > 0 ? (
+      <>
+        <h2 class="section-title">Top-level methods <small>{single.length} namespaces with a single method</small></h2>
+        <div class="table-wrap">
+          <table class="data">
+            <thead><tr><th>Method</th><th>Kind</th><th>Workspace</th><th></th></tr></thead>
+            <tbody>
+              {single.map((ns) => {
+                const rpc = ns.rpcs[0] as RpcEntity;
+                const change = ctx.changes.get(rpc.id);
+                return (
+                  <tr>
+                    <td><a class="mono link" href={ctx.entityHref(rpc.id)}>{rpc.method}</a></td>
+                    <td class="muted">{rpc.stream ? "stream" : "request"}</td>
+                    <td class="muted">{ctx.shortName(rpc.workspace) ?? ""}</td>
+                    <td>{change ? <span class={`dmark dmark-${changeMark(change)}`}>{DIFF_GLYPHS[changeMark(change)]}</span> : null}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </>
+    ) : null
+  }
+</Layout>

@@ -1,0 +1,28 @@
+---
+import Layout from "../../components/Layout.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import FlowExplorer from "../../islands/FlowExplorer.tsx";
+import { flowList } from "../../lib/flows.js";
+import { channelPaths, ctxFor, routeFor } from "../../lib/page.js";
+
+export function getStaticPaths() {
+  return channelPaths("flows");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const md = routeFor(`${channel}/flows`)?.md;
+const flows = flowList(ctx);
+const complete = flows.filter((flow) => flow.completeness === "complete").length;
+const pct = flows.length ? Math.round((complete / flows.length) * 100) : 0;
+---
+
+<Layout title="Flows" channel={channel} sub="flows" {...(md ? { md } : {})}>
+  <PageHeader
+    ctx={ctx}
+    crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Flows" }]}
+    title="Flows"
+    lede={`${flows.length} execution paths traced from their trigger (CLI command, RPC, HTTP route, IPC channel, MCP tool) through every statically resolvable hop. ${complete} (${pct}%) resolve end to end; the rest stop at a dynamic dispatch, marked partial. Key flows are pinned first, then ranked by score; the top ${ctx.plan.flowPages.size} have a step-through page and the rest open inline.`}
+    {...(md ? { md } : {})}
+  />
+  <FlowExplorer client:load flows={flows} dataUrl={ctx.url("flows.json")} />
+</Layout>

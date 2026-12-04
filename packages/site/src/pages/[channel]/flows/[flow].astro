@@ -1,0 +1,69 @@
+---
+import { rankFlows } from "@groundtruth/llms";
+import Layout from "../../../components/Layout.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import Src from "../../../components/Src.astro";
+import FlowSequenceViewer from "../../../islands/FlowSequenceViewer.tsx";
+import { buildSequence } from "../../../lib/flows.js";
+import { ctxFor, paramPaths, routeFor } from "../../../lib/page.js";
+import { PROTOCOL_LABELS, entityProtocol } from "../../../lib/protocol.js";
+
+export function getStaticPaths() {
+  return paramPaths("flow", "flow");
+}
+const { channel, flow: slugParam } = Astro.params as { channel: string; flow: string };
+const ctx = ctxFor(channel);
+const flow = ctx.snapshot.flows.find((candidate) => ctx.plan.flows.get(candidate.id) === slugParam);
+if (!flow) throw new Error(`Unknown flow ${slugParam}`);
+const md = routeFor(`${channel}/flows/${slugParam}`)?.md;
+const model = buildSequence(ctx, flow);
+const ranked = rankFlows(ctx.snapshot.flows).filter((candidate) => ctx.plan.flowPages.has(candidate.id));
+const index = ranked.findIndex((candidate) => candidate.id === flow.id);
+const prev = index > 0 ? ranked[index - 1] : undefined;
+const next = index >= 0 && index < ranked.length - 1 ? ranked[index + 1] : undefined;
+const protocol = entityProtocol(flow.trigger.kind);
+const changed = ctx.headDiff?.flows.added.includes(flow.id) ? "added" : ctx.headDiff?.flows.modified.includes(flow.id) ? "changed" : undefined;
+---
+
+<Layout title={flow.title} channel={channel} sub={`flows/${slugParam}`} {...(md ? { md } : {})} wide>
+  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Flows", href: ctx.url("flows") }, { label: model.key ? "Key flow" : `Rank ${index + 1}` }]} title={flow.title} {...(flow.summary ? { lede: flow.summary } : {})} {...(md ? { md } : {})}>
+    <div slot="after-title" class="gt-flow-trigger">
+      <span class="faint">Triggered by</span>
+      <span class="badge" style={protocol ? `--c: var(--p-${protocol})` : undefined}>{flow.trigger.kind}</span>
+      {model.trigger.href ? <a class="mono link" href={model.trigger.href}>{flow.trigger.label}</a> : <span class="mono">{flow.trigger.label}</span>}
+      {flow.score !== undefined ? <span class="faint">· score {flow.score}</span> : null}
+      {changed ? <span class={`dmark dmark-${changed}`}>{changed === "added" ? "+" : "~"}</span> : null}
+      {changed ? <span class="faint">{changed === "added" ? "new" : "changed"} since {ctx.headDiff?.base.channel}</span> : null}
+    </div>
+  </PageHeader>
+
+  <FlowSequenceViewer client:load flow={model} globalKeys />
+
+  <h2 class="section-title">Steps <small>in execution order</small></h2>
+  <ol class="gt-steps">
+    {
+      model.steps.map((step, i) => (
+        <li>
+          <span class="gt-step-num readout">{i + 1}</span>
+          <div>
+            <div class="gt-step-title">
+              <span class="badge" style={`--c: var(--p-${step.protocol})`}>{step.via ?? PROTOCOL_LABELS[step.protocol]}</span>
+              <span>{step.title}</span>
+              {step.unresolved ? <span class="badge badge-neutral">unresolved</span> : null}
+            </div>
+            <div class="faint gt-step-route">
+              {model.lifelines[step.from]?.label} → {model.lifelines[step.to]?.label}
+              {step.hops.length > 0 ? ` · ⋯ ${step.hops.length} internal hop${step.hops.length === 1 ? "" : "s"}` : ""}
+            </div>
+            {step.source ? <Src link={{ label: `${step.source.path}${step.source.range ? `#${step.source.range}` : ""}`, ...(step.source.href ? { href: step.source.href } : {}) }} /> : null}
+          </div>
+        </li>
+      ))
+    }
+  </ol>
+
+  <nav class="gt-pager" aria-label="Neighbouring flows">
+    {prev ? <a class="btn" href={ctx.flowHref(prev.id)}>← {prev.title}</a> : <span />}
+    {next ? <a class="btn" href={ctx.flowHref(next.id)}>{next.title} →</a> : <span />}
+  </nav>
+</Layout>

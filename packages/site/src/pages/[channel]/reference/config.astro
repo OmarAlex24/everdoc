@@ -1,0 +1,16 @@
+---
+import KindPage from "../../../components/KindPage.astro";
+import { groupBy } from "../../../lib/grouping.js";
+import { channelPaths, ctxFor, routeFor } from "../../../lib/page.js";
+
+export function getStaticPaths() {
+  return channelPaths("config");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const md = routeFor(`${channel}/reference/config`)?.md;
+const list = ctx.snapshot.entities.filter((entity) => entity.kind === "config-file");
+const groups = groupBy(list, (entity) => ctx.shortName(entity.workspace) ?? "repository");
+---
+
+<KindPage ctx={ctx} sub="reference/config" title="Config files" crumb="Config files" kinds={["config-file"]} groups={groups} lede={`${list.length} entries. Configuration files and their shapes.`} {...(md ? { md } : {})} />

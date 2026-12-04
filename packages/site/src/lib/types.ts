@@ -1,0 +1,178 @@
+/**
+ * Serializable view models passed from Astro pages to React islands. Everything here is
+ * plain JSON: islands never see the raw snapshot.
+ */
+import type { TypeShape } from "@groundtruth/ir";
+import type { DiffMark, Protocol } from "./protocol.js";
+
+export interface LinkRef {
+  label: string;
+  href?: string;
+}
+
+export interface EntityRef {
+  id: string;
+  name: string;
+  kind: string;
+  href?: string;
+}
+
+export interface NodeDelta {
+  added: number;
+  removed: number;
+  modified: number;
+  breaking: number;
+}
+
+export interface MapNode {
+  id: string;
+  label: string;
+  kind: string;
+  role?: string;
+  runtime?: string;
+  group?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** True when other nodes of the view are laid out inside this one. */
+  container: boolean;
+  /** Containing node in this view's layout. */
+  parent?: string;
+  href?: string;
+  /** Members of a collapsed package family. */
+  members?: LinkRef[];
+  entityCount?: number;
+  diff?: "added" | "removed";
+  delta?: NodeDelta;
+}
+
+export interface MapEdge {
+  id: string;
+  from: string;
+  to: string;
+  kind: string;
+  protocol: Protocol;
+  label?: string;
+  weight: number;
+  /** Entities carried across the edge (capped; see `entityTotal`). */
+  entities: EntityRef[];
+  entityTotal: number;
+  sources: LinkRef[];
+  diff?: "added" | "removed";
+}
+
+export interface MapView {
+  id: string;
+  title: string;
+  description?: string;
+  nodes: MapNode[];
+  edges: MapEdge[];
+  ubiquitous: LinkRef[];
+  /** Number of edges hidden by transitive reduction. */
+  reduced: number;
+}
+
+export type StepKind = "call" | "request" | "stream" | "emit" | "spawn" | "unresolved";
+
+export interface SequenceLifeline {
+  id: string;
+  label: string;
+  sub?: string;
+  href?: string;
+}
+
+export interface SequenceStep {
+  id: string;
+  from: number;
+  to: number;
+  title: string;
+  kind: StepKind;
+  protocol: Protocol;
+  via?: string;
+  async: boolean;
+  unresolved: boolean;
+  description?: string;
+  source?: { label: string; path: string; range?: string; href?: string };
+  entity?: EntityRef & { signature?: string };
+  payload?: string;
+  hops: LinkRef[];
+}
+
+export interface SequenceModel {
+  id: string;
+  slug: string;
+  title: string;
+  summary?: string;
+  trigger: { kind: string; label: string; href?: string };
+  completeness?: string;
+  key: boolean;
+  score?: number;
+  commit?: string;
+  lifelines: SequenceLifeline[];
+  steps: SequenceStep[];
+}
+
+export interface FlowListItem {
+  id: string;
+  slug: string;
+  title: string;
+  triggerKind: string;
+  triggerLabel: string;
+  steps: number;
+  completeness?: string;
+  score?: number;
+  key: boolean;
+  /** Standalone page; flows without one open in the explorer. */
+  href?: string;
+  protocol: Protocol;
+  diff?: DiffMark;
+}
+
+export interface CompactFieldChange {
+  path: string;
+  op: string;
+  severity: string;
+  reason?: string;
+  before?: string;
+  after?: string;
+}
+
+export interface CompactChange {
+  id: string;
+  kind: string;
+  name: string;
+  op: string;
+  severity: string;
+  mark: DiffMark;
+  reasons: string[];
+  fields: CompactFieldChange[];
+  subsystem?: string;
+  href?: string;
+  source?: LinkRef;
+  evidence: Array<{ sha: string; subject: string; pr?: number; href: string }>;
+}
+
+export interface ShapeBlock {
+  label: string;
+  shape: TypeShape;
+}
+
+export interface SearchItem {
+  /** Result type: `e` entity, `w` workspace, `f` flow, `d` doc, `p` page. */
+  t: "e" | "w" | "f" | "d" | "p";
+  /** Entity kind, workspace role, flow trigger kind, or page section. */
+  k: string;
+  n: string;
+  h: string;
+  /** Secondary text: workspace, method, path, or summary. */
+  d?: string;
+}
+
+export interface SearchIndex {
+  v: 1;
+  channel: string;
+  /** Prefix of every item `h` (e.g. `/stable/`); items store channel-relative links. */
+  base: string;
+  items: SearchItem[];
+}

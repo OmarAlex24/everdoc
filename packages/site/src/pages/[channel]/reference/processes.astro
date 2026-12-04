@@ -1,0 +1,16 @@
+---
+import KindPage from "../../../components/KindPage.astro";
+import { groupBy } from "../../../lib/grouping.js";
+import { channelPaths, ctxFor, routeFor } from "../../../lib/page.js";
+
+export function getStaticPaths() {
+  return channelPaths("processes");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const md = routeFor(`${channel}/reference/processes`)?.md;
+const list = ctx.snapshot.entities.filter((entity) => entity.kind === "external-process");
+const groups = groupBy(list, (entity) => ctx.shortName(entity.workspace) ?? "repository");
+---
+
+<KindPage ctx={ctx} sub="reference/processes" title="Processes" crumb="Processes" kinds={["external-process"]} groups={groups} lede={`${list.length} entries. External programs spawned by the code, grouped by workspace.`} {...(md ? { md } : {})} />

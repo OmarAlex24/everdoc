@@ -1,0 +1,50 @@
+---
+import Layout from "../../components/Layout.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import { channelPaths, ctxFor, formatDate } from "../../lib/page.js";
+
+export function getStaticPaths() {
+  return channelPaths("guides");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const docs = [...ctx.snapshot.docs].sort((a, b) => (a.path < b.path ? -1 : 1));
+const groups = new Map<string, typeof docs>();
+for (const doc of docs) {
+  const dir = doc.path.includes("/") ? doc.path.slice(0, doc.path.lastIndexOf("/")) : "(root)";
+  const list = groups.get(dir) ?? [];
+  list.push(doc);
+  groups.set(dir, list);
+}
+const status = { fresh: 0, stale: 0, broken: 0 } as Record<string, number>;
+for (const doc of docs) status[doc.status ?? "fresh"] = (status[doc.status ?? "fresh"] ?? 0) + 1;
+const tone: Record<string, string> = { fresh: "var(--d-added)", stale: "var(--d-changed)", broken: "var(--d-breaking)" };
+---
+
+<Layout title="Guides" channel={channel} sub="guides">
+  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Guides" }]} title="Guides" lede={`${docs.length} hand-written documents from the repository, checked against the code: ${status["fresh"]} fresh, ${status["stale"]} stale (code they mention changed after they were last edited), ${status["broken"]} with broken links.`} />
+  {
+    [...groups].map(([dir, list]) => (
+      <section>
+        <h2 class="section-title"><span class="mono">{dir}</span><small>{list.length}</small></h2>
+        <div class="table-wrap">
+          <table class="data">
+            <thead><tr><th>Document</th><th>Status</th><th class="num">Mentions</th><th class="num">Issues</th><th>Updated</th></tr></thead>
+            <tbody>
+              {list.map((doc) => (
+                <tr>
+                  <td><a class="link" href={ctx.docHref(doc.id)}>{doc.title}</a><div class="faint mono gt-doc-path">{doc.path}</div></td>
+                  <td><span class="gt-status"><span class="status-dot" style={`--c:${tone[doc.status ?? "fresh"]}`} />{doc.status ?? "fresh"}</span></td>
+                  <td class="num">{doc.mentions.length}</td>
+                  <td class="num">{doc.drift.length || ""}</td>
+                  <td class="mono faint">{formatDate(doc.updatedAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    ))
+  }
+  {docs.length === 0 ? <p class="panel panel-body muted">No documentation pages were indexed. Configure <code>docs.include</code> to add some.</p> : null}
+</Layout>

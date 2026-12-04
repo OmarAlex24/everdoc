@@ -1,0 +1,13 @@
+---
+import ChannelHome from "../../components/ChannelHome.astro";
+import { channelPaths, ctxFor, routeFor } from "../../lib/page.js";
+
+export function getStaticPaths() {
+  return channelPaths("home");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const md = routeFor(channel)?.md;
+---
+
+<ChannelHome ctx={ctx} {...(md ? { md } : {})} />

@@ -1,0 +1,10 @@
+---
+import ChannelHome from "../components/ChannelHome.astro";
+import { ctxFor, data } from "../lib/page.js";
+
+const first = data().channels[0];
+if (!first) throw new Error("No channels to render");
+const ctx = ctxFor(first.name);
+---
+
+<ChannelHome ctx={ctx} />

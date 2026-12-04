@@ -1,0 +1,43 @@
+---
+import { slug } from "@groundtruth/llms";
+import type { ChannelContext } from "../lib/context.js";
+import type { EntityGroup } from "../lib/grouping.js";
+import EntityCard from "./EntityCard.astro";
+interface Props {
+  ctx: ChannelContext;
+  groups: EntityGroup[];
+  hydrate?: boolean;
+  resolveRefs?: boolean;
+  toc?: boolean;
+}
+const { ctx, groups, hydrate = false, resolveRefs = true, toc = true } = Astro.props;
+const showToc = toc && groups.length > 1;
+---
+
+{
+  showToc ? (
+    <nav class="gt-toc" aria-label="Groups">
+      {groups.map((group) => (
+        <a class="chip" href={`#group-${slug(group.title)}`}>
+          {group.title} <span class="faint">{group.entities.length}</span>
+        </a>
+      ))}
+    </nav>
+  ) : null
+}
+{
+  groups.map((group) => (
+    <section class="gt-group" id={`group-${slug(group.title)}`}>
+      {groups.length > 1 || group.note ? (
+        <h2 class="section-title">
+          <span class="mono">{group.title}</span>
+          <small>{group.note ?? `${group.entities.length}`}</small>
+        </h2>
+      ) : null}
+      {group.entities.map((entity) => (
+        <EntityCard ctx={ctx} entity={entity} hydrate={hydrate} resolveRefs={resolveRefs} />
+      ))}
+    </section>
+  ))
+}
+{groups.every((group) => group.entities.length === 0) ? <p class="panel panel-body muted">Nothing of this kind was found in this snapshot.</p> : null}

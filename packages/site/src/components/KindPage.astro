@@ -1,0 +1,26 @@
+---
+import type { RefEntityKind } from "@groundtruth/ir";
+import type { ChannelContext } from "../lib/context.js";
+import type { EntityGroup } from "../lib/grouping.js";
+import EntityGroups from "./EntityGroups.astro";
+import Layout from "./Layout.astro";
+import PageHeader from "./PageHeader.astro";
+
+interface Props {
+  ctx: ChannelContext;
+  sub: string;
+  title: string;
+  crumb: string;
+  lede: string;
+  groups: EntityGroup[];
+  md?: string;
+  kinds: RefEntityKind[];
+}
+const { ctx, sub, title, crumb, lede, groups, md } = Astro.props;
+---
+
+<Layout title={title} channel={ctx.channel} sub={sub} {...(md ? { md } : {})}>
+  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Reference", href: ctx.url("reference") }, { label: crumb }]} title={title} lede={lede} {...(md ? { md } : {})} />
+  <slot />
+  <EntityGroups ctx={ctx} groups={groups} />
+</Layout>

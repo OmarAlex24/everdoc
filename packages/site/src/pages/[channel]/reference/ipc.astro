@@ -1,0 +1,23 @@
+---
+import type { IpcChannelEntity } from "@groundtruth/ir";
+import KindPage from "../../../components/KindPage.astro";
+import { channelNamespace, groupBy } from "../../../lib/grouping.js";
+import { channelPaths, ctxFor, routeFor } from "../../../lib/page.js";
+
+export function getStaticPaths() {
+  return channelPaths("ipc");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const md = routeFor(`${channel}/reference/ipc`)?.md;
+const list = ctx.snapshot.entities.filter((entity): entity is IpcChannelEntity => entity.kind === "ipc-channel");
+const directions = { "renderer-to-main": 0, "main-to-renderer": 0, bidirectional: 0 } as Record<string, number>;
+for (const entity of list) directions[entity.direction] = (directions[entity.direction] ?? 0) + 1;
+const groups = groupBy(list, (entity) => channelNamespace((entity as IpcChannelEntity).channel), (_title, items) => {
+  const toMain = items.filter((item) => (item as IpcChannelEntity).direction === "renderer-to-main").length;
+  const push = items.filter((item) => (item as IpcChannelEntity).direction === "main-to-renderer").length;
+  return `${items.length} channels · ${toMain} handled in main · ${push} pushed to renderer`;
+}).map((group) => ({ ...group, entities: [...group.entities].sort((a, b) => ((a as IpcChannelEntity).direction < (b as IpcChannelEntity).direction ? -1 : (a as IpcChannelEntity).direction > (b as IpcChannelEntity).direction ? 1 : a.name < b.name ? -1 : 1)) }));
+---
+
+<KindPage ctx={ctx} sub="reference/ipc" title="IPC channels" crumb="IPC" kinds={["ipc-channel"]} groups={groups} lede={`${list.length} channels: ${directions["renderer-to-main"]} renderer → main (main-process handlers), ${directions["main-to-renderer"]} main → renderer (push channels), ${directions["bidirectional"]} bidirectional.`} {...(md ? { md } : {})} />

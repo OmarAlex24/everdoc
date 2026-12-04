@@ -1,0 +1,107 @@
+---
+import Layout from "../../components/Layout.astro";
+import Mark from "../../components/Mark.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import ArchitectureMap from "../../islands/ArchitectureMap.tsx";
+import { buildMapView, workspaceDeltas } from "../../lib/graph.js";
+import { channelPaths, ctxFor, routeFor } from "../../lib/page.js";
+import type { MapView } from "../../lib/types.js";
+
+export function getStaticPaths() {
+  return channelPaths("architecture");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const md = routeFor(`${channel}/architecture`)?.md;
+const views = ["view:system", "view:workspaces", "view:packages"].map((id) => buildMapView(ctx, id)).filter((view): view is MapView => !!view);
+const entityCounts = new Map<string, number>();
+for (const entity of ctx.snapshot.entities) if (entity.workspace) entityCounts.set(entity.workspace, (entityCounts.get(entity.workspace) ?? 0) + 1);
+const dependents = new Map<string, number>();
+for (const workspace of ctx.snapshot.workspaces) for (const dep of workspace.dependencies) dependents.set(dep, (dependents.get(dep) ?? 0) + 1);
+const deltas = workspaceDeltas(ctx);
+const added = new Set(ctx.headDiff?.graph.nodesAdded ?? []);
+const families = ctx.snapshot.graph.nodes.filter((node) => node.kind === "family");
+const workspaces = [...ctx.snapshot.workspaces].sort((a, b) => (a.name < b.name ? -1 : 1));
+const violations = ctx.headDiff?.graph.layerViolations.filter((violation) => violation.status !== "resolved") ?? [];
+const label = (id: string) => ctx.nodes.get(id)?.label ?? id;
+---
+
+<Layout title="Architecture" channel={channel} sub="architecture" {...(md ? { md } : {})} wide>
+  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Architecture" }]} title="Architecture" lede={views[0]?.description ?? "Workspaces and the protocol edges between them."} {...(md ? { md } : {})} />
+  <ArchitectureMap client:only="react" views={views} height={640} {...(ctx.headDiff?.base.channel ? { deltaBase: ctx.headDiff.base.channel } : {})}>
+    <div slot="fallback" class="instrument gt-map-fallback" style="height:690px"><span class="readout">Loading map…</span></div>
+  </ArchitectureMap>
+  <p class="faint gt-hint">Click an edge to list what it carries; click a workspace to open it. Coordinates come from the snapshot's precomputed layout.</p>
+
+  {
+    violations.length > 0 ? (
+      <section class="panel gt-alert" data-tone="breaking">
+        <div class="panel-head"><span>Layer violations</span><span class="faint">{violations.length}</span></div>
+        <ul class="panel-body gt-plain-list">
+          {violations.map((violation) => (
+            <li>
+              <Mark mark={violation.status === "introduced" ? "breaking" : "changed"} /> <span class="mono">{label(violation.from)}</span> <span class="faint">({violation.fromRole}) imports</span> <span class="mono">{label(violation.to)}</span> <span class="faint">({violation.toRole}) · {violation.status}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    ) : null
+  }
+
+  <h2 class="section-title">Workspaces <small>{workspaces.length} packages</small></h2>
+  <div class="table-wrap">
+    <table class="data">
+      <thead>
+        <tr><th>Workspace</th><th>Path</th><th>Role</th><th>Runtimes</th><th>Group</th><th class="num">Entities</th><th class="num">Deps</th><th class="num">Used by</th><th>Delta</th></tr>
+      </thead>
+      <tbody>
+        {
+          workspaces.map((workspace) => {
+            const delta = deltas.get(workspace.id);
+            return (
+              <tr>
+                <td>
+                  {added.has(workspace.id) ? <Mark mark="added" /> : null} <a class="mono link" href={ctx.workspaceHref(workspace.id)}>{workspace.name}</a>
+                </td>
+                <td class="mono faint">{workspace.path}</td>
+                <td>{workspace.role}</td>
+                <td class="muted">{workspace.runtimes.join(", ") || "—"}</td>
+                <td class="muted">{ctx.nodes.get(workspace.id)?.group ?? ""}</td>
+                <td class="num">{entityCounts.get(workspace.id) ?? 0}</td>
+                <td class="num">{workspace.dependencies.length}</td>
+                <td class="num">{dependents.get(workspace.id) ?? 0}</td>
+                <td class="mono gt-delta-cell">
+                  {delta?.breaking ? <span class="delta" style="color:var(--d-breaking)">!{delta.breaking}</span> : null}
+                  {delta?.added ? <span class="delta delta-up">+{delta.added}</span> : null}
+                  {delta?.modified ? <span class="delta" style="color:var(--d-changed)">~{delta.modified}</span> : null}
+                  {delta?.removed ? <span class="delta delta-down">−{delta.removed}</span> : null}
+                </td>
+              </tr>
+            );
+          })
+        }
+      </tbody>
+    </table>
+  </div>
+
+  {
+    families.length > 0 ? (
+      <>
+        <h2 class="section-title">Package families <small>collapsed in the workspace view</small></h2>
+        <div class="gt-card-grid">
+          {families.map((family) => {
+            const members = ctx.snapshot.graph.nodes.filter((node) => node.parent === family.id && node.kind === "workspace");
+            return (
+              <section class="panel">
+                <div class="panel-head"><span class="mono">{family.label}</span><span class="faint">{members.length} packages · {family.role}</span></div>
+                <div class="panel-body gt-chip-list">
+                  {members.map((member) => <a class="chip" href={ctx.workspaceHref(member.id)}>{member.label}</a>)}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      </>
+    ) : null
+  }
+</Layout>

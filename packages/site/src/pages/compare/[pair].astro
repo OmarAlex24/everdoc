@@ -1,0 +1,165 @@
+---
+import { REF_ENTITY_KINDS, refEntityKindLabel } from "@groundtruth/ir";
+import Layout from "../../components/Layout.astro";
+import Mark from "../../components/Mark.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import DiffExplorer from "../../islands/DiffExplorer.tsx";
+import { channelContext, comparePair } from "../../lib/context.js";
+import { commitUrl, compactChanges, prUrl } from "../../lib/diff.js";
+import { base, data, routes } from "../../lib/page.js";
+
+export function getStaticPaths() {
+  return routes("compare").map((route) => ({ params: { pair: route.param as string } }));
+}
+const { pair } = Astro.params as { pair: string };
+const site = data();
+const diff = site.diffs.find((candidate) => comparePair(candidate) === pair);
+if (!diff) throw new Error(`Unknown compare pair ${pair}`);
+const head = channelContext(site, diff.head.channel as string, base());
+const baseCtx = channelContext(site, diff.base.channel as string, base());
+const repo = head.snapshot.meta.repo.url;
+const changes = compactChanges(site, diff, base());
+const initial = changes.filter((change) => change.severity === "breaking");
+const kinds = REF_ENTITY_KINDS.map((kind) => ({ kind, label: refEntityKindLabel(kind, 2), count: diff.entities.filter((change) => change.kind === kind).length })).filter((item) => item.count > 0);
+const subsystemCounts = new Map<string, number>();
+for (const change of diff.entities) if (change.subsystem) subsystemCounts.set(change.subsystem, (subsystemCounts.get(change.subsystem) ?? 0) + 1);
+const subsystems = [...subsystemCounts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : 1));
+const nodeLabel = (id: string) => head.nodes.get(id)?.label ?? baseCtx.nodes.get(id)?.label ?? id;
+const edgeLabel = (id: string) => {
+  const edge = head.edges.get(id) ?? baseCtx.edges.get(id);
+  return edge ? `${nodeLabel(edge.from)} → ${nodeLabel(edge.to)} (${edge.kind})` : id;
+};
+const flowTitle = (id: string) => head.snapshot.flows.find((flow) => flow.id === id)?.title ?? baseCtx.snapshot.flows.find((flow) => flow.id === id)?.title ?? id;
+const md = `compare/${pair}.md`;
+const evidenceHref = (sha: string, pr?: number) => (pr !== undefined ? prUrl(repo, pr) : commitUrl(repo, sha));
+const MAX_NOTES = 12;
+const ops = diff.summary.entities;
+---
+
+<Layout title={`${diff.base.channel} → ${diff.head.channel}`} channel={diff.head.channel as string} sub="" md={md} pair={pair} wide>
+  <PageHeader crumbs={[{ label: "Compare" }, { label: `${diff.base.channel}...${diff.head.channel}` }]} title={`${baseCtx.label} → ${head.label}`} lede={diff.headline} md={md}>
+    <div slot="after-title" class="provenance">
+      <span><b>{diff.base.channel}</b> <a class="mono link" href={commitUrl(repo, diff.base.commit)}>{diff.base.ref ?? diff.base.commit.slice(0, 12)}</a></span>
+      <span>→</span>
+      <span><b>{diff.head.channel}</b> <a class="mono link" href={commitUrl(repo, diff.head.commit)}>{diff.head.ref ?? diff.head.commit.slice(0, 12)}</a></span>
+      <span>{diff.commits.total.toLocaleString("en-US")} commits ({diff.commits.source}), {diff.commits.cited} cited as evidence</span>
+    </div>
+  </PageHeader>
+
+  <section class="telemetry">
+    <div class="cell" style="--c: var(--d-breaking)"><div class="value">{diff.summary.severity.breaking}</div><div class="label"><i />breaking</div></div>
+    <div class="cell" style="--c: var(--d-changed)"><div class="value">{diff.summary.severity.notable}</div><div class="label"><i />notable</div></div>
+    <div class="cell"><div class="value">{diff.summary.severity.patch}</div><div class="label">patch</div></div>
+    <div class="cell" style="--c: var(--d-added)"><div class="value">+{ops.added}</div><div class="label"><i />added</div></div>
+    <div class="cell"><div class="value">~{ops.modified + ops.renamed + ops.moved}</div><div class="label">modified · renamed · moved</div></div>
+    <div class="cell"><div class="value">−{ops.removed}</div><div class="label">removed</div></div>
+    <div class="cell"><div class="value">{diff.summary.flows.added + diff.summary.flows.modified}</div><div class="label">flows new or changed</div></div>
+    <div class="cell"><div class="value">{diff.summary.docs.becameStale}</div><div class="label">docs went stale</div></div>
+  </section>
+
+  {
+    diff.graph.layerViolations.filter((violation) => violation.status === "introduced").length > 0 ? (
+      <section class="panel gt-alert" data-tone="breaking">
+        <div class="panel-head"><span>New layer violations</span></div>
+        <ul class="panel-body gt-plain-list">
+          {diff.graph.layerViolations.filter((violation) => violation.status === "introduced").map((violation) => (
+            <li><Mark mark="breaking" /> <span class="mono">{nodeLabel(violation.from)}</span> <span class="faint">({violation.fromRole})</span> now imports <span class="mono">{nodeLabel(violation.to)}</span> <span class="faint">({violation.toRole})</span></li>
+          ))}
+        </ul>
+      </section>
+    ) : null
+  }
+
+  <h2 class="section-title">Entity changes <small>{diff.entities.length} structural changes, field-level</small></h2>
+  <DiffExplorer client:load initial={initial} total={changes.length} dataUrl={`${base()}compare/${pair}/changes.json`} kinds={kinds} subsystems={subsystems} severityCounts={diff.summary.severity} />
+
+  <div class="gt-two">
+    <section class="panel">
+      <div class="panel-head"><span>Graph</span><span class="faint">+{diff.graph.nodesAdded.length} / −{diff.graph.nodesRemoved.length} nodes · +{diff.graph.edgesAdded.length} / −{diff.graph.edgesRemoved.length} edges</span></div>
+      <div class="panel-body gt-graph-delta">
+        {diff.graph.nodesAdded.map((id) => <div><Mark mark="added" /> <span class="mono">{nodeLabel(id)}</span></div>)}
+        {diff.graph.nodesRemoved.map((id) => <div><Mark mark="removed" /> <span class="mono">{nodeLabel(id)}</span></div>)}
+        {diff.graph.edgesAdded.slice(0, 20).map((id) => <div><Mark mark="added" /> <span class="faint">{edgeLabel(id)}</span></div>)}
+        {diff.graph.edgesRemoved.slice(0, 20).map((id) => <div><Mark mark="removed" /> <span class="faint">{edgeLabel(id)}</span></div>)}
+        {diff.graph.edgesAdded.length + diff.graph.edgesRemoved.length > 40 ? <div class="faint">… and more in diff.json</div> : null}
+        <a class="link faint" href={head.url("architecture")}>Open the map with the delta overlay</a>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><span>Flows</span><span class="faint">+{diff.flows.added.length} · ~{diff.flows.modified.length} · −{diff.flows.removed.length}</span></div>
+      <div class="panel-body gt-graph-delta">
+        {diff.flows.added.slice(0, 15).map((id) => <div><Mark mark="added" /> <a class="link" href={head.flowHref(id)}>{flowTitle(id)}</a></div>)}
+        {diff.flows.modified.slice(0, 15).map((id) => <div><Mark mark="changed" /> <a class="link" href={head.flowHref(id)}>{flowTitle(id)}</a></div>)}
+        {diff.flows.removed.slice(0, 15).map((id) => <div><Mark mark="removed" /> <span>{flowTitle(id)}</span></div>)}
+      </div>
+    </section>
+  </div>
+
+  {
+    diff.docs.becameStale.length + diff.docs.fixed.length + diff.docs.added.length > 0 ? (
+      <>
+        <h2 class="section-title">Documentation drift <small>{diff.docs.becameStale.length} went stale · {diff.docs.fixed.length} fixed · {diff.docs.added.length} added</small></h2>
+        <div class="table-wrap">
+          <table class="data">
+            <thead><tr><th>Document</th><th>Status</th><th>Why</th></tr></thead>
+            <tbody>
+              {diff.docs.becameStale.map((change) => (
+                <tr>
+                  <td>{head.docHref(change.id) ? <a class="link" href={head.docHref(change.id)}>{change.title}</a> : change.title}<div class="faint mono gt-doc-path">{change.path}</div></td>
+                  <td><Mark mark="changed" /> {change.before} → {change.after}</td>
+                  <td class="muted">{change.drift?.[0]?.message ?? ""}{(change.drift?.length ?? 0) > 1 ? <span class="faint"> (+{(change.drift?.length ?? 1) - 1} more)</span> : null}</td>
+                </tr>
+              ))}
+              {diff.docs.fixed.map((change) => (
+                <tr>
+                  <td>{head.docHref(change.id) ? <a class="link" href={head.docHref(change.id)}>{change.title}</a> : change.title}<div class="faint mono gt-doc-path">{change.path}</div></td>
+                  <td><Mark mark="added" /> {change.before} → {change.after}</td>
+                  <td class="muted">fixed</td>
+                </tr>
+              ))}
+              {diff.docs.added.map((id) => (
+                <tr>
+                  <td>{head.docHref(id) ? <a class="link" href={head.docHref(id)}>{head.docs.get(id)?.title ?? id}</a> : id}</td>
+                  <td><Mark mark="added" /> new</td>
+                  <td />
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </>
+    ) : null
+  }
+
+  <h2 class="section-title">Release notes by subsystem <small>{diff.notes.length} subsystems, from conventional commits and structural changes</small></h2>
+  <div class="gt-notes">
+    {
+      diff.notes.map((note, index) => (
+        <details class="panel gt-note" open={index < 3}>
+          <summary class="panel-head">
+            <span class="mono">{note.title}</span>
+            <span class="faint">{note.headline}</span>
+          </summary>
+          <div class="panel-body">
+            {note.sections.map((section) => (
+              <section class="gt-note-section">
+                <h4>{section.title} <span class="faint">{section.items.length}</span></h4>
+                <ul>
+                  {section.items.slice(0, MAX_NOTES).map((item) => (
+                    <li>
+                      {item.severity === "breaking" ? <Mark mark="breaking" /> : null}
+                      <span>{item.text}</span>
+                      {item.prs.slice(0, 3).map((pr) => <a class="gt-pr" href={prUrl(repo, pr)} target="_blank" rel="noopener">#{pr}</a>)}
+                      {item.prs.length === 0 && item.commits[0] ? <a class="mono faint" href={evidenceHref(item.commits[0])} target="_blank" rel="noopener">{item.commits[0].slice(0, 7)}</a> : null}
+                    </li>
+                  ))}
+                  {section.items.length > MAX_NOTES ? <li class="faint">+{section.items.length - MAX_NOTES} more in the Markdown version</li> : null}
+                </ul>
+              </section>
+            ))}
+          </div>
+        </details>
+      ))
+    }
+  </div>
+</Layout>

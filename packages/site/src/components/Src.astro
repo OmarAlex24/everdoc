@@ -1,0 +1,18 @@
+---
+import type { LinkRef } from "../lib/types.js";
+interface Props {
+  link: LinkRef;
+}
+const { link } = Astro.props;
+---
+
+{
+  link.href ? (
+    <a class="src" href={link.href} target="_blank" rel="noopener" title="Open at this commit">
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="5.25" /><path d="M8 1v3M8 12v3M1 8h3M12 8h3" /></svg>
+      {link.label}
+    </a>
+  ) : (
+    <span class="src">{link.label}</span>
+  )
+}

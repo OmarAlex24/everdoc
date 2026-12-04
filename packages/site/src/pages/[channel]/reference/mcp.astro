@@ -1,0 +1,22 @@
+---
+import KindPage from "../../../components/KindPage.astro";
+import { groupBy, sourceDirName } from "../../../lib/grouping.js";
+import { channelPaths, ctxFor, routeFor } from "../../../lib/page.js";
+
+export function getStaticPaths() {
+  return channelPaths("mcp");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const md = routeFor(`${channel}/reference/mcp`)?.md;
+const tools = ctx.snapshot.entities.filter((entity) => entity.kind === "mcp-tool");
+const resources = ctx.snapshot.entities.filter((entity) => entity.kind === "mcp-resource");
+const prompts = ctx.snapshot.entities.filter((entity) => entity.kind === "mcp-prompt");
+const groups = [
+  ...groupBy(tools, (entity) => sourceDirName(entity), (_title, list) => `${list.length} tool${list.length === 1 ? "" : "s"}`),
+  ...(resources.length > 0 ? [{ title: "resources", note: `${resources.length} resources`, entities: resources }] : []),
+  ...(prompts.length > 0 ? [{ title: "prompts", note: `${prompts.length} prompts`, entities: prompts }] : []),
+];
+---
+
+<KindPage ctx={ctx} sub="reference/mcp" title="MCP" crumb="MCP" kinds={["mcp-tool", "mcp-resource", "mcp-prompt"]} groups={groups} lede={`${tools.length} tools, ${resources.length} resources, and ${prompts.length} prompts served over the Model Context Protocol, grouped by the toolkit (directory) that defines them.`} {...(md ? { md } : {})} />

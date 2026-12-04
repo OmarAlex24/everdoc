@@ -1,0 +1,49 @@
+---
+import Layout from "../../../components/Layout.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import { channelPaths, ctxFor, routeFor } from "../../../lib/page.js";
+
+export function getStaticPaths() {
+  return channelPaths("schemas");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const md = routeFor(`${channel}/reference/schemas`)?.md;
+const byOwner = new Map<string, Array<{ key: string; label: string; count: number; changed: number }>>();
+let total = 0;
+for (const [key, list] of ctx.plan.schemaModules) {
+  const label = ctx.plan.schemaLabels.get(key) ?? key;
+  const owner = label.split("/")[0] as string;
+  const entries = byOwner.get(owner) ?? [];
+  entries.push({ key, label, count: list.length, changed: list.filter((entity) => ctx.changes.has(entity.id)).length });
+  byOwner.set(owner, entries);
+  total += list.length;
+}
+const owners = [...byOwner].map(([owner, pages]) => ({ owner, pages, count: pages.reduce((sum, page) => sum + page.count, 0) })).sort((a, b) => b.count - a.count || (a.owner < b.owner ? -1 : 1));
+const max = Math.max(1, ...owners.map((owner) => owner.count));
+---
+
+<Layout title="Schemas" channel={channel} sub="reference/schemas" {...(md ? { md } : {})}>
+  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Reference", href: ctx.url("reference") }, { label: "Schemas" }]} title="Schemas" lede={`${total.toLocaleString("en-US")} schemas on ${ctx.plan.schemaModules.size} pages, grouped by owning workspace (large workspaces split by directory). Every schema has its own anchor; press ⌘K and type "schema" to jump to one.`} {...(md ? { md } : {})} />
+  <div class="gt-schema-owners">
+    {
+      owners.map((owner) => (
+        <section class="gt-schema-owner">
+          <div class="gt-schema-owner-head">
+            <span class="mono">{owner.owner}</span>
+            <span class="gt-bar" aria-hidden="true"><i style={`width:${Math.max(2, Math.round((owner.count / max) * 100))}%`} /></span>
+            <span class="faint">{owner.count.toLocaleString("en-US")}</span>
+          </div>
+          <div class="gt-chip-list">
+            {owner.pages.map((page) => (
+              <a class="chip mono" href={ctx.url(`reference/schemas/${page.key}`)}>
+                {page.label.split("/").slice(1).join("/") || page.label} <span class="faint">{page.count}</span>
+                {page.changed > 0 ? <span class="dmark dmark-changed" title={`${page.changed} changed since ${ctx.headDiff?.base.channel}`}>~{page.changed}</span> : null}
+              </a>
+            ))}
+          </div>
+        </section>
+      ))
+    }
+  </div>
+</Layout>

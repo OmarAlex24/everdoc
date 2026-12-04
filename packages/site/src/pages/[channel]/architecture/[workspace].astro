@@ -1,0 +1,160 @@
+---
+import { REF_ENTITY_KINDS, refEntityKindLabel } from "@groundtruth/ir";
+import Layout from "../../../components/Layout.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import Src from "../../../components/Src.astro";
+import ArchitectureMap from "../../../islands/ArchitectureMap.tsx";
+import { readSourceFile } from "../../../lib/data.js";
+import { buildMapView, sourceLink, workspaceViewId } from "../../../lib/graph.js";
+import { renderDoc } from "../../../lib/markdown.js";
+import { ctxFor, paramPaths, routeFor } from "../../../lib/page.js";
+import { KIND_BADGES, PROTOCOL_LABELS, edgeProtocol, entityProtocol } from "../../../lib/protocol.js";
+
+export function getStaticPaths() {
+  return paramPaths("workspace", "workspace");
+}
+const { channel, workspace: slugParam } = Astro.params as { channel: string; workspace: string };
+const ctx = ctxFor(channel);
+const workspace = ctx.snapshot.workspaces.find((candidate) => ctx.plan.workspaces.get(candidate.id) === slugParam);
+if (!workspace) throw new Error(`Unknown workspace ${slugParam}`);
+const md = routeFor(`${channel}/architecture/${slugParam}`)?.md;
+const view = buildMapView(ctx, workspaceViewId(workspace.name));
+const entities = ctx.snapshot.entities.filter((entity) => entity.workspace === workspace.id);
+const byKind = REF_ENTITY_KINDS.map((kind) => [kind, entities.filter((entity) => entity.kind === kind).sort((a, b) => (a.name < b.name ? -1 : 1))] as const).filter(([, list]) => list.length > 0);
+const dependents = ctx.snapshot.workspaces.filter((other) => other.dependencies.includes(workspace.id)).sort((a, b) => (a.name < b.name ? -1 : 1));
+const node = ctx.nodes.get(workspace.id);
+const hosts = new Set([workspace.id, ...ctx.snapshot.graph.nodes.filter((candidate) => candidate.workspace === workspace.id).map((candidate) => candidate.id)]);
+const protocolEdges = ctx.snapshot.graph.edges.filter((edge) => edge.kind !== "imports" && (hosts.has(edge.from) || hosts.has(edge.to)));
+const inbound = protocolEdges.filter((edge) => hosts.has(edge.to) && !hosts.has(edge.from));
+const outbound = protocolEdges.filter((edge) => hosts.has(edge.from) && !hosts.has(edge.to));
+const label = (id: string) => ctx.nodes.get(id)?.label ?? id;
+const linkOf = (id: string) => {
+  const target = ctx.nodes.get(id);
+  return target?.kind === "workspace" ? ctx.workspaceHref(id) : target?.workspace ? ctx.workspaceHref(target.workspace) : undefined;
+};
+const readmePath = workspace.path === "." ? "README.md" : `${workspace.path}/README.md`;
+const readme = readSourceFile(ctx.data, channel, readmePath);
+const rendered = readme ? await renderDoc(ctx, readmePath, readme) : undefined;
+const delta = ctx.headDiff?.entities.filter((change) => change.owner === workspace.id) ?? [];
+const sectionFor: Record<string, string> = { "cli-command": "reference/cli", "env-var": "reference/env", rpc: "reference/rpc", "http-route": "reference/http", "ipc-channel": "reference/ipc", "mcp-tool": "reference/mcp", "mcp-resource": "reference/mcp", "mcp-prompt": "reference/mcp", route: "reference/routes", schema: "reference/schemas", event: "reference/events", "external-process": "reference/processes", "config-file": "reference/config" };
+---
+
+<Layout title={workspace.name} channel={channel} sub={`architecture/${slugParam}`} {...(md ? { md } : {})}>
+  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Architecture", href: ctx.url("architecture") }, { label: workspace.role }]} title={workspace.name} mono {...(workspace.description ? { lede: workspace.description } : {})} {...(md ? { md } : {})} source={sourceLink(ctx, workspace.manifest)} />
+
+  <section class="gt-ws-facts">
+    <dl class="kv panel panel-body">
+      <dt>Path</dt><dd class="mono">{workspace.path}</dd>
+      <dt>Role</dt><dd>{workspace.role}</dd>
+      <dt>Runtimes</dt><dd>{workspace.runtimes.join(", ") || "not detected"}</dd>
+      {node?.group ? <><dt>Group</dt><dd>{node.group}</dd></> : null}
+      {workspace.version ? <><dt>Version</dt><dd class="mono">{workspace.version}</dd></> : null}
+      <dt>Manifest</dt><dd><Src link={sourceLink(ctx, workspace.manifest)} /></dd>
+      {workspace.entrypoints.length > 0 ? <><dt>Entrypoints</dt><dd class="gt-wrap-list">{workspace.entrypoints.map((entry) => <Src link={sourceLink(ctx, entry)} />)}</dd></> : null}
+    </dl>
+    <div class="telemetry">
+      {
+        byKind.map(([kind, list]) => {
+          const protocol = entityProtocol(kind);
+          return (
+            <div class="cell" style={protocol ? `--c: var(--p-${protocol})` : undefined}>
+              <div class="value">{list.length}</div>
+              <div class="label">{protocol ? <i /> : null}{refEntityKindLabel(kind, list.length)}</div>
+            </div>
+          );
+        })
+      }
+      <div class="cell"><div class="value">{workspace.dependencies.length}</div><div class="label">depends on</div></div>
+      <div class="cell"><div class="value">{dependents.length}</div><div class="label">used by</div></div>
+      {delta.length > 0 ? <div class="cell"><div class="value">{delta.length}</div><div class="label">changes since {ctx.headDiff?.base.channel}</div></div> : null}
+    </div>
+  </section>
+
+  <div class="gt-two">
+    <section class="panel">
+      <div class="panel-head"><span>Depends on</span><span class="faint">{workspace.dependencies.length}</span></div>
+      <div class="panel-body gt-chip-list">
+        {workspace.dependencies.length === 0 ? <span class="faint">No workspace dependencies.</span> : workspace.dependencies.map((dep) => <a class="chip mono" href={ctx.workspaceHref(dep)}>{ctx.workspaces.get(dep)?.name ?? dep}</a>)}
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><span>Used by</span><span class="faint">{dependents.length}</span></div>
+      <div class="panel-body gt-chip-list">
+        {dependents.length === 0 ? <span class="faint">No workspace depends on this one.</span> : dependents.map((other) => <a class="chip mono" href={ctx.workspaceHref(other.id)}>{other.name}</a>)}
+      </div>
+    </section>
+  </div>
+
+  {
+    view && view.nodes.length > 1 ? (
+      <>
+        <h2 class="section-title">Internal map <small>{view.description}</small></h2>
+        <ArchitectureMap client:only="react" views={[view]} height={460} {...(ctx.headDiff?.base.channel ? { deltaBase: ctx.headDiff.base.channel } : {})}>
+          <div slot="fallback" class="instrument gt-map-fallback" style="height:500px"><span class="readout">Loading map…</span></div>
+        </ArchitectureMap>
+      </>
+    ) : null
+  }
+
+  {
+    protocolEdges.length > 0 ? (
+      <>
+        <h2 class="section-title">Protocol edges <small>{inbound.length} inbound · {outbound.length} outbound</small></h2>
+        <div class="table-wrap">
+          <table class="data">
+            <thead><tr><th>Direction</th><th>Protocol</th><th>From</th><th>To</th><th>Carries</th><th>Example</th></tr></thead>
+            <tbody>
+              {[...inbound.map((edge) => ["in", edge] as const), ...outbound.map((edge) => ["out", edge] as const), ...protocolEdges.filter((edge) => !inbound.includes(edge) && !outbound.includes(edge)).map((edge) => ["internal", edge] as const)].map(([direction, edge]) => {
+                const protocol = edgeProtocol(edge.kind);
+                const via = edge.via ? ctx.entities.get(edge.via) : undefined;
+                return (
+                  <tr>
+                    <td class="faint">{direction}</td>
+                    <td><span class="badge" style={`--c: var(--p-${protocol})`}>{PROTOCOL_LABELS[protocol]}</span></td>
+                    <td>{linkOf(edge.from) ? <a class="link" href={linkOf(edge.from)}>{label(edge.from)}</a> : label(edge.from)}</td>
+                    <td>{linkOf(edge.to) ? <a class="link" href={linkOf(edge.to)}>{label(edge.to)}</a> : label(edge.to)}</td>
+                    <td class="muted">{edge.label ?? edge.weight ?? ""}</td>
+                    <td>{via ? <a class="mono link" href={ctx.entityHref(via.id)}>{via.name}</a> : null}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </>
+    ) : null
+  }
+
+  {
+    byKind.length > 0 ? (
+      <>
+        <h2 class="section-title">Defined here <small>{entities.length} entities</small></h2>
+        <div class="gt-owned">
+          {byKind.map(([kind, list]) => {
+            const protocol = entityProtocol(kind);
+            return (
+              <section class="gt-owned-group">
+                <h3>
+                  <span class="badge" style={protocol ? `--c: var(--p-${protocol})` : undefined}>{KIND_BADGES[kind]}</span> {refEntityKindLabel(kind, list.length)} <span class="faint">{list.length}</span>
+                </h3>
+                <div class="gt-owned-list">
+                  {list.slice(0, 80).map((entity) => <a class="mono" href={ctx.entityHref(entity.id)}>{entity.name}</a>)}
+                  {list.length > 80 ? <a class="faint link" href={ctx.url(sectionFor[kind] ?? "reference")}>+{list.length - 80} more</a> : null}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      </>
+    ) : null
+  }
+
+  {
+    rendered ? (
+      <>
+        <h2 class="section-title">README <small class="mono">{readmePath}</small></h2>
+        <article class="prose panel panel-body gt-readme" set:html={rendered.html} />
+      </>
+    ) : null
+  }
+</Layout>

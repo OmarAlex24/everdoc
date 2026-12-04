@@ -1,0 +1,16 @@
+---
+import KindPage from "../../../components/KindPage.astro";
+import { groupBy } from "../../../lib/grouping.js";
+import { channelPaths, ctxFor, routeFor } from "../../../lib/page.js";
+
+export function getStaticPaths() {
+  return channelPaths("events");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const md = routeFor(`${channel}/reference/events`)?.md;
+const list = ctx.snapshot.entities.filter((entity) => entity.kind === "event");
+const groups = groupBy(list, (entity) => ctx.shortName(entity.workspace) ?? "repository");
+---
+
+<KindPage ctx={ctx} sub="reference/events" title="Events" crumb="Events" kinds={["event"]} groups={groups} lede={`${list.length} entries. Events emitted and subscribed through buses and emitters.`} {...(md ? { md } : {})} />
