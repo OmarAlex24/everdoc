@@ -1,5 +1,5 @@
 import { formatTypeShape, makeEntityId, refEntityKindLabel, type Flow, type GraphEdge, type GraphNode, type RefEntity, type Snapshot, type SourceRef, type TypeShape, type Workspace } from "@groundtruth/ir";
-import { permalink, planPages } from "@groundtruth/llms";
+import { flowDocPath, permalink, planPages } from "@groundtruth/llms";
 
 export const SEARCH_TYPES = ["entity", "workspace", "flow", "doc"] as const;
 export type SearchType = (typeof SEARCH_TYPES)[number];
@@ -75,7 +75,7 @@ function searchIndex(snapshot: Snapshot): Doc[] {
     add({ type: "workspace", id: workspace.id, kind: workspace.role, name: workspace.name, extra: `${workspace.path} ${workspace.description ?? ""} ${workspace.runtimes.join(" ")}`.toLowerCase(), summary: `${workspace.role} at ${workspace.path}`, docsPath: `architecture/${plan.workspaces.get(workspace.id)}.md`, source: workspace.manifest }, [workspace.path]);
   }
   for (const flow of snapshot.flows) {
-    add({ type: "flow", id: flow.id, kind: flow.trigger.kind, name: flow.title, extra: `${flow.summary ?? ""} ${flow.trigger.label} ${flow.steps.map((step) => step.title).join(" ")}`.toLowerCase(), summary: `${flow.steps.length} steps, ${flow.completeness ?? "unknown"}`, docsPath: `flows/${plan.flows.get(flow.id)}.md` }, [flow.trigger.label]);
+    add({ type: "flow", id: flow.id, kind: flow.trigger.kind, name: flow.title, extra: `${flow.summary ?? ""} ${flow.trigger.label} ${flow.steps.map((step) => step.title).join(" ")}`.toLowerCase(), summary: `${flow.steps.length} steps, ${flow.completeness ?? "unknown"}`, docsPath: flowDocPath(plan, flow.id) }, [flow.trigger.label]);
   }
   for (const page of snapshot.docs) {
     add({ type: "doc", id: page.id, kind: page.status ?? "fresh", name: page.title, extra: `${page.path} ${page.headings.map((heading) => heading.text).join(" ")}`.toLowerCase(), summary: page.path, source: { path: page.path } }, [page.path]);
@@ -321,7 +321,7 @@ export function flowDetails(snapshot: Snapshot, channel: string, flow: Flow) {
     completeness: flow.completeness ?? "unknown",
     pinned: flow.pinned,
     score: flow.score,
-    docs: `docs://${channel}/flows/${plan.flows.get(flow.id)}.md`,
+    docs: `docs://${channel}/${flowDocPath(plan, flow.id)}`,
     steps: flow.steps.map((step, index) => ({
       step: index + 1,
       title: step.title,

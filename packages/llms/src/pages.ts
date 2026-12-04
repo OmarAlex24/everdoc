@@ -1,6 +1,6 @@
 import { formatTypeShape, makeEntityId, REF_ENTITY_KINDS, type Flow, type GraphEdge, type GraphView, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape, type Workspace } from "@groundtruth/ir";
 import { renderDiffMarkdown } from "./diff-md.js";
-import { attr, capitalize, cmp, code, kindCounts, kindTitle, oneLine, planPages, relLink, rpcNamespace, shortName, shortSha, sourceLink, table, type PagePlan } from "./plan.js";
+import { attr, capitalize, cmp, code, flowDocPath, isKeyFlow, kindCounts, kindTitle, oneLine, planPages, rankFlows, relLink, rpcNamespace, shortName, shortSha, sourceLink, table, type PagePlan } from "./plan.js";
 
 const SHAPE = { maxDepth: 3, maxItems: 24, maxLength: 1200 } as const;
 const MAX_USAGES = 5;
@@ -23,10 +23,10 @@ export function renderMarkdownPages(snapshot: Snapshot, diffs: readonly Snapshot
   pages.set("architecture.md", architecturePage(ctx));
   for (const workspace of snapshot.workspaces) pages.set(`architecture/${plan.workspaces.get(workspace.id)}.md`, workspacePage(ctx, workspace));
   pages.set("flows.md", flowsPage(ctx));
-  for (const flow of snapshot.flows) pages.set(`flows/${plan.flows.get(flow.id)}.md`, flowPage(ctx, flow));
+  for (const flow of snapshot.flows) if (plan.flowPages.has(flow.id)) pages.set(`flows/${plan.flows.get(flow.id)}.md`, flowPage(ctx, flow));
   pages.set("reference/cli.md", entityListPage(ctx, "reference/cli.md", "CLI commands", ["cli-command"]));
   pages.set("reference/env.md", envPage(ctx));
-  for (const [key, list] of plan.rpcNamespaces) pages.set(`reference/rpc/${key}.md`, groupPage(ctx, `reference/rpc/${key}.md`, `RPC: ${groupLabel(list, "rpc")}`, list));
+  for (const [key, list] of plan.rpcNamespaces) pages.set(`reference/rpc/${key}.md`, groupPage(ctx, `reference/rpc/${key}.md`, `RPC: ${groupLabel(list)}`, list));
   for (const [key, list] of plan.httpGroups) pages.set(`reference/http/${key}.md`, groupPage(ctx, `reference/http/${key}.md`, `HTTP: ${key}`, list));
   pages.set("reference/ipc.md", entityListPage(ctx, "reference/ipc.md", "IPC channels", ["ipc-channel"]));
   pages.set("reference/mcp.md", entityListPage(ctx, "reference/mcp.md", "MCP tools, resources, and prompts", ["mcp-tool", "mcp-resource", "mcp-prompt"]));
@@ -34,7 +34,7 @@ export function renderMarkdownPages(snapshot: Snapshot, diffs: readonly Snapshot
   for (const [path, title, kind] of [["reference/events.md", "Events", "event"], ["reference/processes.md", "External processes", "external-process"], ["reference/config.md", "Config files", "config-file"]] as const) {
     if (snapshot.entities.some((entity) => entity.kind === kind)) pages.set(path, entityListPage(ctx, path, title, [kind]));
   }
-  for (const [key, list] of plan.schemaModules) pages.set(`reference/schemas/${key}.md`, groupPage(ctx, `reference/schemas/${key}.md`, `Schemas: ${groupLabel(list, "schema")}`, list));
+  for (const [key, list] of plan.schemaModules) pages.set(`reference/schemas/${key}.md`, groupPage(ctx, `reference/schemas/${key}.md`, `Schemas: ${plan.schemaLabels.get(key) ?? key}`, list));
   pages.set("changes.md", changesPage(ctx));
   pages.set("about/coverage.md", coveragePage(ctx));
   for (const diff of diffs) pages.set(comparePagePath(diff), renderDiffMarkdown(diff, { repoUrl: snapshot.meta.repo.url }));
@@ -75,9 +75,9 @@ function indexPage(ctx: Ctx): string {
     ["reference/routes.md", "UI routes", ["route"]],
   ];
   for (const [path, label, kinds] of refs) lines.push(`  - [${label}](${path}) (${kinds.reduce((sum, kind) => sum + (counts.get(kind) ?? 0), 0)})`);
-  if (ctx.plan.rpcNamespaces.size > 0) lines.push(`  - RPC: ${[...ctx.plan.rpcNamespaces].map(([key, list]) => `[${groupLabel(list, "rpc")}](reference/rpc/${key}.md)`).join(", ")}`);
+  if (ctx.plan.rpcNamespaces.size > 0) lines.push(`  - RPC: ${[...ctx.plan.rpcNamespaces].map(([key, list]) => `[${groupLabel(list)}](reference/rpc/${key}.md)`).join(", ")}`);
   if (ctx.plan.httpGroups.size > 0) lines.push(`  - HTTP: ${[...ctx.plan.httpGroups.keys()].map((key) => `[${key}](reference/http/${key}.md)`).join(", ")}`);
-  if (ctx.plan.schemaModules.size > 0) lines.push(`  - Schemas: ${ctx.plan.schemaModules.size} modules, e.g. ${[...ctx.plan.schemaModules].sort((a, b) => b[1].length - a[1].length || cmp(a[0], b[0])).slice(0, 8).map(([key, list]) => `[${groupLabel(list, "schema")}](reference/schemas/${key}.md)`).join(", ")}`);
+  if (ctx.plan.schemaModules.size > 0) lines.push(`  - Schemas (${ctx.plan.schemaModules.size} pages): ${[...ctx.plan.schemaModules].map(([key, list]) => `[${ctx.plan.schemaLabels.get(key) ?? key}](reference/schemas/${key}.md) (${list.length})`).join(", ")}`);
   lines.push("- [Changes](changes.md): releases and recent commits");
   for (const diff of ctx.diffs) lines.push(`- [Compare ${diff.base.channel} → ${diff.head.channel}](${relLink("index.md", `../${comparePagePath(diff)}`)}): ${diff.headline}`);
   lines.push("- [Coverage](about/coverage.md): what the extractors found and how complete it is", "");
@@ -193,11 +193,28 @@ function workspacePage(ctx: Ctx, workspace: Workspace): string {
 }
 
 function flowsPage(ctx: Ctx): string {
+  const { snapshot, plan } = ctx;
+  const nodes = new Map(snapshot.graph.nodes.map((node) => [node.id, node]));
+  const label = (id: string) => nodes.get(id)?.label ?? id;
   const lines = header(ctx, "Flows");
-  const key = ctx.snapshot.flows.filter((flow) => flow.pinned || flow.tags?.includes("key"));
-  const row = (flow: Flow) => [`[${flow.title}](flows/${ctx.plan.flows.get(flow.id)}.md)`, `${flow.trigger.kind}: ${flow.trigger.label}`, flow.steps.length, flow.completeness ?? "", flow.pinned ? "pinned" : (flow.score ?? "")];
-  lines.push("## Key flows", "", table(["Flow", "Trigger", "Steps", "Completeness", "Score"], key.map(row)));
-  lines.push(`## All flows (${ctx.snapshot.flows.length})`, "", table(["Flow", "Trigger", "Steps", "Completeness", "Score"], ctx.snapshot.flows.map(row)));
+  const ranked = rankFlows(snapshot.flows);
+  const link = (flow: Flow) => {
+    const path = flowDocPath(plan, flow.id);
+    return `[${flow.title}](${path.startsWith("flows.md#") ? path.slice("flows.md".length) : path})`;
+  };
+  const row = (flow: Flow) => [link(flow), `${flow.trigger.kind}: ${flow.trigger.label}`, flow.steps.length, flow.completeness ?? "", flow.pinned ? "pinned" : (flow.score ?? "")];
+  lines.push("## Key flows", "", table(["Flow", "Trigger", "Steps", "Completeness", "Score"], ranked.filter(isKeyFlow).map(row)));
+  lines.push(`## All flows (${snapshot.flows.length})`, "", `Ranked by score. The top ${plan.flowPages.size} have their own page; the rest are summarized below.`, "", table(["Flow", "Trigger", "Steps", "Completeness", "Score"], ranked.map(row)));
+  const rest = ranked.filter((flow) => !plan.flowPages.has(flow.id));
+  if (rest.length > 0) {
+    lines.push(`## Other flows (${rest.length})`, "");
+    for (const flow of rest) {
+      lines.push(`<a id="${plan.flows.get(flow.id)}"></a>`, "", `### ${flow.title}`, "");
+      lines.push(`- Trigger: ${flow.trigger.kind} ${code(flow.trigger.label)}${flow.trigger.entity ? ` (${entityLink(ctx, "flows.md", flow.trigger.entity)})` : ""} · ${flow.completeness ?? "unknown"}`);
+      flow.steps.forEach((step, index) => lines.push(`${index + 1}. ${step.title}: ${label(step.from)} → ${label(step.to)}${step.via ? ` via ${step.via}` : ""}${step.unresolved ? " · unresolved" : ""}${step.source ? ` (${sourceLink(snapshot, step.source)})` : ""}`));
+      lines.push("");
+    }
+  }
   return lines.join("\n");
 }
 
@@ -397,9 +414,7 @@ function entityIndex(snapshot: Snapshot): Map<string, RefEntity> {
   return index;
 }
 
-function groupLabel(list: readonly RefEntity[], kind: "rpc" | "schema"): string {
+function groupLabel(list: readonly RefEntity[]): string {
   const first = list[0];
-  if (!first) return "";
-  if (kind === "rpc" && first.kind === "rpc") return rpcNamespace(first);
-  return first.source.path.replace(/\.[cm]?[jt]sx?$/, "");
+  return first?.kind === "rpc" ? rpcNamespace(first) : "";
 }

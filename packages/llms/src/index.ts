@@ -7,5 +7,5 @@ export { renderLlmsTxt, type LlmsChannel, type LlmsTxtContext } from "./llms-txt
 export { renderLlmsFullTxt } from "./full.js";
 export { renderMarkdownPages, comparePagePath } from "./pages.js";
 export { renderDiffMarkdown, type DiffMarkdownOptions } from "./diff-md.js";
-export { planPages, permalink, slug, rpcNamespace, httpGroup, schemaModule, relLink, type EntityPage, type PagePlan } from "./plan.js";
+export { planPages, permalink, slug, rpcNamespace, httpGroup, schemaGroups, rankFlows, isKeyFlow, flowDocPath, relLink, MAX_FLOW_PAGES, MAX_SCHEMAS_PER_PAGE, type EntityPage, type PagePlan } from "./plan.js";
 export { buildSiteManifest, SITE_MANIFEST_FILE, type SiteManifest } from "./manifest.js";

@@ -137,7 +137,7 @@ export function renderLlmsFullTxt(snapshot: Snapshot, diff?: SnapshotDiff): stri
   if (schemas.length > 0) {
     out.push(`## Schemas (${schemas.length})`, "");
     const modules = [...plan.schemaModules].sort((a, b) => b[1].length - a[1].length || cmp(a[0], b[0]));
-    out.push(`By module: ${modules.slice(0, 40).map(([key, list]) => `${key} ${list.length}`).join(", ")}${modules.length > 40 ? `, … +${modules.length - 40} modules` : ""}.`, "");
+    out.push(`By group: ${modules.slice(0, 40).map(([key, list]) => `${plan.schemaLabels.get(key) ?? key} ${list.length}`).join(", ")}${modules.length > 40 ? `, … +${modules.length - 40} groups` : ""}.`, "");
     const references = new Map<string, number>();
     const visit = (shape: TypeShape | undefined): void => {
       if (!shape) return;

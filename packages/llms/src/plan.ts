@@ -1,4 +1,4 @@
-import { formatPermalink, refEntityKindLabel, type Id, type RefEntity, type RefEntityKind, type Snapshot, type SourceRef, type Workspace } from "@groundtruth/ir";
+import { formatPermalink, refEntityKindLabel, type Flow, type Id, type RefEntity, type RefEntityKind, type Snapshot, type SourceRef, type Workspace } from "@groundtruth/ir";
 
 /** URL-safe slug: lowercase ASCII letters, digits, `_`, and `-`. */
 export function slug(text: string): string {
@@ -25,12 +25,24 @@ export interface EntityPage {
  */
 export interface PagePlan {
   workspaces: Map<Id, string>;
+  /** Slug of every flow (its anchor on `flows.md`, and its page name when it has one). */
   flows: Map<Id, string>;
+  /** Flows that get a standalone `flows/<slug>.md` page: key flows first, then by score (see {@link MAX_FLOW_PAGES}). */
+  flowPages: Set<Id>;
   entities: Map<Id, EntityPage>;
   rpcNamespaces: Map<string, RefEntity[]>;
   httpGroups: Map<string, RefEntity[]>;
+  /** Schema page key → schemas, grouped by owning workspace (split by directory past {@link MAX_SCHEMAS_PER_PAGE}). */
   schemaModules: Map<string, RefEntity[]>;
+  /** Schema page key → display label, e.g. `contracts` or `server/orchestration`. */
+  schemaLabels: Map<string, string>;
 }
+
+/** Flows with a standalone page; the rest are listed compactly on `flows.md`. */
+export const MAX_FLOW_PAGES = 60;
+
+/** A schema group larger than this is split by directory, then by file. */
+export const MAX_SCHEMAS_PER_PAGE = 250;
 
 const SINGLE_PAGE: Partial<Record<RefEntityKind, string>> = {
   "cli-command": "reference/cli.md",
@@ -69,15 +81,23 @@ export function planPages(snapshot: Snapshot): PagePlan {
   };
   const rpcRaw = new Map<string, RefEntity[]>();
   const httpRaw = new Map<string, RefEntity[]>();
-  const schemaRaw = new Map<string, RefEntity[]>();
   for (const entity of snapshot.entities) {
     if (entity.kind === "rpc") group(rpcRaw, slug(rpcNamespace(entity)), entity);
     else if (entity.kind === "http-route") group(httpRaw, slug(httpGroup(entity.path)), entity);
-    else if (entity.kind === "schema") group(schemaRaw, slug(schemaModule(entity, entity.workspace ? byId.get(entity.workspace) : undefined)), entity);
   }
   const sortGroups = (map: Map<string, RefEntity[]>) => new Map([...map].sort(([a], [b]) => cmp(a, b)).map(([key, list]) => [key, list.sort((a, b) => cmp(a.name, b.name) || cmp(a.id, b.id))]));
   const rpcNamespaces = sortGroups(rpcRaw);
   const httpGroups = sortGroups(httpRaw);
+  const schemaLabels = new Map<string, string>();
+  const schemaRaw = new Map<string, RefEntity[]>();
+  const usedSchemaKeys = new Set<string>();
+  for (const [label, list] of schemaGroups(snapshot.entities.filter((entity) => entity.kind === "schema"), byId)) {
+    let key = slug(label);
+    for (let n = 2; usedSchemaKeys.has(key); n++) key = `${slug(label)}-${n}`;
+    usedSchemaKeys.add(key);
+    schemaLabels.set(key, label);
+    schemaRaw.set(key, list);
+  }
   const schemaModules = sortGroups(schemaRaw);
   for (const [key, list] of rpcNamespaces) for (const entity of list) entities.set(entity.id, { path: `reference/rpc/${key}.md`, anchor: slug(entity.id) });
   for (const [key, list] of httpGroups) for (const entity of list) entities.set(entity.id, { path: `reference/http/${key}.md`, anchor: slug(entity.id) });
@@ -86,7 +106,8 @@ export function planPages(snapshot: Snapshot): PagePlan {
     const path = SINGLE_PAGE[entity.kind];
     if (path) entities.set(entity.id, { path, anchor: slug(entity.id) });
   }
-  const plan: PagePlan = { workspaces, flows, entities, rpcNamespaces, httpGroups, schemaModules };
+  const flowPages = new Set(rankFlows(snapshot.flows).slice(0, MAX_FLOW_PAGES).map((flow) => flow.id));
+  const plan: PagePlan = { workspaces, flows, flowPages, entities, rpcNamespaces, httpGroups, schemaModules, schemaLabels };
   plans.set(snapshot, plan);
   return plan;
 }
@@ -104,12 +125,57 @@ export function httpGroup(path: string): string {
   return (segments[0] === "api" || /^v\d+$/.test(segments[0] as string)) && segments[1] ? `${segments[0]}-${segments[1]}` : (segments[0] as string);
 }
 
-/** Workspace short name plus the file path inside it, e.g. `contracts/orchestration`. */
-export function schemaModule(entity: RefEntity, workspace: Workspace | undefined): string {
-  const path = entity.source.path.replace(/\.[cm]?[jt]sx?$/, "");
-  if (!workspace) return path;
-  const inner = workspace.path === "." ? path : path.slice(workspace.path.length + 1);
-  return `${shortName(workspace.name)}/${inner.replace(/^(src|lib)\//, "")}`;
+/** True for flows pinned in the config or tagged `key` by the engine. */
+export function isKeyFlow(flow: Flow): boolean {
+  return flow.pinned || (flow.tags?.includes("key") ?? false);
+}
+
+/** Flows in display order: key flows first, then by score, step count, and ID. */
+export function rankFlows(flows: readonly Flow[]): Flow[] {
+  return [...flows].sort((a, b) => Number(isKeyFlow(b)) - Number(isKeyFlow(a)) || (b.score ?? 0) - (a.score ?? 0) || b.steps.length - a.steps.length || cmp(a.id, b.id));
+}
+
+/** Markdown location of a flow: its own page, or its anchor on `flows.md`. */
+export function flowDocPath(plan: PagePlan, flowId: Id): string {
+  const name = plan.flows.get(flowId) ?? slug(flowId);
+  return plan.flowPages.has(flowId) ? `flows/${name}.md` : `flows.md#${name}`;
+}
+
+/**
+ * Groups schemas into pages by owning workspace (short name). A group with more than
+ * {@link MAX_SCHEMAS_PER_PAGE} schemas is split by the next directory level under the
+ * workspace (`src/` and `lib/` are skipped), down to single files. Returns label → schemas,
+ * e.g. `contracts` or `server/orchestration`.
+ */
+export function schemaGroups(schemas: readonly RefEntity[], workspaces: ReadonlyMap<Id, Workspace>): Map<string, RefEntity[]> {
+  const buckets = new Map<string, Array<{ entity: RefEntity; parts: string[] }>>();
+  for (const entity of schemas) {
+    const workspace = entity.workspace ? workspaces.get(entity.workspace) : undefined;
+    const path = entity.source.path.replace(/\.[cm]?[jt]sx?$/, "");
+    const inner = !workspace || workspace.path === "." ? path : path.slice(workspace.path.length + 1);
+    const parts = inner.replace(/^(src|lib)\//, "").split("/");
+    const owner = workspace ? shortName(workspace.name) : (path.includes("/") ? (path.split("/")[0] as string) : "root");
+    let bucket = buckets.get(owner);
+    if (!bucket) buckets.set(owner, (bucket = []));
+    bucket.push({ entity, parts: workspace ? parts : parts.slice(1) });
+  }
+  const out = new Map<string, RefEntity[]>();
+  const split = (label: string, items: Array<{ entity: RefEntity; parts: string[] }>, depth: number): void => {
+    if (items.length <= MAX_SCHEMAS_PER_PAGE || items.every((item) => item.parts.length <= depth)) {
+      out.set(label, items.map((item) => item.entity));
+      return;
+    }
+    const children = new Map<string, Array<{ entity: RefEntity; parts: string[] }>>();
+    for (const item of items) {
+      const key = item.parts.length > depth ? (item.parts[depth] as string) : "(root)";
+      let child = children.get(key);
+      if (!child) children.set(key, (child = []));
+      child.push(item);
+    }
+    for (const [key, child] of [...children].sort(([a], [b]) => cmp(a, b))) split(`${label}/${key}`, child, depth + 1);
+  };
+  for (const [owner, items] of [...buckets].sort(([a], [b]) => cmp(a, b))) split(owner, items, 0);
+  return out;
 }
 
 function uniqueSlugs<T>(items: readonly T[], id: (item: T) => Id, make: (item: T) => string): Map<Id, string> {

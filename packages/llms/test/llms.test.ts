@@ -1,7 +1,7 @@
 import { canonicalStringify, makeEntityId, type Snapshot } from "@groundtruth/ir";
 import { describe, expect, it } from "vitest";
 import { buildSnapshot } from "../../ir/test/fixture.js";
-import { comparePagePath, planPages, renderDiffMarkdown, renderLlmsFullTxt, renderLlmsTxt, renderMarkdownPages } from "../src/index.js";
+import { comparePagePath, flowDocPath, MAX_FLOW_PAGES, MAX_SCHEMAS_PER_PAGE, planPages, rankFlows, renderDiffMarkdown, renderLlmsFullTxt, renderLlmsTxt, renderMarkdownPages, schemaGroups } from "../src/index.js";
 import type { SnapshotDiff } from "@groundtruth/ir";
 
 const stable = buildSnapshot();
@@ -147,5 +147,38 @@ describe("markdown pages", () => {
     const again = renderMarkdownPages(JSON.parse(canonicalStringify(stable)) as Snapshot, [diff]);
     expect(canonicalStringify(again)).toBe(canonicalStringify(pages));
     expect(renderLlmsFullTxt(JSON.parse(JSON.stringify(stable)) as Snapshot)).toBe(renderLlmsFullTxt(stable));
+  });
+});
+
+describe("page plan limits", () => {
+  it("groups schemas by owning workspace and splits a large group by directory, then by file", () => {
+    const web = stable.workspaces[0] as Snapshot["workspaces"][number];
+    const schema = (name: string, path: string): Extract<Snapshot["entities"][number], { kind: "schema" }> => ({ id: makeEntityId("schema", name), kind: "schema", name, source: { path, line: 1 }, workspace: web.id, shape: { kind: "object", fields: [] } });
+    const small = schemaGroups([schema("A", "apps/web/src/a.ts"), schema("B", "apps/web/src/deep/b.ts")], new Map([[web.id, web]]));
+    expect([...small.keys()]).toEqual(["web"]);
+    const many = [
+      ...Array.from({ length: MAX_SCHEMAS_PER_PAGE }, (_, index) => schema(`X${index}`, `apps/web/src/state/x${index % 3}.ts`)),
+      ...Array.from({ length: 10 }, (_, index) => schema(`Y${index}`, `apps/web/src/y.ts`)),
+    ];
+    const split = schemaGroups(many, new Map([[web.id, web]]));
+    expect([...split.keys()]).toEqual(["web/state", "web/y"]);
+    expect(split.get("web/state")).toHaveLength(MAX_SCHEMAS_PER_PAGE);
+    const plan = planPages(buildSnapshot({ entities: [...stable.entities.filter((entity) => entity.kind !== "schema"), ...many] }));
+    expect([...plan.schemaLabels.values()]).toEqual(["web/state", "web/y"]);
+    expect(plan.entities.get(makeEntityId("schema", "Y1"))?.path).toBe("reference/schemas/web-y.md");
+  });
+
+  it("gives only the top-ranked flows a page and lists the rest on flows.md", () => {
+    const flows = Array.from({ length: MAX_FLOW_PAGES + 5 }, (_, index) => ({ id: makeEntityId("flow", `f${index}`), title: `Flow ${index}`, trigger: { kind: "rpc", label: `m${index}` }, steps: [], pinned: false, score: index }));
+    const snapshot = buildSnapshot({ flows });
+    const plan = planPages(snapshot);
+    expect(plan.flowPages.size).toBe(MAX_FLOW_PAGES);
+    expect(rankFlows(flows)[0]?.id).toBe(makeEntityId("flow", `f${MAX_FLOW_PAGES + 4}`));
+    expect(flowDocPath(plan, makeEntityId("flow", "f0"))).toBe("flows.md#f0");
+    expect(flowDocPath(plan, makeEntityId("flow", `f${MAX_FLOW_PAGES + 4}`))).toBe(`flows/f${MAX_FLOW_PAGES + 4}.md`);
+    const pages = renderMarkdownPages(snapshot);
+    expect(Object.keys(pages).filter((path) => path.startsWith("flows/"))).toHaveLength(MAX_FLOW_PAGES);
+    expect(pages["flows.md"]).toContain('<a id="f0"></a>');
+    expect(pages["flows.md"]).toContain("[Flow 0](#f0)");
   });
 });

@@ -1,6 +1,6 @@
 import { refEntityKindLabel, type Snapshot, type SnapshotDiff } from "@groundtruth/ir";
 import { comparePagePath } from "./pages.js";
-import { kindCounts, oneLine, planPages, shortSha } from "./plan.js";
+import { flowDocPath, isKeyFlow, kindCounts, oneLine, planPages, rankFlows, shortSha } from "./plan.js";
 
 export interface LlmsChannel {
   name: string;
@@ -57,7 +57,7 @@ export function renderLlmsTxt(ctx: LlmsTxtContext): string {
     lines.push("");
     lines.push("## Flows", "");
     lines.push(`- [All flows](${url(`${name}/flows.md`)}): ${snapshot.flows.length} step-by-step execution paths with source permalinks`);
-    for (const flow of snapshot.flows.filter((item) => item.pinned || item.tags?.includes("key")).slice(0, 12)) lines.push(`- [${flow.title}](${url(`${name}/flows/${plan.flows.get(flow.id)}.md`)}): ${flow.steps.length} steps, ${flow.completeness ?? "unknown"}`);
+    for (const flow of rankFlows(snapshot.flows).filter(isKeyFlow).slice(0, 12)) lines.push(`- [${flow.title}](${url(`${name}/${flowDocPath(plan, flow.id)}`)}): ${flow.steps.length} steps, ${flow.completeness ?? "unknown"}`);
     lines.push("");
     lines.push("## Reference", "");
     lines.push(`- [CLI](${url(`${name}/reference/cli.md`)}): ${count("cli-command")} with flags and arguments`);
