@@ -409,6 +409,7 @@ const graphEdgeV = object<GraphEdge>({
   kind: oneOf(EDGE_KINDS),
   label: opt(str),
   via: opt(nonEmpty),
+  entities: opt(array(nonEmpty)),
   weight: opt(num),
   sources: opt(array(sourceRefV)),
 });
@@ -687,6 +688,7 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
     ref(nodes, "node", edge.from, `$.graph.edges[${i}].from`);
     ref(nodes, "node", edge.to, `$.graph.edges[${i}].to`);
     ref(entities, "entity", edge.via, `$.graph.edges[${i}].via`);
+    edge.entities?.forEach((id, j) => ref(entities, "entity", id, `$.graph.edges[${i}].entities[${j}]`));
   });
 
   snapshot.graph.views.forEach((view, i) => {

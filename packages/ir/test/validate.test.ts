@@ -115,6 +115,7 @@ describe("validateSnapshot", () => {
       s.workspaces[0].dependencies.push("workspace:ghost");
       s.graph.edges[0].to = "module:ghost";
       s.graph.edges[0].via = "rpc:ghost";
+      s.graph.edges[0].entities = [s.entities[0].id, "rpc:ghost"];
       s.graph.views[0].edges.push("edge:ghost");
       s.graph.views[0].layout[0].parent = "module:ghost";
       s.flows[0].steps[0].from = "module:ghost";
@@ -125,6 +126,7 @@ describe("validateSnapshot", () => {
       "dangling-reference $.workspaces[0].dependencies[1]",
       "dangling-reference $.graph.edges[0].to",
       "dangling-reference $.graph.edges[0].via",
+      "dangling-reference $.graph.edges[0].entities[1]",
       "dangling-reference $.graph.views[0].edges[1]",
       "dangling-reference $.graph.views[0].layout[0].parent",
       "dangling-reference $.flows[0].steps[0].from",

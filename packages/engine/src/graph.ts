@@ -342,6 +342,7 @@ export function buildGraph(input: GraphInput): BuiltGraph {
       to: entry.to,
       kind: entry.kind,
       via: (ranked[0] as [Id, number])[0],
+      entities: [...entry.entities.keys()].sort(),
       weight: entry.entities.size,
       label: `${entry.entities.size} ${noun}${entry.entities.size === 1 ? "" : noun === "process" ? "es" : "s"}`,
       sources: entry.sources,

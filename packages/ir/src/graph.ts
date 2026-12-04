@@ -49,8 +49,10 @@ export interface GraphEdge {
   to: Id;
   kind: EdgeKind;
   label?: string;
-  /** Reference entity this edge travels through (e.g. an RPC method). */
+  /** Reference entity this edge travels through (e.g. an RPC method); the most used one when several do. */
   via?: Id;
+  /** Every reference entity carried by this edge, sorted by ID (`via` is one of them). */
+  entities?: Id[];
   /** Number of underlying occurrences merged into this edge. */
   weight?: number;
   sources?: SourceRef[];
