@@ -77,6 +77,16 @@ describe("llms.txt", () => {
   it("uses root-relative links without a site URL", () => {
     expect(renderLlmsTxt({ title: "Acme", channels: [{ name: "stable", snapshot: stable }] })).toContain("](/stable/architecture.md)");
   });
+
+  it("prefixes root-relative links with a non-root base path", () => {
+    for (const basePath of ["/atlas/", "atlas", "/atlas"]) {
+      const links = [...renderLlmsTxt({ title: "Acme", basePath, channels: [{ name: "stable", snapshot: stable }], diffs: [diff] }).matchAll(/\]\(([^)]+)\)/g)].map((match) => match[1] as string).filter((link) => !link.startsWith("http"));
+      expect(links.length).toBeGreaterThan(5);
+      expect(links.filter((link) => !link.startsWith("/atlas/")), basePath).toEqual([]);
+      expect(links).toContain("/atlas/mcp");
+    }
+    expect(renderLlmsTxt({ title: "Acme", basePath: "/atlas/", siteUrl: "https://acme.dev/docs", channels: [{ name: "stable", snapshot: stable }] })).toContain("](https://acme.dev/docs/stable/architecture.md)");
+  });
 });
 
 describe("llms-full.txt", () => {

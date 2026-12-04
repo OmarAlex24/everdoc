@@ -13,6 +13,8 @@ export interface LlmsTxtContext {
   description?: string;
   /** Public base URL of the site; links are root-relative when omitted. */
   siteUrl?: string;
+  /** Base path of root-relative links when `siteUrl` is omitted, e.g. `/atlas/`. Default `/`. */
+  basePath?: string;
   /** Channels in display order (the first one is the default). */
   channels: readonly LlmsChannel[];
   diffs?: readonly SnapshotDiff[];
@@ -25,7 +27,7 @@ export interface LlmsTxtContext {
  * then H2 sections of `- [name](url): notes` links, with an `Optional` section last.
  */
 export function renderLlmsTxt(ctx: LlmsTxtContext): string {
-  const base = ctx.siteUrl ? ctx.siteUrl.replace(/\/+$/, "") : "";
+  const base = ctx.siteUrl ? ctx.siteUrl.replace(/\/+$/, "") : (ctx.basePath ?? "").replace(/^\/*/, "/").replace(/\/+$/, "");
   const url = (path: string) => `${base}/${path.replace(/^\/+/, "")}`;
   const primary = ctx.channels[0];
   const lines: string[] = [`# ${ctx.title}`, ""];

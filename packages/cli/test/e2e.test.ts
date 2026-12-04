@@ -9,6 +9,7 @@ import { assertSnapshotDeterministic } from "@groundtruth/sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { main, serveSite } from "../src/index.js";
 import { createFixtureRepo } from "./fixture-repo.js";
+import { checkSiteLinks } from "./site-links.js";
 
 let repo: string;
 let snapshot: Snapshot;
@@ -287,6 +288,12 @@ describe("Phase 3: grt build and grt serve", () => {
     expect(home).not.toMatch(/t3code|T3 Code/i);
   });
 
+  it("grt build output has no broken links", () => {
+    const report = checkSiteLinks(site, "/");
+    expect(report.problems).toEqual([]);
+    expect(report.checked).toBeGreaterThan(1000);
+  });
+
   it("grt serve serves clean URLs, Markdown, and JSON with the right content types", async () => {
     const get = (path: string) => fetch(`${origin}${path}`);
     const page = await get("/stable/architecture");
@@ -313,6 +320,50 @@ describe("Phase 3: grt build and grt serve", () => {
     expect(init.result["serverInfo"]).toMatchObject({ name: "groundtruth" });
     const tools = await rpc("/nightly/mcp", { jsonrpc: "2.0", id: 2, method: "tools/list" });
     expect((tools.result["tools"] as Array<{ name: string }>).map((tool) => tool.name)).toContain("search");
+  });
+});
+
+describe("non-root --base (GitHub Pages project site)", () => {
+  const base = "/t3code-atlas/";
+  let site: string;
+  let server: Server | undefined;
+  let origin: string;
+
+  beforeAll(async () => {
+    site = join(dirname(repo), "site-base");
+    const lines: string[] = [];
+    // No trailing slash on purpose: the base is normalized everywhere.
+    const code = await main(["build", "--config", join(repo, "groundtruth.config.ts"), "--local-repo", repo, "--out", site, "--work-dir", join(dirname(repo), ".gt-base"), "--base", "/t3code-atlas", "--quiet"], { out: (text) => lines.push(text), err: (text) => lines.push(text) });
+    expect(code, lines.join("\n")).toBe(0);
+    server = await serveSite({ dir: site, port: 0, base });
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }, 240_000);
+
+  afterAll(() => server?.close());
+
+  it("keeps every page link, asset, island prop, JSON href, and llms.txt link under the base", () => {
+    const report = checkSiteLinks(site, base);
+    expect(report.problems).toEqual([]);
+    expect(report.checked).toBeGreaterThan(1000);
+    expect(readFileSync(join(site, "index.html"), "utf8")).toMatch(/(?:src|href)="\/t3code-atlas\/_astro\//);
+    expect(readFileSync(join(site, "compare", "stable...nightly.html"), "utf8")).toContain('href="/t3code-atlas/compare/stable...nightly.md"');
+    expect(readFileSync(join(site, "llms.txt"), "utf8")).toContain("](/t3code-atlas/stable/index.md)");
+    expect(JSON.parse(readFileSync(join(site, "stable", "search-index.json"), "utf8"))).toMatchObject({ base: "/t3code-atlas/stable/" });
+    expect(JSON.parse(readFileSync(join(site, "_routes.json"), "utf8"))).toMatchObject({ include: ["/t3code-atlas/mcp", "/t3code-atlas/*/mcp"] });
+  });
+
+  it("grt serve --base serves pages, data, and MCP under the base and redirects the rest", async () => {
+    const get = (path: string) => fetch(`${origin}${path}`, { redirect: "manual" });
+    for (const path of ["/t3code-atlas/", "/t3code-atlas/stable/architecture", "/t3code-atlas/compare/stable...nightly", "/t3code-atlas/llms.txt", "/t3code-atlas/stable/search-index.json", "/t3code-atlas/compare/stable...nightly/changes.json"]) {
+      expect((await get(path)).status, path).toBe(200);
+    }
+    for (const path of ["/", "/stable/architecture"]) {
+      const response = await get(path);
+      expect(response.status, path).toBe(302);
+      expect(response.headers.get("location")).toBe(base);
+    }
+    const init = await fetch(`${origin}/t3code-atlas/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "1" } } }) });
+    expect(init.status).toBe(200);
   });
 });
 

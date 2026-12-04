@@ -5,7 +5,7 @@ import { ENGINE_VERSION, findConfig, loadConfig, repoSource, resolveChannels, wr
 import { refEntityKindLabel, type SnapshotDiff } from "@groundtruth/ir";
 import { renderDiffMarkdown } from "@groundtruth/llms";
 import { createDirectoryDataSource, createRemoteDataSource, startStdioMcpServer } from "@groundtruth/mcp";
-import { buildSite, fileBudget, loadSiteData, planSite } from "@groundtruth/site";
+import { buildSite, fileBudget, loadSiteData, normalizeBase, planSite } from "@groundtruth/site";
 import { doctorFile } from "./doctor.js";
 import { computeDiff, readSnapshot, writeJson, writeLlmsOutputs } from "./outputs.js";
 import { extractAll } from "./pipeline.js";
@@ -209,11 +209,11 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
           throw new Error(`--skip-extract: data directory not found: ${dataDir}`);
         }
         const siteUrl = values["site-url"] ?? config?.site.baseUrl;
-        const llms = writeLlmsOutputs(dataDir, { ...(config ? { config } : {}), ...(siteUrl ? { siteUrl } : {}), ...(values.title ? { title: values.title } : {}), ...(log ? { log } : {}) });
+        const llms = writeLlmsOutputs(dataDir, { ...(config ? { config } : {}), ...(siteUrl ? { siteUrl } : {}), ...(values.base ? { base: values.base } : {}), ...(values.title ? { title: values.title } : {}), ...(log ? { log } : {}) });
         io.out(`llms: llms.txt + ${Object.keys(llms.bytes.full).length} llms-full.txt → ${dataDir}`);
         const out = resolve(values.out ?? (configFile && config ? join(dirname(configFile), config.site.outDir) : "dist"));
         const sourceRoot = join(workDir, "src");
-        const budget = fileBudget(planSite(loadSiteData(dataDir), values.base ?? "/"));
+        const budget = fileBudget(planSite(loadSiteData(dataDir), normalizeBase(values.base)));
         const site = await buildSite({ dataDir, outDir: out, ...(values.base ? { base: values.base } : {}), ...(siteUrl ? { siteUrl } : {}), ...(existsSync(sourceRoot) ? { sourceRoot } : {}), logLevel: values.quiet ? "error" : "warn" });
         io.out(`site: ${budget.html} pages, ${budget.markdown} .md, ${budget.json + budget.data} data files; ${site.files} files total in ${site.durationMs} ms → ${site.outDir}`);
         io.out(`done in ${Math.round(performance.now() - started)} ms`);
@@ -227,7 +227,8 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         const server = await serveSite({ dir, port, ...(values.host ? { host: values.host } : {}), ...(values.base ? { base: values.base } : {}), ...(values.quiet ? {} : { log: (line: string) => io.err(line) }) });
         const address = server.address();
         const where = typeof address === "object" && address ? `http://${address.address}:${address.port}` : String(address);
-        io.out(`grt serve: ${dir} at ${where}${values.base ?? "/"} (MCP at ${where}${values.base ?? "/"}mcp)`);
+        const base = normalizeBase(values.base);
+        io.out(`grt serve: ${dir} at ${where}${base} (MCP at ${where}${base}mcp)`);
         const stop = () => {
           server.close();
           server.closeAllConnections();

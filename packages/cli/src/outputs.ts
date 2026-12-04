@@ -78,6 +78,8 @@ export interface WriteLlmsOptions {
   title?: string;
   description?: string;
   siteUrl?: string;
+  /** Base path the site is served from (e.g. `/atlas/`), for llms.txt links when there is no `siteUrl`. */
+  base?: string;
   config?: ResolvedConfig;
   log?: (message: string) => void;
 }
@@ -106,7 +108,7 @@ export function writeLlmsOutputs(outDir: string, options: WriteLlmsOptions = {})
   const first = llmsChannels[0]?.snapshot.meta.repo;
   const siteUrl = options.siteUrl ?? config?.site.baseUrl;
   const description = options.description ?? config?.site.description;
-  const ctx: LlmsTxtContext = { title: options.title ?? config?.site.title ?? first?.name ?? "Groundtruth", channels: llmsChannels, diffs, ...(siteUrl ? { siteUrl } : {}), ...(description ? { description } : {}) };
+  const ctx: LlmsTxtContext = { title: options.title ?? config?.site.title ?? first?.name ?? "Groundtruth", channels: llmsChannels, diffs, ...(siteUrl ? { siteUrl } : {}), ...(options.base ? { basePath: options.base } : {}), ...(description ? { description } : {}) };
 
   let files = 0;
   const write = (path: string, text: string) => {

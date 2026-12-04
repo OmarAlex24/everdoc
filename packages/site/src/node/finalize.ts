@@ -51,7 +51,7 @@ export function finalizeSite(options: FinalizeOptions, data: SiteData = loadSite
       mkdirSync(dirname(join(out, file)), { recursive: true });
       copyFileSync(from, join(out, file));
     } else {
-      write(file, generated(data, file));
+      write(file, generated(data, file, base));
     }
     dataFiles++;
   }
@@ -72,9 +72,9 @@ export function finalizeSite(options: FinalizeOptions, data: SiteData = loadSite
 }
 
 /** Fallback content for a data file missing from the data directory (e.g. `grt extract` without `--llms`). */
-function generated(data: SiteData, file: string): string {
+function generated(data: SiteData, file: string, base: string): string {
   const channels = data.channels.map((channel) => ({ name: channel.name, label: channel.label, snapshot: channel.snapshot }));
-  const ctx = { title: data.manifest.title, channels, diffs: data.diffs, ...(data.manifest.siteUrl ? { siteUrl: data.manifest.siteUrl } : {}) };
+  const ctx = { title: data.manifest.title, channels, diffs: data.diffs, basePath: base, ...(data.manifest.siteUrl ? { siteUrl: data.manifest.siteUrl } : {}) };
   if (file === SITE_MANIFEST_FILE) return `${canonicalStringify(buildSiteManifest(ctx))}\n`;
   if (file === "llms.txt") return renderLlmsTxt(ctx);
   const full = /^([a-z][a-z0-9-]*)\/llms-full\.txt$/.exec(file);

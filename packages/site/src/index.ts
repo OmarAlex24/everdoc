@@ -67,6 +67,9 @@ export async function buildSite(options: BuildSiteOptions): Promise<BuildSiteRes
     ASTRO_TELEMETRY_DISABLED: "1",
   };
   delete env["NODE_OPTIONS"];
+  // Astro fills `import.meta.env.*` from same-named process variables, so an inherited
+  // `BASE_URL` (set by Vitest, or by a CI job) would override `--base` in every page link.
+  for (const name of ["BASE_URL", "SITE", "ASSETS_PREFIX", "MODE", "DEV", "PROD", "SSR"]) delete env[name];
   if (options.sourceRoot) env["GROUNDTRUTH_SOURCE_ROOT"] = resolve(options.sourceRoot);
   else delete env["GROUNDTRUTH_SOURCE_ROOT"];
   if (options.siteUrl) env["GROUNDTRUTH_SITE_URL"] = options.siteUrl;
