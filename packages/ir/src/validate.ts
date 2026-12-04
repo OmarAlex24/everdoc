@@ -1,0 +1,712 @@
+import { EDGE_KINDS, ROLES, RUNTIMES, SCHEMA_VERSION, SEVERITIES } from "./core.js";
+import type { Diagnostic, SourceRef } from "./core.js";
+import { DOC_DRIFT_KINDS } from "./docs.js";
+import type { DocDrift, DocHeading, DocLink, DocMention, DocPage } from "./docs.js";
+import { CONFIG_FORMATS, HTTP_METHODS, IPC_DIRECTIONS, SPAWN_METHODS } from "./entities.js";
+import type {
+  CliCommandEntity,
+  ConfigFileEntity,
+  EnvVarEntity,
+  EventEntity,
+  ExternalProcessEntity,
+  HttpRouteEntity,
+  IpcChannelEntity,
+  McpPromptEntity,
+  McpResourceEntity,
+  McpToolEntity,
+  RefEntity,
+  RefEntityBase,
+  RefEntityKind,
+  RouteEntity,
+  RpcEntity,
+  SchemaEntity,
+} from "./entities.js";
+import { GRAPH_NODE_KINDS } from "./graph.js";
+import type {
+  ArchGraph,
+  Flow,
+  FlowStep,
+  FlowTrigger,
+  GraphEdge,
+  GraphNode,
+  GraphView,
+  LayoutBox,
+  Workspace,
+} from "./graph.js";
+import { computeSnapshotContentHash } from "./hash.js";
+import type { CommitInfo, History, ReleaseInfo } from "./history.js";
+import { PRIMITIVE_NAMES } from "./shape.js";
+import type {
+  ArrayShape,
+  CliFlag,
+  Field,
+  IntersectionShape,
+  LiteralShape,
+  ObjectShape,
+  OpaqueShape,
+  PrimitiveShape,
+  RecordShape,
+  RefShape,
+  TupleShape,
+  TypeShape,
+  UnionShape,
+} from "./shape.js";
+import type { Snapshot, SnapshotMeta } from "./snapshot.js";
+
+export const VALIDATION_ERROR_CODES = [
+  "invalid-type",
+  "invalid-value",
+  "required",
+  "unknown-key",
+  "duplicate-id",
+  "dangling-reference",
+  "hash-mismatch",
+] as const;
+export type ValidationErrorCode = (typeof VALIDATION_ERROR_CODES)[number];
+
+export interface ValidationError {
+  /** Location of the problem, e.g. `$.graph.edges[3].to`. */
+  path: string;
+  code: ValidationErrorCode;
+  message: string;
+}
+
+export type ValidationResult<T> =
+  | { ok: true; value: T; errors: [] }
+  | { ok: false; errors: ValidationError[] };
+
+export interface ValidateSnapshotOptions {
+  /** Also check that `contentHash` matches `computeSnapshotContentHash`. Default `true`. */
+  verifyHash?: boolean;
+}
+
+/** Thrown by {@link assertValidSnapshot}. */
+export class SnapshotValidationError extends Error {
+  readonly errors: ValidationError[];
+
+  constructor(errors: ValidationError[]) {
+    const preview = errors
+      .slice(0, 5)
+      .map((error) => `  ${error.path}: ${error.message}`)
+      .join("\n");
+    const more = errors.length > 5 ? `\n  ...and ${errors.length - 5} more` : "";
+    super(`Invalid snapshot (${errors.length} error${errors.length === 1 ? "" : "s"}):\n${preview}${more}`);
+    this.name = "SnapshotValidationError";
+    this.errors = errors;
+  }
+}
+
+/**
+ * Validates untrusted data (e.g. parsed JSON) against the canonical IR.
+ *
+ * Runs in two passes: a strict structural pass (types, enums, required and
+ * unknown keys), then — only if that succeeds — a semantic pass (unique IDs,
+ * referential integrity, and optionally the content hash).
+ */
+export function validateSnapshot(
+  data: unknown,
+  options: ValidateSnapshotOptions = {},
+): ValidationResult<Snapshot> {
+  const ctx = new Ctx();
+  snapshotV.check(data, "$", ctx);
+  if (ctx.errors.length === 0) {
+    const snapshot = data as Snapshot;
+    checkSemantics(snapshot, ctx);
+    if (options.verifyHash !== false) {
+      const expected = computeSnapshotContentHash(snapshot);
+      if (snapshot.contentHash !== expected) {
+        ctx.fail("$.contentHash", "hash-mismatch", `expected ${expected}, received ${snapshot.contentHash}`);
+      }
+    }
+  }
+  return ctx.errors.length === 0
+    ? { ok: true, value: data as Snapshot, errors: [] }
+    : { ok: false, errors: ctx.errors };
+}
+
+/** Like {@link validateSnapshot} but throws a {@link SnapshotValidationError}. */
+export function assertValidSnapshot(
+  data: unknown,
+  options?: ValidateSnapshotOptions,
+): asserts data is Snapshot {
+  const result = validateSnapshot(data, options);
+  if (!result.ok) throw new SnapshotValidationError(result.errors);
+}
+
+// ---------------------------------------------------------------------------
+// Minimal validator kit. `object<T>()` requires a validator for every key of T
+// (and marks optional keys with `opt`), so the validator cannot silently drift
+// from the TypeScript types.
+// ---------------------------------------------------------------------------
+
+class Ctx {
+  readonly errors: ValidationError[] = [];
+
+  fail(path: string, code: ValidationErrorCode, message: string): void {
+    this.errors.push({ path, code, message });
+  }
+}
+
+type Check = (value: unknown, path: string, ctx: Ctx) => void;
+
+interface Validator {
+  readonly optional: false;
+  readonly check: Check;
+}
+
+interface OptionalValidator {
+  readonly optional: true;
+  readonly check: Check;
+}
+
+type Shape<T> = {
+  [K in keyof T]-?: {} extends Pick<T, K> ? OptionalValidator : Validator;
+};
+
+const make = (check: Check): Validator => ({ optional: false, check });
+const opt = (inner: Validator): OptionalValidator => ({ optional: true, check: inner.check });
+
+function describe(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value) as unknown;
+  return proto === Object.prototype || proto === null;
+}
+
+const typeCheck = (expected: string, test: (value: unknown) => boolean): Validator =>
+  make((value, path, ctx) => {
+    if (!test(value)) ctx.fail(path, "invalid-type", `expected ${expected}, received ${describe(value)}`);
+  });
+
+const str = typeCheck("string", (value) => typeof value === "string");
+const bool = typeCheck("boolean", (value) => typeof value === "boolean");
+const num = typeCheck("finite number", (value) => typeof value === "number" && Number.isFinite(value));
+
+const nonEmpty = make((value, path, ctx) => {
+  if (typeof value !== "string") str.check(value, path, ctx);
+  else if (value.trim() === "") ctx.fail(path, "invalid-value", "expected a non-empty string");
+});
+
+const int = (min: number): Validator =>
+  make((value, path, ctx) => {
+    if (typeof value !== "number" || !Number.isInteger(value)) {
+      ctx.fail(path, "invalid-type", `expected integer, received ${describe(value)}`);
+    } else if (value < min) {
+      ctx.fail(path, "invalid-value", `expected integer >= ${min}, received ${value}`);
+    }
+  });
+
+const isoDate = make((value, path, ctx) => {
+  if (typeof value !== "string") str.check(value, path, ctx);
+  else if (!/^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(value) || Number.isNaN(Date.parse(value))) {
+    ctx.fail(path, "invalid-value", `expected ISO-8601 date, received "${value}"`);
+  }
+});
+
+const hashV = make((value, path, ctx) => {
+  if (typeof value !== "string") str.check(value, path, ctx);
+  else if (!/^[0-9a-f]{8,64}$/.test(value)) ctx.fail(path, "invalid-value", "expected lowercase hex hash");
+});
+
+const literal = <L extends string | number | boolean>(expected: L): Validator =>
+  make((value, path, ctx) => {
+    if (value !== expected) {
+      ctx.fail(path, "invalid-value", `expected ${JSON.stringify(expected)}, received ${JSON.stringify(value) ?? describe(value)}`);
+    }
+  });
+
+const oneOf = (values: readonly string[]): Validator =>
+  make((value, path, ctx) => {
+    if (typeof value !== "string") str.check(value, path, ctx);
+    else if (!values.includes(value)) {
+      ctx.fail(path, "invalid-value", `expected one of ${values.join(", ")}, received "${value}"`);
+    }
+  });
+
+const array = (inner: Validator): Validator =>
+  make((value, path, ctx) => {
+    if (!Array.isArray(value)) {
+      ctx.fail(path, "invalid-type", `expected array, received ${describe(value)}`);
+      return;
+    }
+    value.forEach((item, index) => inner.check(item, `${path}[${index}]`, ctx));
+  });
+
+const scalarRecord = make((value, path, ctx) => {
+  if (!isPlainObject(value)) {
+    ctx.fail(path, "invalid-type", `expected object, received ${describe(value)}`);
+    return;
+  }
+  for (const [key, item] of Object.entries(value)) {
+    const type = typeof item;
+    if (type !== "string" && type !== "boolean" && !(type === "number" && Number.isFinite(item))) {
+      ctx.fail(`${path}.${key}`, "invalid-type", `expected string, number, or boolean, received ${describe(item)}`);
+    }
+  }
+});
+
+const lazy = (get: () => Validator): Validator => make((value, path, ctx) => get().check(value, path, ctx));
+
+function object<T>(shape: Shape<T>): Validator {
+  const entries = Object.entries(shape) as Array<[string, Validator | OptionalValidator]>;
+  return make((value, path, ctx) => {
+    if (!isPlainObject(value)) {
+      ctx.fail(path, "invalid-type", `expected object, received ${describe(value)}`);
+      return;
+    }
+    for (const [key, validator] of entries) {
+      const item = value[key];
+      if (item === undefined) {
+        if (!validator.optional) ctx.fail(`${path}.${key}`, "required", `missing required key "${key}"`);
+      } else {
+        validator.check(item, `${path}.${key}`, ctx);
+      }
+    }
+    for (const key of Object.keys(value)) {
+      if (!(key in shape)) ctx.fail(`${path}.${key}`, "unknown-key", `unknown key "${key}"`);
+    }
+  });
+}
+
+function discriminated<K extends string>(key: string, variants: Record<K, Validator>): Validator {
+  const names = Object.keys(variants);
+  return make((value, path, ctx) => {
+    if (!isPlainObject(value)) {
+      ctx.fail(path, "invalid-type", `expected object, received ${describe(value)}`);
+      return;
+    }
+    const tag = value[key];
+    if (typeof tag !== "string" || !names.includes(tag)) {
+      ctx.fail(`${path}.${key}`, "invalid-value", `expected one of ${names.join(", ")}, received ${JSON.stringify(tag) ?? "undefined"}`);
+      return;
+    }
+    variants[tag as K].check(value, path, ctx);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// IR schema
+// ---------------------------------------------------------------------------
+
+const relativePath = make((value, path, ctx) => {
+  if (typeof value !== "string") str.check(value, path, ctx);
+  else if (value === "" || value.startsWith("/") || /^[a-zA-Z]:/.test(value) || value.includes("\\")) {
+    ctx.fail(path, "invalid-value", `expected a repository-relative POSIX path, received "${value}"`);
+  }
+});
+
+const sourceRefShapeV = object<SourceRef>({
+  path: relativePath,
+  line: opt(int(1)),
+  endLine: opt(int(1)),
+  column: opt(int(1)),
+  symbol: opt(str),
+});
+
+const sourceRefV = make((value, path, ctx) => {
+  const before = ctx.errors.length;
+  sourceRefShapeV.check(value, path, ctx);
+  if (ctx.errors.length > before) return;
+  const ref = value as SourceRef;
+  if (ref.endLine !== undefined && (ref.line === undefined || ref.endLine < ref.line)) {
+    ctx.fail(`${path}.endLine`, "invalid-value", "endLine requires line and must be >= line");
+  }
+});
+
+const typeShapeV: Validator = lazy(() => typeShapeUnion);
+
+const fieldV = object<Field>({
+  name: nonEmpty,
+  type: typeShapeV,
+  optional: opt(bool),
+  default: opt(str),
+  description: opt(str),
+  deprecated: opt(bool),
+});
+
+const typeShapeUnion = discriminated<TypeShape["kind"]>("kind", {
+  primitive: object<PrimitiveShape>({ kind: literal("primitive"), name: oneOf(PRIMITIVE_NAMES) }),
+  literal: object<LiteralShape>({
+    kind: literal("literal"),
+    value: typeCheck(
+      "string, number, boolean, or null",
+      (value) =>
+        value === null ||
+        typeof value === "string" ||
+        typeof value === "boolean" ||
+        (typeof value === "number" && Number.isFinite(value)),
+    ),
+  }),
+  object: object<ObjectShape>({ kind: literal("object"), fields: array(fieldV), additional: opt(typeShapeV) }),
+  array: object<ArrayShape>({ kind: literal("array"), element: typeShapeV }),
+  tuple: object<TupleShape>({ kind: literal("tuple"), elements: array(typeShapeV) }),
+  union: object<UnionShape>({ kind: literal("union"), members: array(typeShapeV) }),
+  intersection: object<IntersectionShape>({ kind: literal("intersection"), members: array(typeShapeV) }),
+  record: object<RecordShape>({ kind: literal("record"), key: typeShapeV, value: typeShapeV }),
+  ref: object<RefShape>({ kind: literal("ref"), name: nonEmpty, target: opt(nonEmpty) }),
+  opaque: object<OpaqueShape>({ kind: literal("opaque"), text: str }),
+});
+
+const cliFlagV = object<CliFlag>({
+  name: nonEmpty,
+  short: opt(nonEmpty),
+  aliases: opt(array(nonEmpty)),
+  type: typeShapeV,
+  required: opt(bool),
+  repeatable: opt(bool),
+  default: opt(str),
+  description: opt(str),
+  deprecated: opt(bool),
+});
+
+const diagnosticV = object<Diagnostic>({
+  code: nonEmpty,
+  severity: oneOf(SEVERITIES),
+  message: str,
+  source: opt(sourceRefV),
+  extractor: opt(nonEmpty),
+});
+
+const workspaceV = object<Workspace>({
+  id: nonEmpty,
+  name: nonEmpty,
+  path: nonEmpty,
+  version: opt(str),
+  private: opt(bool),
+  role: oneOf(ROLES),
+  runtimes: array(oneOf(RUNTIMES)),
+  description: opt(str),
+  dependencies: array(nonEmpty),
+  externalDependencies: opt(array(nonEmpty)),
+  entrypoints: array(sourceRefV),
+  manifest: sourceRefV,
+});
+
+const graphNodeV = object<GraphNode>({
+  id: nonEmpty,
+  kind: oneOf(GRAPH_NODE_KINDS),
+  label: str,
+  workspace: opt(nonEmpty),
+  group: opt(nonEmpty),
+  runtime: opt(oneOf(RUNTIMES)),
+  role: opt(oneOf(ROLES)),
+  entity: opt(nonEmpty),
+  source: opt(sourceRefV),
+  weight: opt(num),
+});
+
+const graphEdgeV = object<GraphEdge>({
+  id: nonEmpty,
+  from: nonEmpty,
+  to: nonEmpty,
+  kind: oneOf(EDGE_KINDS),
+  label: opt(str),
+  via: opt(nonEmpty),
+  weight: opt(num),
+  sources: opt(array(sourceRefV)),
+});
+
+const layoutBoxV = object<LayoutBox>({
+  node: nonEmpty,
+  x: num,
+  y: num,
+  width: num,
+  height: num,
+  parent: opt(nonEmpty),
+});
+
+const graphViewV = object<GraphView>({
+  id: nonEmpty,
+  title: str,
+  description: opt(str),
+  nodes: array(nonEmpty),
+  edges: array(nonEmpty),
+  layout: opt(array(layoutBoxV)),
+});
+
+const archGraphV = object<ArchGraph>({
+  nodes: array(graphNodeV),
+  edges: array(graphEdgeV),
+  views: array(graphViewV),
+});
+
+const flowStepV = object<FlowStep>({
+  id: nonEmpty,
+  title: str,
+  description: opt(str),
+  from: nonEmpty,
+  to: nonEmpty,
+  via: opt(oneOf(EDGE_KINDS)),
+  entity: opt(nonEmpty),
+  payload: opt(typeShapeV),
+  async: opt(bool),
+  source: opt(sourceRefV),
+});
+
+const flowV = object<Flow>({
+  id: nonEmpty,
+  title: str,
+  summary: opt(str),
+  trigger: object<FlowTrigger>({ kind: nonEmpty, label: str, entity: opt(nonEmpty) }),
+  steps: array(flowStepV),
+  pinned: bool,
+  score: opt(num),
+  tags: opt(array(nonEmpty)),
+});
+
+const entityBase = <K extends RefEntityKind>(kind: K): Shape<RefEntityBase<K>> => ({
+  id: nonEmpty,
+  kind: literal(kind),
+  name: nonEmpty,
+  source: sourceRefV,
+  usages: opt(array(sourceRefV)),
+  workspace: opt(nonEmpty),
+  description: opt(str),
+  deprecated: opt(bool),
+  tags: opt(array(nonEmpty)),
+  attributes: opt(scalarRecord),
+});
+
+const refEntityV = discriminated<RefEntity["kind"]>("kind", {
+  "cli-command": object<CliCommandEntity>({
+    ...entityBase("cli-command"),
+    command: array(nonEmpty),
+    flags: array(cliFlagV),
+    args: array(fieldV),
+  }),
+  "env-var": object<EnvVarEntity>({
+    ...entityBase("env-var"),
+    required: opt(bool),
+    default: opt(str),
+    type: opt(typeShapeV),
+    secret: opt(bool),
+  }),
+  rpc: object<RpcEntity>({
+    ...entityBase("rpc"),
+    method: nonEmpty,
+    namespace: opt(nonEmpty),
+    transport: opt(nonEmpty),
+    stream: opt(bool),
+    input: opt(typeShapeV),
+    output: opt(typeShapeV),
+    error: opt(typeShapeV),
+  }),
+  "http-route": object<HttpRouteEntity>({
+    ...entityBase("http-route"),
+    method: oneOf(HTTP_METHODS),
+    path: nonEmpty,
+    params: opt(array(fieldV)),
+    query: opt(typeShapeV),
+    body: opt(typeShapeV),
+    response: opt(typeShapeV),
+  }),
+  "ipc-channel": object<IpcChannelEntity>({
+    ...entityBase("ipc-channel"),
+    channel: nonEmpty,
+    direction: oneOf(IPC_DIRECTIONS),
+    payload: opt(typeShapeV),
+    response: opt(typeShapeV),
+  }),
+  "mcp-tool": object<McpToolEntity>({
+    ...entityBase("mcp-tool"),
+    input: opt(typeShapeV),
+    output: opt(typeShapeV),
+  }),
+  "mcp-resource": object<McpResourceEntity>({
+    ...entityBase("mcp-resource"),
+    uri: nonEmpty,
+    mimeType: opt(nonEmpty),
+  }),
+  "mcp-prompt": object<McpPromptEntity>({
+    ...entityBase("mcp-prompt"),
+    args: array(fieldV),
+  }),
+  event: object<EventEntity>({
+    ...entityBase("event"),
+    channel: opt(nonEmpty),
+    payload: opt(typeShapeV),
+    emitters: opt(array(sourceRefV)),
+    subscribers: opt(array(sourceRefV)),
+  }),
+  schema: object<SchemaEntity>({
+    ...entityBase("schema"),
+    shape: typeShapeV,
+    shapeHash: opt(hashV),
+  }),
+  "config-file": object<ConfigFileEntity>({
+    ...entityBase("config-file"),
+    path: relativePath,
+    format: oneOf(CONFIG_FORMATS),
+    shape: opt(typeShapeV),
+  }),
+  route: object<RouteEntity>({
+    ...entityBase("route"),
+    path: nonEmpty,
+    framework: opt(nonEmpty),
+    params: opt(array(fieldV)),
+    layout: opt(bool),
+  }),
+  "external-process": object<ExternalProcessEntity>({
+    ...entityBase("external-process"),
+    command: nonEmpty,
+    args: opt(array(str)),
+    via: opt(oneOf(SPAWN_METHODS)),
+  }),
+});
+
+const docPageV = object<DocPage>({
+  id: nonEmpty,
+  path: relativePath,
+  title: str,
+  headings: array(object<DocHeading>({ depth: int(1), text: str, slug: str })),
+  links: array(
+    object<DocLink>({
+      target: str,
+      text: opt(str),
+      line: opt(int(1)),
+      resolved: opt(nonEmpty),
+      broken: opt(bool),
+    }),
+  ),
+  mentions: array(object<DocMention>({ entity: nonEmpty, text: str, line: int(1) })),
+  drift: array(
+    object<DocDrift>({
+      kind: oneOf(DOC_DRIFT_KINDS),
+      severity: oneOf(SEVERITIES),
+      message: str,
+      entity: opt(nonEmpty),
+      line: opt(int(1)),
+    }),
+  ),
+  hash: hashV,
+});
+
+const historyV = object<History>({
+  releases: array(
+    object<ReleaseInfo>({
+      tag: nonEmpty,
+      channel: nonEmpty,
+      commit: nonEmpty,
+      date: isoDate,
+      previousTag: opt(nonEmpty),
+      prerelease: opt(bool),
+      url: opt(nonEmpty),
+    }),
+  ),
+  commits: array(
+    object<CommitInfo>({
+      sha: nonEmpty,
+      subject: str,
+      date: isoDate,
+      author: opt(str),
+      type: opt(nonEmpty),
+      scope: opt(nonEmpty),
+      breaking: opt(bool),
+      pr: opt(int(1)),
+    }),
+  ),
+});
+
+const metaV = object<SnapshotMeta>({
+  repo: object<SnapshotMeta["repo"]>({ url: nonEmpty, name: nonEmpty }),
+  commit: nonEmpty,
+  ref: opt(nonEmpty),
+  channel: opt(nonEmpty),
+  committedAt: opt(isoDate),
+  generatedAt: isoDate,
+  generator: object<SnapshotMeta["generator"]>({ name: nonEmpty, version: nonEmpty }),
+  durationMs: opt(int(0)),
+});
+
+const snapshotV = object<Snapshot>({
+  schemaVersion: literal(SCHEMA_VERSION),
+  contentHash: hashV,
+  meta: metaV,
+  workspaces: array(workspaceV),
+  graph: archGraphV,
+  flows: array(flowV),
+  entities: array(refEntityV),
+  docs: array(docPageV),
+  history: opt(historyV),
+  diagnostics: array(diagnosticV),
+});
+
+// ---------------------------------------------------------------------------
+// Semantic checks: unique IDs and referential integrity.
+// ---------------------------------------------------------------------------
+
+function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
+  const ids = <T extends { id: string }>(items: T[], path: string): Set<string> => {
+    const seen = new Set<string>();
+    items.forEach((item, index) => {
+      if (seen.has(item.id)) ctx.fail(`${path}[${index}].id`, "duplicate-id", `duplicate id "${item.id}"`);
+      seen.add(item.id);
+    });
+    return seen;
+  };
+  const ref = (set: Set<string>, what: string, id: string | undefined, path: string): void => {
+    if (id !== undefined && !set.has(id)) ctx.fail(path, "dangling-reference", `unknown ${what} "${id}"`);
+  };
+
+  const workspaces = ids(snapshot.workspaces, "$.workspaces");
+  const nodes = ids(snapshot.graph.nodes, "$.graph.nodes");
+  const edges = ids(snapshot.graph.edges, "$.graph.edges");
+  ids(snapshot.graph.views, "$.graph.views");
+  ids(snapshot.flows, "$.flows");
+  const entities = ids(snapshot.entities, "$.entities");
+  ids(snapshot.docs, "$.docs");
+
+  snapshot.workspaces.forEach((workspace, i) =>
+    workspace.dependencies.forEach((dep, j) =>
+      ref(workspaces, "workspace", dep, `$.workspaces[${i}].dependencies[${j}]`),
+    ),
+  );
+
+  snapshot.graph.nodes.forEach((node, i) => {
+    ref(workspaces, "workspace", node.workspace, `$.graph.nodes[${i}].workspace`);
+    ref(entities, "entity", node.entity, `$.graph.nodes[${i}].entity`);
+  });
+
+  snapshot.graph.edges.forEach((edge, i) => {
+    ref(nodes, "node", edge.from, `$.graph.edges[${i}].from`);
+    ref(nodes, "node", edge.to, `$.graph.edges[${i}].to`);
+    ref(entities, "entity", edge.via, `$.graph.edges[${i}].via`);
+  });
+
+  snapshot.graph.views.forEach((view, i) => {
+    view.nodes.forEach((id, j) => ref(nodes, "node", id, `$.graph.views[${i}].nodes[${j}]`));
+    view.edges.forEach((id, j) => ref(edges, "edge", id, `$.graph.views[${i}].edges[${j}]`));
+    view.layout?.forEach((box, j) => {
+      ref(nodes, "node", box.node, `$.graph.views[${i}].layout[${j}].node`);
+      ref(nodes, "node", box.parent, `$.graph.views[${i}].layout[${j}].parent`);
+    });
+  });
+
+  const stepIds = new Set<string>();
+  snapshot.flows.forEach((flow, i) => {
+    ref(entities, "entity", flow.trigger.entity, `$.flows[${i}].trigger.entity`);
+    flow.steps.forEach((step, j) => {
+      const path = `$.flows[${i}].steps[${j}]`;
+      if (stepIds.has(step.id)) ctx.fail(`${path}.id`, "duplicate-id", `duplicate id "${step.id}"`);
+      stepIds.add(step.id);
+      ref(nodes, "node", step.from, `${path}.from`);
+      ref(nodes, "node", step.to, `${path}.to`);
+      ref(entities, "entity", step.entity, `${path}.entity`);
+    });
+  });
+
+  snapshot.entities.forEach((entity, i) =>
+    ref(workspaces, "workspace", entity.workspace, `$.entities[${i}].workspace`),
+  );
+
+  snapshot.docs.forEach((page, i) =>
+    page.mentions.forEach((mention, j) =>
+      ref(entities, "entity", mention.entity, `$.docs[${i}].mentions[${j}].entity`),
+    ),
+  );
+}

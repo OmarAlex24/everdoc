@@ -1,0 +1,33 @@
+{
+  "name": "@groundtruth/ir",
+  "version": "0.1.0",
+  "description": "Canonical intermediate representation (IR) for Groundtruth snapshots: types, deterministic serialization, hashing, and validation",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OmarAlex24/groundtruth.git",
+    "directory": "packages/ir"
+  },
+  "exports": {
+    ".": {
+      "@groundtruth/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "src"],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --root ../.. packages/ir",
+    "clean": "rm -rf dist"
+  }
+}

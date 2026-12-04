@@ -1,0 +1,22 @@
+{
+  "name": "groundtruth",
+  "private": true,
+  "description": "Zero-LLM auto-regenerating architecture maps, flows, references, and channel diffs from code",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@10.34.5",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm -r --workspace-concurrency=1 run build",
+    "typecheck": "pnpm -r run typecheck && tsc -p tsconfig.json",
+    "test": "vitest run",
+    "clean": "pnpm -r run clean"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

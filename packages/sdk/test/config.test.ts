@@ -1,0 +1,133 @@
+import { describe, expect, it } from "vitest";
+import {
+  ConfigError,
+  DEFAULT_EXCLUDE,
+  defineConfig,
+  defineExtractor,
+  resolveConfig,
+  type GroundtruthConfig,
+} from "../src/index.js";
+
+const minimal: GroundtruthConfig = { repo: { url: "https://github.com/pingdotgg/t3code.git/" } };
+
+function issuesOf(config: GroundtruthConfig): string[] {
+  try {
+    resolveConfig(config);
+  } catch (error) {
+    expect(error).toBeInstanceOf(ConfigError);
+    return (error as ConfigError).issues.map((issue) => `${issue.path}: ${issue.message}`);
+  }
+  return [];
+}
+
+describe("defineConfig", () => {
+  it("returns the config unchanged", () => {
+    const config = defineConfig({ repo: { url: "https://github.com/a/b" }, llm: { mode: "off" } });
+    expect(config).toEqual({ repo: { url: "https://github.com/a/b" }, llm: { mode: "off" } });
+  });
+});
+
+describe("resolveConfig", () => {
+  it("applies defaults to a minimal config", () => {
+    expect(resolveConfig(minimal)).toEqual({
+      repo: { url: "https://github.com/pingdotgg/t3code", name: "pingdotgg/t3code" },
+      site: { title: "pingdotgg/t3code", outDir: "dist" },
+      channels: [],
+      compare: [],
+      include: ["**/*"],
+      exclude: [...DEFAULT_EXCLUDE],
+      docs: { include: ["**/*.md", "**/*.mdx"], exclude: [], drift: true },
+      groups: [],
+      subsystems: { from: "workspace", alias: {} },
+      flows: { pin: [], maxKeyFlows: 12 },
+      extractors: { enable: [], disable: [], custom: [] },
+      llm: { mode: "off" },
+    });
+  });
+
+  it("resolves a full config deterministically", () => {
+    const custom = defineExtractor({ name: "my-ext", link() {} });
+    const resolved = resolveConfig({
+      repo: { url: "https://github.com/pingdotgg/t3code", name: "T3 Code" },
+      site: { title: "Atlas", baseUrl: "https://example.com/atlas/", outDir: "site" },
+      channels: {
+        stable: { tag: /^v\d+\.\d+\.\d+$/, label: "Stable" },
+        nightly: { branch: "main" },
+        pinned: { ref: "abc123", description: "Pinned commit" },
+        beta: { tag: "^v.*-beta" },
+      },
+      compare: [{ base: "stable", head: "nightly" }],
+      exclude: ["**/*.test.ts", "**/node_modules/**"],
+      groups: { clients: ["apps/web", "apps/desktop"], core: { label: "Core", match: ["apps/server"] } },
+      subsystems: { from: "commit-scope", alias: { srv: "server" } },
+      flows: { pin: ["rpc:thread.create"], maxKeyFlows: 5 },
+      extractors: { enable: ["effect-rpc"], disable: ["jsx-routes"], custom: [custom] },
+      llm: { mode: "surgical", model: "claude-haiku-5-5", budget: { maxUsd: 1 } },
+    });
+    expect(resolved.channels.map((c) => [c.name, c.kind, c.label])).toEqual([
+      ["beta", "tag", "beta"],
+      ["nightly", "branch", "nightly"],
+      ["pinned", "ref", "pinned"],
+      ["stable", "tag", "Stable"],
+    ]);
+    const beta = resolved.channels[0];
+    expect(beta?.kind === "tag" && beta.pattern.test("v1.0.0-beta")).toBe(true);
+    expect(resolved.compare).toEqual([{ base: "stable", head: "nightly", title: "stable → nightly" }]);
+    expect(resolved.site).toEqual({ title: "Atlas", baseUrl: "https://example.com/atlas", outDir: "site" });
+    expect(resolved.exclude.filter((g) => g === "**/node_modules/**")).toHaveLength(1);
+    expect(resolved.exclude).toContain("**/*.test.ts");
+    expect(resolved.groups).toEqual([
+      { name: "clients", label: "clients", match: ["apps/web", "apps/desktop"] },
+      { name: "core", label: "Core", match: ["apps/server"] },
+    ]);
+    expect(resolved.extractors.custom).toEqual([custom]);
+    expect(resolved.llm.mode).toBe("surgical");
+  });
+
+  it("collects every problem in one ConfigError", () => {
+    const issues = issuesOf({
+      repo: { url: "not a url" },
+      channels: {
+        Stable: { branch: "main" },
+        both: { tag: "^v", branch: "main" } as never,
+        broken: { tag: "([" },
+        sticky: { tag: /v/g },
+      },
+      compare: [
+        { base: "stable", head: "nightly" },
+        { base: "both", head: "both" },
+      ],
+      groups: { empty: [] },
+      flows: { maxKeyFlows: -1 },
+      extractors: {
+        enable: ["x"],
+        disable: ["x"],
+        custom: [{ name: "Bad Name" } as never, { name: "dup", link() {} }, { name: "dup", link() {} }],
+      },
+      llm: { mode: "always" as never, budget: { maxTokens: -5 } },
+    });
+    expect(issues).toEqual([
+      'repo.url: must be a valid URL, received "not a url"',
+      "channels.Stable: channel names must be lowercase kebab-case",
+      "channels.both: must set exactly one of `tag`, `branch`, or `ref`",
+      expect.stringMatching(/^channels\.broken\.tag: invalid regular expression/),
+      "channels.sticky.tag: must not use the `g` or `y` flags",
+      'compare[0].base: unknown channel "stable"',
+      'compare[0].head: unknown channel "nightly"',
+      "compare[1]: `base` and `head` must differ",
+      "groups.empty: must match at least one glob",
+      "flows.maxKeyFlows: must be a non-negative integer",
+      'extractors: "x" is both enabled and disabled',
+      "extractors.custom[0]: name must be kebab-case (e.g. `electron-ipc`)",
+      "extractors.custom[0]: must define at least one of `workspace`, `file`, `link`, or `sinks`",
+      'extractors.custom[2]: duplicate extractor name "dup"',
+      'llm.mode: must be "off" or "surgical"',
+      "llm.budget.maxTokens: must be a non-negative number",
+    ]);
+  });
+
+  it("rejects non-http repo URLs and URLs without a path", () => {
+    expect(issuesOf({ repo: { url: "ftp://example.com/a/b" } })).toEqual(["repo.url: must be an http(s) URL"]);
+    expect(issuesOf({ repo: { url: "https://github.com" } })).toEqual(["repo.url: must include the repository path"]);
+  });
+});

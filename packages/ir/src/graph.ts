@@ -1,0 +1,119 @@
+import type { EdgeKind, Id, Role, Runtime, SourceRef } from "./core.js";
+import type { TypeShape } from "./shape.js";
+
+/** A package/app in the analyzed monorepo (or the single root package). */
+export interface Workspace {
+  id: Id;
+  /** Package name, e.g. `@t3tools/web`. */
+  name: string;
+  /** Directory relative to the repository root (`.` for the root package). */
+  path: string;
+  version?: string;
+  private?: boolean;
+  role: Role;
+  runtimes: Runtime[];
+  description?: string;
+  /** IDs of other workspaces this one depends on. */
+  dependencies: Id[];
+  /** Names of external (non-workspace) dependencies. */
+  externalDependencies?: string[];
+  entrypoints: SourceRef[];
+  /** Location of the manifest (`package.json`, `Cargo.toml`, ...). */
+  manifest: SourceRef;
+}
+
+export const GRAPH_NODE_KINDS = ["workspace", "module", "subsystem", "entity", "external"] as const;
+export type GraphNodeKind = (typeof GRAPH_NODE_KINDS)[number];
+
+export interface GraphNode {
+  id: Id;
+  kind: GraphNodeKind;
+  label: string;
+  workspace?: Id;
+  /** Configured group (see `groups` in the Groundtruth config). */
+  group?: string;
+  runtime?: Runtime;
+  role?: Role;
+  /** Linked reference entity, for `entity` nodes. */
+  entity?: Id;
+  source?: SourceRef;
+  /** Relative importance used for layout and key-flow ranking. */
+  weight?: number;
+}
+
+export interface GraphEdge {
+  id: Id;
+  from: Id;
+  to: Id;
+  kind: EdgeKind;
+  label?: string;
+  /** Reference entity this edge travels through (e.g. an RPC method). */
+  via?: Id;
+  /** Number of underlying occurrences merged into this edge. */
+  weight?: number;
+  sources?: SourceRef[];
+}
+
+/** Precomputed layout rectangle for a node in a {@link GraphView}. */
+export interface LayoutBox {
+  node: Id;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Containing box, for nested (compound) layouts. */
+  parent?: Id;
+}
+
+/** A named, curated projection of the graph (e.g. "Runtime overview"). */
+export interface GraphView {
+  id: Id;
+  title: string;
+  description?: string;
+  nodes: Id[];
+  edges: Id[];
+  layout?: LayoutBox[];
+}
+
+export interface ArchGraph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  views: GraphView[];
+}
+
+export interface FlowTrigger {
+  /** What starts the flow, e.g. `cli-command`, `route`, `ipc-channel`, `user-action`. */
+  kind: string;
+  label: string;
+  entity?: Id;
+}
+
+/** One hop of a {@link Flow}: data or control moving from one node to another. */
+export interface FlowStep {
+  id: Id;
+  title: string;
+  description?: string;
+  from: Id;
+  to: Id;
+  via?: EdgeKind;
+  /** Reference entity involved in this hop. */
+  entity?: Id;
+  payload?: TypeShape;
+  async?: boolean;
+  source?: SourceRef;
+}
+
+/** A step-through, end-to-end path through the architecture. */
+export interface Flow {
+  id: Id;
+  title: string;
+  summary?: string;
+  trigger: FlowTrigger;
+  /** Ordered steps; order is meaningful and preserved. */
+  steps: FlowStep[];
+  /** True when pinned via config rather than discovered by ranking. */
+  pinned: boolean;
+  /** Ranking score used to select key flows. */
+  score?: number;
+  tags?: string[];
+}
