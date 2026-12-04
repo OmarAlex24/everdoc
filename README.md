@@ -58,10 +58,10 @@ export default defineConfig({
 | [`@groundtruth/engine`](packages/engine) | ✅ Phase 1B | Deterministic pipeline: channel resolution (`refs.lock.json`), read-only materialization, git-blob-keyed fact cache, oxc parsing, cross-module constant evaluation, sink matching with wrapper following, contract ↔ handler ↔ caller pairing, workspace roles/runtimes, package families, ELK-laid-out views, flows, docs drift, and history. |
 | [`@groundtruth/extractors-js`](packages/extractors-js) | ✅ Phase 1B | Generic JS/TS packs: workspaces, CLI (`@effect/cli`, commander, yargs, citty), env, RPC (`@effect/rpc`, method registries, tRPC), HTTP (Effect platform, express, hono, fastify, elysia), Electron IPC, MCP (Effect AI, MCP SDK), schemas (Effect Schema, zod, TS unions), file-based routes, events and spawned processes. |
 | [`@groundtruth/diff`](packages/diff) | ✅ Phase 2 | `diffSnapshots(base, head)` → `SnapshotDiff`: ID/rename/move matching, ref-resolving field-level shape diffs, contravariant-input / covariant-output breaking rules, graph + layer-violation and docs-drift diffs, commit/PR evidence, subsystem release notes. |
-| [`@groundtruth/llms`](packages/llms) | ✅ Phase 2 | Deterministic `llms.txt`, `llms-full.txt`, Markdown mirror of the site (`architecture/`, `flows/`, `reference/`, `compare/`), and the `groundtruth.json` site manifest. Depends only on the IR. |
+| [`@groundtruth/llms`](packages/llms) | ✅ Phase 2 | Deterministic `llms.txt`, `llms-full.txt`, Markdown mirror of the site (`architecture/`, `flows/`, `reference/`, `compare/`), and the `groundtruth.json` site manifest. Depends only on the IR. Owns the page plan the site follows: schemas grouped by workspace (split by directory past 250), standalone pages for the top 60 ranked flows. |
 | [`@groundtruth/mcp`](packages/mcp) | ✅ Phase 2 | MCP server (official SDK): `search`, `get_entity`, `list_entities`, `find_usages`, `get_flow`, `diff_channels`, `get_architecture`, `get_doc`, and `docs://{channel}/{path}` resources over stdio or stateless Streamable HTTP (`Request → Response`). |
-| [`groundtruth`](packages/cli) (`grt`) | ✅ Phase 2 | `grt resolve`, `grt extract`, `grt diff`, `grt llms`, `grt mcp`, `grt doctor`. |
-| `@groundtruth/site` | Planned | Static Astro site. |
+| [`@groundtruth/site`](packages/site) | ✅ Phase 3 | Static Astro site with React islands: architecture maps on the precomputed ELK layout (`@xyflow/react`, edge inspector, nightly delta overlay), step-through SVG sequence diagrams, reference pages with type-shape trees and wiring panels, guides with drift banners, a structural diff explorer, a `⌘K` palette, and `.md` siblings. Emits a Cloudflare Pages `_worker.js` that serves `/mcp`. |
+| [`groundtruth`](packages/cli) (`grt`) | ✅ Phase 3 | `grt resolve`, `grt extract`, `grt diff`, `grt llms`, `grt mcp`, `grt build`, `grt serve`, `grt doctor`. |
 
 ## CLI
 
@@ -74,6 +74,9 @@ grt extract --config groundtruth.config.ts --llms                # + compare/<a>
 grt diff .gt/out/stable/snapshot.json .gt/out/nightly/snapshot.json --repo ../app --markdown diff.md
 grt llms --dir .gt/out --site-url https://example.com/atlas       # llms.txt, <channel>/llms-full.txt, <channel>/**/*.md
 grt mcp --dir .gt/out                                            # MCP over stdio (or --remote https://example.com/atlas)
+grt build --config groundtruth.config.ts --out dist              # extract + diff + llms + static site
+grt build --skip-extract --data-dir .gt/out --out dist           # render existing snapshots only
+grt serve --dir dist --port 4321                                 # site + MCP at http://127.0.0.1:4321/mcp
 ```
 
 For every `compare` pair whose channels were extracted, `grt extract` writes `compare/<base>...<head>/diff.json`
@@ -87,12 +90,40 @@ a narrowed type, or a removed flag is **breaking** and a new optional field is *
 so a lost field or widened type is **breaking** and a new union member is **notable**. Removing a public entity is
 breaking, adding one is notable, and changes in tests, tooling, or schemas alone are capped.
 
+## Static site
+
+`grt build` renders every channel and compare pair into a static site (Astro, `output: "static"`). Everything on
+it comes from `groundtruth.json`, `<channel>/snapshot.json`, and `compare/<a>...<b>/diff.json`; nothing is specific
+to one repository.
+
+| Route | What it shows |
+| --- | --- |
+| `/{channel}` | System map on the precomputed layout, counts with deltas, top changes since the base channel, key flows |
+| `/{channel}/architecture`, `/architecture/<workspace>` | System, workspace, and package views; edge inspector; workspace roles, dependencies, owned entities, README |
+| `/{channel}/flows`, `/flows/<flow>` | Ranked, filterable flows; step-through sequence diagrams (`←`/`→`) with source permalinks |
+| `/{channel}/reference/...` | CLI, env (runtime vs build-time), RPC and HTTP by namespace, IPC, MCP, UI routes, schemas by workspace |
+| `/{channel}/guides/<doc>` | Repository Markdown rendered with Shiki, with a fresh/stale/broken drift banner |
+| `/{channel}/changes`, `/{channel}/about/coverage` | Releases and commits by subsystem; extractor coverage, pairing, and diagnostics |
+| `/compare/<base>...<head>` | Structural diff explorer (severity, kind, subsystem, text), graph and doc drift, release notes |
+
+Every page with a Markdown counterpart has a sibling `.md` (`/stable/architecture.md`), and the build copies
+`llms.txt`, `llms-full.txt`, snapshots, and diffs next to the pages. A two-channel build of a 40-workspace
+monorepo with 4,000+ schemas and 750 flows comes to about 1,800 files.
+
+Use `--base /repo-name/` for a GitHub Pages project site. `--site-url` (default `site.baseUrl`) sets canonical links
+and the absolute links in `llms.txt`.
+
 ## MCP
 
 ```jsonc
 // Claude Code / any MCP client (stdio)
 { "mcpServers": { "groundtruth": { "command": "grt", "args": ["mcp", "--dir", ".gt/out"] } } }
 ```
+
+Deploying `grt build` output to Cloudflare Pages gives a live MCP endpoint with no extra setup: the build writes a
+self-contained `_worker.js` (no Node built-ins, no compatibility flags) and a `_routes.json` that limits it to
+`/mcp` and `/{channel}/mcp`; every other request is served as a static file. `grt serve` mounts the same endpoint
+locally. To serve MCP from your own Worker or Pages Function instead:
 
 ```ts
 // Cloudflare Pages Function at functions/[[path]].ts: serves /mcp and /{channel}/mcp

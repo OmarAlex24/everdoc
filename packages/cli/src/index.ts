@@ -1,16 +1,20 @@
-import { writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { ENGINE_VERSION, findConfig, loadConfig, repoSource, resolveChannels, runExtract, writeRefsLock } from "@groundtruth/engine";
-import { jsExtractors } from "@groundtruth/extractors-js";
+import { ENGINE_VERSION, findConfig, loadConfig, repoSource, resolveChannels, writeRefsLock } from "@groundtruth/engine";
 import { refEntityKindLabel, type SnapshotDiff } from "@groundtruth/ir";
 import { renderDiffMarkdown } from "@groundtruth/llms";
 import { createDirectoryDataSource, createRemoteDataSource, startStdioMcpServer } from "@groundtruth/mcp";
+import { buildSite, fileBudget, loadSiteData, planSite } from "@groundtruth/site";
 import { doctorFile } from "./doctor.js";
-import { computeDiff, diffPath, readSnapshot, writeJson, writeLlmsOutputs } from "./outputs.js";
+import { computeDiff, readSnapshot, writeJson, writeLlmsOutputs } from "./outputs.js";
+import { extractAll } from "./pipeline.js";
+import { serveSite } from "./serve.js";
 
 export { doctor, doctorFile, type DoctorReport } from "./doctor.js";
 export { computeDiff, readOutputDir, writeLlmsOutputs } from "./outputs.js";
+export { extractAll, type ExtractAllOptions } from "./pipeline.js";
+export { serveSite, resolveStaticFile, type ServeOptions } from "./serve.js";
 
 const HELP = `grt ${ENGINE_VERSION} — Groundtruth: architecture docs compiled from code
 
@@ -20,6 +24,8 @@ Usage:
   grt diff <base/snapshot.json> <head/snapshot.json> [--out diff.json] [--markdown diff.md] [--repo <dir>] [--config <file>] [--fetch-missing]
   grt llms --dir <outDir> [--site-url <url>] [--config <file>] [--title <text>]
   grt mcp [--dir <outDir> | --remote <url>] [--channel <name>]
+  grt build [--config <file>] [--local-repo <dir>] [--out <dir>] [--work-dir <dir>] [--data-dir <dir>] [--skip-extract] [--no-cache] [--base <path>] [--site-url <url>]
+  grt serve [--dir <siteDir>] [--port <n>] [--host <addr>] [--base <path>]
   grt doctor <snapshot.json>...
 
 Options:
@@ -35,8 +41,12 @@ Options:
   --repo           git repository with both commits: adds base..head commit/PR evidence to diffs
   --fetch-missing  in a partial clone, fetch the blobs needed for symbol-level evidence
   --markdown       also write the diff as Markdown
-  --dir            output directory written by grt extract (default .gt/out)
+  --dir            output directory written by grt extract (default .gt/out); built site for serve (default dist)
   --remote         base URL of a deployed Groundtruth site
+  --data-dir       build: snapshots/diffs to render (default <work-dir>/out; written unless --skip-extract)
+  --skip-extract   build: render an existing --data-dir without extracting
+  --base           build/serve: base path the site is served from (default /)
+  --port, --host   serve: listen address (default 127.0.0.1:4321)
 `;
 
 interface Io {
@@ -100,42 +110,23 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         });
         const log = values.quiet ? undefined : (message: string) => io.err(message);
         const started = performance.now();
-        const config = configPath(values.config);
         const out = resolve(values.out ?? ".gt/out");
-        const result = await runExtract({
-          configPath: config,
+        const { config, lockKey } = await extractAll({
+          configPath: configPath(values.config),
           ...(values["local-repo"] ? { localRepo: values["local-repo"] } : {}),
           ...(values.channel ? { channels: values.channel } : {}),
           out,
           ...(values["work-dir"] ? { workDir: values["work-dir"] } : {}),
           cache: !values["no-cache"],
-          extractors: jsExtractors,
+          skipDiff: values["skip-diff"] === true,
           ...(log ? { log } : {}),
+          print: (line) => io.out(line),
         });
-        for (const channel of result.channels) {
-          const { stats } = channel;
-          io.out(
-            `${channel.channel}: ${channel.snapshotPath} — ${channel.snapshot.workspaces.length} workspaces, ${channel.snapshot.entities.length} entities, ${channel.snapshot.flows.length} flows, ${stats.files.modules} modules (${stats.files.cached} cached) in ${channel.durationMs} ms`,
-          );
-        }
-        const { config: resolved } = await loadConfig(config);
-        if (!values["skip-diff"]) {
-          const extracted = new Map(result.channels.map((channel) => [channel.channel, channel.snapshot]));
-          for (const pair of resolved.compare) {
-            const base = extracted.get(pair.base);
-            const head = extracted.get(pair.head);
-            if (!base || !head) continue;
-            const diff = computeDiff(base, head, { ...(result.repoDir ? { repo: result.repoDir } : {}), config: resolved, fetchMissing: result.source.kind === "remote", ...(log ? { log } : {}) });
-            const path = diffPath(out, diff);
-            writeJson(path, diff);
-            io.out(`${pair.base}...${pair.head}: ${path} — ${diff.headline}`);
-          }
-        }
         if (values.llms) {
-          const written = writeLlmsOutputs(out, { config: resolved, ...(values["site-url"] ? { siteUrl: values["site-url"] } : {}), ...(log ? { log } : {}) });
+          const written = writeLlmsOutputs(out, { config, ...(values["site-url"] ? { siteUrl: values["site-url"] } : {}), ...(log ? { log } : {}) });
           io.out(`llms: ${written.files} files → ${out}`);
         }
-        io.out(`done in ${Math.round(performance.now() - started)} ms (key ${result.lock.key})`);
+        io.out(`done in ${Math.round(performance.now() - started)} ms (key ${lockKey})`);
         return 0;
       }
       case "diff": {
@@ -172,6 +163,78 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         if (channels.length === 0) throw new Error(`No snapshots found in ${source.origin}`);
         await startStdioMcpServer(source, values.channel ? { defaultChannel: values.channel } : {});
         io.err(`grt mcp: serving ${channels.join(", ")} from ${source.origin} over stdio`);
+        return 0;
+      }
+      case "build": {
+        const { values } = parseArgs({
+          args: [...rest],
+          options: {
+            config: { type: "string" },
+            "local-repo": { type: "string" },
+            channel: { type: "string", multiple: true },
+            out: { type: "string" },
+            "work-dir": { type: "string" },
+            "data-dir": { type: "string" },
+            "skip-extract": { type: "boolean" },
+            "no-cache": { type: "boolean" },
+            base: { type: "string" },
+            "site-url": { type: "string" },
+            title: { type: "string" },
+            quiet: { type: "boolean" },
+          },
+        });
+        const started = performance.now();
+        const log = values.quiet ? undefined : (message: string) => io.err(message);
+        const configFile = values.config ? resolve(values.config) : findConfig(process.cwd());
+        const workDir = resolve(values["work-dir"] ?? ".gt");
+        const dataDir = resolve(values["data-dir"] ?? join(workDir, "out"));
+        let config = configFile ? (await loadConfig(configFile)).config : undefined;
+        if (!values["skip-extract"]) {
+          if (!configFile) throw new Error("No groundtruth.config.ts found; pass --config <file> (or --skip-extract --data-dir <dir>)");
+          const timer = performance.now();
+          config = (
+            await extractAll({
+              configPath: configFile,
+              ...(values["local-repo"] ? { localRepo: values["local-repo"] } : {}),
+              ...(values.channel ? { channels: values.channel } : {}),
+              out: dataDir,
+              workDir,
+              cache: !values["no-cache"],
+              ...(log ? { log } : {}),
+              print: (line) => io.out(line),
+            })
+          ).config;
+          io.out(`extract + diff: ${Math.round(performance.now() - timer)} ms`);
+        } else if (!existsSync(dataDir)) {
+          throw new Error(`--skip-extract: data directory not found: ${dataDir}`);
+        }
+        const siteUrl = values["site-url"] ?? config?.site.baseUrl;
+        const llms = writeLlmsOutputs(dataDir, { ...(config ? { config } : {}), ...(siteUrl ? { siteUrl } : {}), ...(values.title ? { title: values.title } : {}), ...(log ? { log } : {}) });
+        io.out(`llms: llms.txt + ${Object.keys(llms.bytes.full).length} llms-full.txt → ${dataDir}`);
+        const out = resolve(values.out ?? (configFile && config ? join(dirname(configFile), config.site.outDir) : "dist"));
+        const sourceRoot = join(workDir, "src");
+        const budget = fileBudget(planSite(loadSiteData(dataDir), values.base ?? "/"));
+        const site = await buildSite({ dataDir, outDir: out, ...(values.base ? { base: values.base } : {}), ...(siteUrl ? { siteUrl } : {}), ...(existsSync(sourceRoot) ? { sourceRoot } : {}), logLevel: values.quiet ? "error" : "warn" });
+        io.out(`site: ${budget.html} pages, ${budget.markdown} .md, ${budget.json + budget.data} data files; ${site.files} files total in ${site.durationMs} ms → ${site.outDir}`);
+        io.out(`done in ${Math.round(performance.now() - started)} ms`);
+        return 0;
+      }
+      case "serve": {
+        const { values } = parseArgs({ args: [...rest], options: { dir: { type: "string" }, port: { type: "string" }, host: { type: "string" }, base: { type: "string" }, quiet: { type: "boolean" } } });
+        const dir = resolve(values.dir ?? "dist");
+        const port = Number(values.port ?? 4321);
+        if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`Invalid --port ${values.port}`);
+        const server = await serveSite({ dir, port, ...(values.host ? { host: values.host } : {}), ...(values.base ? { base: values.base } : {}), ...(values.quiet ? {} : { log: (line: string) => io.err(line) }) });
+        const address = server.address();
+        const where = typeof address === "object" && address ? `http://${address.address}:${address.port}` : String(address);
+        io.out(`grt serve: ${dir} at ${where}${values.base ?? "/"} (MCP at ${where}${values.base ?? "/"}mcp)`);
+        const stop = () => {
+          server.close();
+          server.closeAllConnections();
+          process.exit(0);
+        };
+        process.once("SIGINT", stop);
+        process.once("SIGTERM", stop);
         return 0;
       }
       case "doctor": {

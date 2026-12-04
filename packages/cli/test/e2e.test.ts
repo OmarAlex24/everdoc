@@ -1,11 +1,13 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { runExtract } from "@groundtruth/engine";
 import { jsExtractors } from "@groundtruth/extractors-js";
 import { validateSnapshot, type RefEntity, type Snapshot, type SnapshotDiff } from "@groundtruth/ir";
 import { assertSnapshotDeterministic } from "@groundtruth/sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { main } from "../src/index.js";
+import { main, serveSite } from "../src/index.js";
 import { createFixtureRepo } from "./fixture-repo.js";
 
 let repo: string;
@@ -255,5 +257,74 @@ describe("Phase 2 outputs: diffs, llms.txt, Markdown", () => {
     expect(await main(["llms", "--dir", out, "--config", join(repo, "groundtruth.config.ts"), "--site-url", "https://acme.dev/atlas"], sink), lines.join("\n")).toBe(0);
     expect(readFileSync(join(out, "llms.txt"), "utf8")).toBe(before);
     expect(readFileSync(join(out, "stable", "reference", "env.md"), "utf8")).toBe(page);
+  });
+});
+
+describe("Phase 3: grt build and grt serve", () => {
+  let site: string;
+  let server: Server | undefined;
+  let origin: string;
+
+  beforeAll(async () => {
+    site = join(dirname(repo), "site");
+    const lines: string[] = [];
+    const code = await main(["build", "--config", join(repo, "groundtruth.config.ts"), "--local-repo", repo, "--out", site, "--work-dir", join(dirname(repo), ".gt-build"), "--quiet"], { out: (text) => lines.push(text), err: (text) => lines.push(text) });
+    expect(code, lines.join("\n")).toBe(0);
+    expect(lines.join("\n")).toMatch(/site: \d+ pages, \d+ \.md/);
+    server = await serveSite({ dir: site, port: 0 });
+    const address = server.address() as AddressInfo;
+    origin = `http://127.0.0.1:${address.port}`;
+  }, 240_000);
+
+  afterAll(() => server?.close());
+
+  it("grt build writes the static site with .md siblings, data files, and the Cloudflare MCP worker", () => {
+    for (const path of ["index.html", "stable.html", "stable/architecture.html", "stable/flows.html", "stable/reference/cli.html", "stable/reference/env.html", "stable/guides.html", "stable/about/coverage.html", "compare/stable...nightly.html", "stable/index.md", "stable/architecture.md", "compare/stable...nightly.md", "stable/search-index.json", "stable/flows.json", "llms.txt", "groundtruth.json", "stable/snapshot.json", "nightly/llms-full.txt", "compare/stable...nightly/diff.json", "compare/stable...nightly/changes.json", "_worker.js", "_routes.json", "_headers"]) {
+      expect(existsSync(join(site, path)), path).toBe(true);
+    }
+    const home = readFileSync(join(site, "stable.html"), "utf8");
+    expect(home).toContain("<title>Acme</title>");
+    expect(home).not.toMatch(/t3code|T3 Code/i);
+  });
+
+  it("grt serve serves clean URLs, Markdown, and JSON with the right content types", async () => {
+    const get = (path: string) => fetch(`${origin}${path}`);
+    const page = await get("/stable/architecture");
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    const md = await get("/stable/index.md");
+    expect(md.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+    expect(await md.text()).toContain("# Acme architecture");
+    expect((await get("/llms.txt")).headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect((await get("/stable/search-index.json")).headers.get("content-type")).toBe("application/json; charset=utf-8");
+    expect((await fetch(`${origin}/stable/architecture`, { method: "HEAD" })).status).toBe(200);
+    expect((await get("/stable/nope")).status).toBe(404);
+    expect((await get("/_worker.js")).status).toBe(404);
+    expect((await get("/%2e%2e/%2e%2e/etc/passwd")).status).toBe(404);
+  });
+
+  it("grt serve mounts the MCP endpoint at /mcp and /<channel>/mcp", async () => {
+    const rpc = async (path: string, body: unknown) => {
+      const response = await fetch(`${origin}${path}`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify(body) });
+      expect(response.status).toBe(200);
+      return (await response.json()) as { result: Record<string, unknown> };
+    };
+    const init = await rpc("/mcp", { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "1" } } });
+    expect(init.result["serverInfo"]).toMatchObject({ name: "groundtruth" });
+    const tools = await rpc("/nightly/mcp", { jsonrpc: "2.0", id: 2, method: "tools/list" });
+    expect((tools.result["tools"] as Array<{ name: string }>).map((tool) => tool.name)).toContain("search");
+  });
+});
+
+describe("protocol edges", () => {
+  it("list every entity they carry, sorted, including the representative via", () => {
+    const protocol = snapshot.graph.edges.filter((edge) => edge.kind !== "imports");
+    expect(protocol.length).toBeGreaterThan(0);
+    for (const edge of protocol) {
+      expect(edge.entities, edge.id).toBeDefined();
+      expect(edge.entities).toContain(edge.via);
+      expect(edge.entities).toEqual([...(edge.entities ?? [])].sort());
+      expect(edge.entities?.length).toBe(edge.weight);
+    }
   });
 });

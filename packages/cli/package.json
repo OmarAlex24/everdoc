@@ -1,7 +1,7 @@
 {
   "name": "groundtruth",
   "version": "0.1.0",
-  "description": "Groundtruth CLI (grt): extract deterministic architecture snapshots, diff channels, export llms.txt/Markdown, and serve them over MCP",
+  "description": "Groundtruth CLI (grt): extract deterministic architecture snapshots, diff channels, export llms.txt/Markdown, build the static site, and serve it with MCP",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -44,6 +44,7 @@
     "@groundtruth/ir": "workspace:^",
     "@groundtruth/llms": "workspace:^",
     "@groundtruth/mcp": "workspace:^",
-    "@groundtruth/sdk": "workspace:^"
+    "@groundtruth/sdk": "workspace:^",
+    "@groundtruth/site": "workspace:^"
   }
 }
