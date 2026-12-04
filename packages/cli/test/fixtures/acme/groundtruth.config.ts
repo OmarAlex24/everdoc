@@ -6,6 +6,7 @@ export default defineConfig({
     stable: { tag: /^v\d+\.\d+\.\d+$/ },
     nightly: { branch: "main" },
   },
+  compare: [{ base: "stable", head: "nightly" }],
   docs: { include: ["README.md", "docs/**/*.md"] },
   groups: { clients: ["apps/web", "apps/desktop"], server: ["apps/api"] },
   subsystems: { from: "commit-scope" },

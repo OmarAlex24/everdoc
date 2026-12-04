@@ -25,10 +25,10 @@ export class GitError extends Error {
 }
 
 /** Runs git synchronously and returns stdout. */
-export function git(cwd: string, args: readonly string[], options: { input?: string; allowFailure?: boolean } = {}): string {
+export function git(cwd: string, args: readonly string[], options: { input?: string; allowFailure?: boolean; env?: NodeJS.ProcessEnv } = {}): string {
   const result = spawnSync("git", args as string[], {
     cwd,
-    env: GIT_ENV,
+    env: options.env ? { ...GIT_ENV, ...options.env } : GIT_ENV,
     encoding: "utf8",
     maxBuffer: 1024 * 1024 * 1024,
     input: options.input,

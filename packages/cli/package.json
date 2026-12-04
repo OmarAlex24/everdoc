@@ -1,7 +1,7 @@
 {
   "name": "groundtruth",
   "version": "0.1.0",
-  "description": "Groundtruth CLI (grt): resolve channels, extract deterministic architecture snapshots, and diagnose coverage",
+  "description": "Groundtruth CLI (grt): extract deterministic architecture snapshots, diff channels, export llms.txt/Markdown, and serve them over MCP",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -23,7 +23,11 @@
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
-  "files": ["bin", "dist", "src"],
+  "files": [
+    "bin",
+    "dist",
+    "src"
+  ],
   "engines": {
     "node": ">=22"
   },
@@ -34,9 +38,12 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
+    "@groundtruth/diff": "workspace:^",
     "@groundtruth/engine": "workspace:^",
     "@groundtruth/extractors-js": "workspace:^",
     "@groundtruth/ir": "workspace:^",
+    "@groundtruth/llms": "workspace:^",
+    "@groundtruth/mcp": "workspace:^",
     "@groundtruth/sdk": "workspace:^"
   }
 }

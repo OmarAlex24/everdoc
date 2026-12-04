@@ -1,4 +1,4 @@
-import type { CommitInfo, History, Id, ReleaseInfo, RefEntity, Workspace } from "@groundtruth/ir";
+import type { CommitInfo, GitRangeCommit, History, Id, ReleaseInfo, RefEntity, Workspace } from "@groundtruth/ir";
 import type { ResolvedConfig } from "@groundtruth/sdk";
 import { spawn } from "node:child_process";
 import { git } from "./git.js";
@@ -82,37 +82,221 @@ export function collectHistory(input: HistoryInput): History {
   releases.sort((a, b) => Date.parse(b.date) - Date.parse(a.date) || (a.tag < b.tag ? 1 : -1));
 
   const range = lock.previous ? [`${lock.previous.commit}..${lock.commit}`] : [`-n${BRANCH_COMMITS}`, lock.commit];
-  const raw = git(repoDir, ["log", "--no-merges", "--format=%x01%H%x00%cI%x00%an%x00%s%x00%b%x02", "--name-only", `--max-count=${MAX_COMMITS}`, ...range]);
+  const raw = git(repoDir, ["log", "--no-merges", LOG_FORMAT, "--name-only", `--max-count=${MAX_COMMITS}`, ...range]);
+  const toCommit = commitResolver(config, input.entities, input.workspaceOf);
+  const commits = parseLog(raw).map((record) => toCommit(record).commit);
+  return { releases, commits };
+}
+
+const LOG_FORMAT = "--format=%x01%H%x00%cI%x00%an%x00%s%x00%b%x02";
+
+interface LogRecord {
+  sha: string;
+  date: string;
+  author: string;
+  subject: string;
+  body: string;
+  files: string[];
+  /** Blob SHAs per file (`--raw` output only): `[before, after]`, all-zero when absent. */
+  blobs: Map<string, [string, string]>;
+}
+
+/** Parses `git log` output produced with {@link LOG_FORMAT} and `--name-only` or `--raw`. */
+function parseLog(raw: string): LogRecord[] {
+  const records: LogRecord[] = [];
+  for (const chunk of raw.split("\x01")) {
+    if (!chunk.trim()) continue;
+    const [header, filesPart = ""] = chunk.split("\x02");
+    const [sha, date, author = "", subject = "", body = ""] = (header as string).split("\0");
+    if (!sha || !date) continue;
+    const files: string[] = [];
+    const blobs = new Map<string, [string, string]>();
+    for (const line of filesPart.split("\n")) {
+      if (!line.trim()) continue;
+      if (line.startsWith(":")) {
+        // :<mode> <mode> <before> <after> <status>\t<path>
+        const tab = line.indexOf("\t");
+        const [, , before, after] = line.slice(1, tab).split(" ");
+        const path = line.slice(tab + 1);
+        files.push(path);
+        blobs.set(path, [before ?? "", after ?? ""]);
+      } else {
+        files.push(line.trim());
+      }
+    }
+    records.push({ sha, date, author, subject, body, files, blobs });
+  }
+  return records;
+}
+
+/** Turns log records into {@link CommitInfo}: conventional metadata, subsystem, and touched entities. */
+function commitResolver(
+  config: Pick<ResolvedConfig, "subsystems">,
+  entities: readonly RefEntity[],
+  workspaceOf: (path: string) => Workspace | undefined,
+): (record: LogRecord) => { commit: CommitInfo } {
   const entitiesByFile = new Map<string, Id[]>();
-  for (const entity of input.entities) {
+  for (const entity of entities) {
     let list = entitiesByFile.get(entity.source.path);
     if (!list) entitiesByFile.set(entity.source.path, (list = []));
-    list.push(entity.id);
+    if (!list.includes(entity.id)) list.push(entity.id);
   }
-  const commits: CommitInfo[] = [];
-  for (const record of raw.split("\x01")) {
-    if (!record.trim()) continue;
-    const [header, filesPart = ""] = record.split("\x02");
-    const [sha, date, author, subject, body = ""] = (header as string).split("\0");
-    if (!sha || !date) continue;
-    const files = filesPart.split("\n").map((line) => line.trim()).filter(Boolean);
-    const commit: CommitInfo = { sha, subject: subject ?? "", date, ...parseConventional(subject ?? "", body) };
-    if (author) commit.author = author;
+  return (record) => {
+    const commit: CommitInfo = { sha: record.sha, subject: record.subject, date: record.date, ...parseConventional(record.subject, record.body) };
+    if (record.author) commit.author = record.author;
     const workspaceCounts = new Map<string, number>();
     const touched = new Set<Id>();
-    for (const file of files) {
-      const workspace = input.workspaceOf(file);
-      if (workspace) workspaceCounts.set(workspace.name, (workspaceCounts.get(workspace.name) ?? 0) + 1);
+    for (const file of record.files) {
+      const workspace = workspaceOf(file);
+      if (workspace) {
+        const name = workspaceSubsystemName(workspace);
+        workspaceCounts.set(name, (workspaceCounts.get(name) ?? 0) + 1);
+      }
       for (const id of entitiesByFile.get(file) ?? []) touched.add(id);
     }
     const majority = [...workspaceCounts.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0];
-    const shortName = majority?.replace(/^@[^/]+\//, "");
-    const rawSubsystem = config.subsystems.from === "commit-scope" ? (commit.scope ?? shortName) : shortName;
+    const rawSubsystem = config.subsystems.from === "commit-scope" ? (commit.scope ?? majority) : majority;
     if (rawSubsystem) commit.subsystem = config.subsystems.alias[rawSubsystem] ?? rawSubsystem;
     if (touched.size > 0) commit.entities = [...touched].sort().slice(0, MAX_ENTITIES_PER_COMMIT);
-    commits.push(commit);
+    return { commit };
+  };
+}
+
+/**
+ * Subsystem name of a workspace: its directory name (`server` for `apps/server`), which is
+ * what conventional-commit scopes usually use; the package short name for the root package.
+ */
+export function workspaceSubsystemName(workspace: Workspace): string {
+  return workspace.path === "." ? workspace.name.replace(/^@[^/]+\//, "") : (workspace.path.split("/").pop() as string);
+}
+
+/** Workspace owning a path: the longest matching workspace directory (`.` matches everything). */
+export function workspaceLookup(workspaces: readonly Workspace[]): (path: string) => Workspace | undefined {
+  const sorted = [...workspaces].sort((a, b) => b.path.length - a.path.length || (a.path < b.path ? -1 : 1));
+  return (path) => sorted.find((workspace) => workspace.path === "." || path === workspace.path || path.startsWith(`${workspace.path}/`));
+}
+
+export interface GitRangeOptions {
+  /** Workspaces used to resolve each commit's subsystem (usually the head snapshot's). */
+  workspaces?: readonly Workspace[];
+  /** Entities used to fill `CommitInfo.entities` (usually both snapshots'). */
+  entities?: readonly RefEntity[];
+  /** Collect added/removed lines for these paths, for symbol-level evidence. */
+  paths?: readonly string[];
+  /**
+   * In a partial (blobless) clone, fetch the blobs needed for `paths` in one batch.
+   * Only enable for repositories Groundtruth owns (e.g. its remote mirror); without it,
+   * commits whose blobs are missing fall back to file-level evidence and nothing is fetched.
+   */
+  fetchMissing?: boolean;
+  /** Default 10 000. */
+  maxCommits?: number;
+}
+
+const ZERO_SHA = /^0+$/;
+const MAX_CHANGE_CHARS = 64 * 1024;
+const SHOW_BATCH = 64;
+
+/**
+ * Every non-merge commit in `baseSha..headSha` (newest first) with conventional-commit
+ * metadata, subsystem, touched files, and, for `options.paths`, the added/removed lines.
+ *
+ * Unlike `snapshot.history` (commits since the previous release of one channel), this
+ * covers the full range between two snapshots, e.g. `v0.1.13..nightly`. Read-only: git is
+ * run with lazy fetching disabled unless `fetchMissing` is set.
+ */
+export function collectGitRangeCommits(
+  repoPath: string,
+  baseSha: string,
+  headSha: string,
+  config: Pick<ResolvedConfig, "subsystems">,
+  options: GitRangeOptions = {},
+): GitRangeCommit[] {
+  const raw = git(repoPath, ["-c", "core.quotepath=off", "log", "--no-merges", "--no-renames", "--raw", "--no-abbrev", LOG_FORMAT, `--max-count=${options.maxCommits ?? 10_000}`, `${baseSha}..${headSha}`], { env: NO_LAZY_FETCH });
+  const records = parseLog(raw);
+  const toCommit = commitResolver(config, options.entities ?? [], workspaceLookup(options.workspaces ?? []));
+  const commits: GitRangeCommit[] = records.map((record) => ({ ...toCommit(record).commit, files: record.files }));
+
+  const wanted = new Set(options.paths ?? []);
+  if (wanted.size === 0) return commits;
+  const relevant = records.filter((record) => record.files.some((file) => wanted.has(file)));
+  const needed = new Set<string>();
+  for (const record of relevant) {
+    for (const [path, pair] of record.blobs) if (wanted.has(path)) for (const sha of pair) if (sha && !ZERO_SHA.test(sha)) needed.add(sha);
   }
-  return { releases, commits };
+  let present = presentObjects(repoPath);
+  if (present && options.fetchMissing) {
+    const missing = [...needed].filter((sha) => !present?.has(sha));
+    const remote = promisorRemote(repoPath);
+    if (missing.length > 0 && remote) {
+      git(repoPath, ["-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", "--stdin", remote], { input: missing.join("\n") + "\n", allowFailure: true });
+      present = presentObjects(repoPath);
+    }
+  }
+  const complete = relevant.filter((record) => {
+    if (!present) return true;
+    for (const [path, pair] of record.blobs) if (wanted.has(path)) for (const sha of pair) if (sha && !ZERO_SHA.test(sha) && !present.has(sha)) return false;
+    return true;
+  });
+  const changes = new Map<string, Record<string, string>>();
+  const paths = [...wanted].sort();
+  for (let index = 0; index < complete.length; index += SHOW_BATCH) {
+    const batch = complete.slice(index, index + SHOW_BATCH).map((record) => record.sha);
+    const out = git(repoPath, ["-c", "core.quotepath=off", "show", "-U0", "--no-renames", "--no-ext-diff", "--no-color", "--format=%x01%H", ...batch, "--", ...paths], { env: NO_LAZY_FETCH, allowFailure: true });
+    for (const [sha, perFile] of parsePatches(out)) changes.set(sha, perFile);
+  }
+  for (const commit of commits) {
+    const perFile = changes.get(commit.sha);
+    if (perFile && Object.keys(perFile).length > 0) commit.changes = perFile;
+  }
+  return commits;
+}
+
+const NO_LAZY_FETCH: NodeJS.ProcessEnv = { GIT_NO_LAZY_FETCH: "1" };
+
+/** Object IDs present locally, or `undefined` when the repository is not a partial clone. */
+function presentObjects(repoPath: string): Set<string> | undefined {
+  if (!promisorRemote(repoPath)) return undefined;
+  const out = git(repoPath, ["cat-file", "--batch-all-objects", "--batch-check=%(objectname)"], { env: NO_LAZY_FETCH, allowFailure: true });
+  return new Set(out.split("\n").filter(Boolean));
+}
+
+function promisorRemote(repoPath: string): string | undefined {
+  const out = git(repoPath, ["config", "--get-regexp", "^remote\\..*\\.promisor$"], { allowFailure: true });
+  for (const line of out.split("\n")) {
+    const match = /^remote\.(.+)\.promisor\s+true$/i.exec(line.trim());
+    if (match) return match[1];
+  }
+  return undefined;
+}
+
+/** Splits `git show -U0` output into added/removed lines per commit and file. */
+function parsePatches(out: string): Map<string, Record<string, string>> {
+  const result = new Map<string, Record<string, string>>();
+  for (const chunk of out.split("\x01")) {
+    if (!chunk.trim()) continue;
+    const newline = chunk.indexOf("\n");
+    const sha = (newline < 0 ? chunk : chunk.slice(0, newline)).trim();
+    if (!/^[0-9a-f]{40,64}$/.test(sha)) continue;
+    const perFile: Record<string, string> = {};
+    let current: string | undefined;
+    let before: string | undefined;
+    for (const line of chunk.slice(newline + 1).split("\n")) {
+      if (line.startsWith("diff --git ")) {
+        current = undefined;
+        before = undefined;
+      } else if (line.startsWith("--- ")) {
+        before = line === "--- /dev/null" ? undefined : line.slice(6);
+      } else if (line.startsWith("+++ ")) {
+        current = line === "+++ /dev/null" ? before : line.slice(6);
+      } else if (current && (line.startsWith("+") || line.startsWith("-"))) {
+        const text = perFile[current] ?? "";
+        if (text.length < MAX_CHANGE_CHARS) perFile[current] = text + line.slice(1) + "\n";
+      }
+    }
+    result.set(sha, perFile);
+  }
+  return result;
 }
 
 /**

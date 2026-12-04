@@ -39,3 +39,17 @@ export interface History {
   /** Commits since the previous release on this channel, newest first. */
   commits: CommitInfo[];
 }
+
+/**
+ * A commit of a `base..head` git range with the files it touched. Produced by the
+ * engine for structural diffs (commit/PR evidence); never stored in snapshots.
+ */
+export interface GitRangeCommit extends CommitInfo {
+  /** Repository-relative paths touched by the commit. */
+  files: string[];
+  /**
+   * Added and removed lines per touched file, only for the paths requested by the
+   * caller. Used to link commits to the exact entities they changed.
+   */
+  changes?: Record<string, string>;
+}

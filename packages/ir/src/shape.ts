@@ -218,3 +218,58 @@ export function normalizeTypeShape(shape: TypeShape, options: NormalizeTypeShape
 function compareStrings(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
+
+export interface FormatTypeShapeOptions {
+  /** Nesting depth rendered before collapsing to `{…}` / `[…]`. Default 2. */
+  maxDepth?: number;
+  /** Object fields / union members rendered per level before `…+N`. Default 8. */
+  maxItems?: number;
+  /** Hard cap on the output length (ends with `…`). Default 160. */
+  maxLength?: number;
+}
+
+/**
+ * Renders a shape as compact, TypeScript-like text for references, diffs, and
+ * LLM-facing exports, e.g. `{ id: string; title?: string; tags: string[] }`.
+ * Deterministic and bounded by {@link FormatTypeShapeOptions}.
+ */
+export function formatTypeShape(shape: TypeShape, options: FormatTypeShapeOptions = {}): string {
+  const maxDepth = options.maxDepth ?? 2;
+  const maxItems = options.maxItems ?? 8;
+  const maxLength = options.maxLength ?? 160;
+  const more = (total: number) => (total > maxItems ? [`…+${total - maxItems}`] : []);
+  const wrap = (node: TypeShape, text: string) => (node.kind === "union" || node.kind === "intersection" ? `(${text})` : text);
+  const visit = (node: TypeShape, depth: number): string => {
+    switch (node.kind) {
+      case "primitive":
+        return node.name;
+      case "literal":
+        return JSON.stringify(node.value);
+      case "ref":
+        return node.name;
+      case "opaque":
+        return node.text.length > 40 ? `${node.text.slice(0, 39)}…` : node.text;
+      case "array":
+        return depth >= maxDepth + 1 ? "[…]" : `${wrap(node.element, visit(node.element, depth + 1))}[]`;
+      case "tuple":
+        if (depth >= maxDepth) return "[…]";
+        return `[${[...node.elements.slice(0, maxItems).map((element) => visit(element, depth + 1)), ...more(node.elements.length)].join(", ")}]`;
+      case "record":
+        return depth >= maxDepth ? "Record<…>" : `Record<${visit(node.key, depth + 1)}, ${visit(node.value, depth + 1)}>`;
+      case "object": {
+        if (node.fields.length === 0 && !node.additional) return "{}";
+        if (depth >= maxDepth) return "{…}";
+        const fields = node.fields.slice(0, maxItems).map((field) => `${field.name}${field.optional ? "?" : ""}: ${visit(field.type, depth + 1)}`);
+        if (node.additional) fields.push(`[key: string]: ${visit(node.additional, depth + 1)}`);
+        return `{ ${[...fields, ...more(node.fields.length)].join("; ")} }`;
+      }
+      case "union":
+      case "intersection": {
+        const separator = node.kind === "union" ? " | " : " & ";
+        return [...node.members.slice(0, maxItems).map((member) => visit(member, depth)), ...more(node.members.length)].join(separator);
+      }
+    }
+  };
+  const text = visit(shape, 0);
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+}

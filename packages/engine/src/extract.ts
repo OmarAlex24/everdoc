@@ -77,6 +77,8 @@ export interface ExtractStats {
 export interface ExtractResult {
   snapshot: Snapshot;
   stats: ExtractStats;
+  /** Git directory the channel was read from (local clone or Groundtruth's mirror). */
+  repoDir: string;
 }
 
 /** Language of a path for extractor `file` hooks. */
@@ -591,6 +593,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
 
   return {
     snapshot,
+    repoDir: tree.repoDir,
     stats: {
       channel: lock.name,
       commit: lock.commit,

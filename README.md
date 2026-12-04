@@ -57,9 +57,11 @@ export default defineConfig({
 | [`@groundtruth/sdk`](packages/sdk) | ✅ Phase 1A | `defineConfig` + `resolveConfig`, the extractor plugin API (`defineExtractor`, `Sink`, phase contexts), an in-memory `FactStore`, and fixture-test helpers (`assertSnapshotDeterministic`). |
 | [`@groundtruth/engine`](packages/engine) | ✅ Phase 1B | Deterministic pipeline: channel resolution (`refs.lock.json`), read-only materialization, git-blob-keyed fact cache, oxc parsing, cross-module constant evaluation, sink matching with wrapper following, contract ↔ handler ↔ caller pairing, workspace roles/runtimes, package families, ELK-laid-out views, flows, docs drift, and history. |
 | [`@groundtruth/extractors-js`](packages/extractors-js) | ✅ Phase 1B | Generic JS/TS packs: workspaces, CLI (`@effect/cli`, commander, yargs, citty), env, RPC (`@effect/rpc`, method registries, tRPC), HTTP (Effect platform, express, hono, fastify, elysia), Electron IPC, MCP (Effect AI, MCP SDK), schemas (Effect Schema, zod, TS unions), file-based routes, events and spawned processes. |
-| [`groundtruth`](packages/cli) (`grt`) | ✅ Phase 1B | `grt resolve`, `grt extract`, `grt doctor`. |
-| `@groundtruth/diff` | Planned | Snapshot → `SnapshotDiff` and subsystem release notes. |
-| `@groundtruth/site`, MCP | Planned | Static site, `llms.txt`, MCP server. |
+| [`@groundtruth/diff`](packages/diff) | ✅ Phase 2 | `diffSnapshots(base, head)` → `SnapshotDiff`: ID/rename/move matching, ref-resolving field-level shape diffs, contravariant-input / covariant-output breaking rules, graph + layer-violation and docs-drift diffs, commit/PR evidence, subsystem release notes. |
+| [`@groundtruth/llms`](packages/llms) | ✅ Phase 2 | Deterministic `llms.txt`, `llms-full.txt`, Markdown mirror of the site (`architecture/`, `flows/`, `reference/`, `compare/`), and the `groundtruth.json` site manifest. Depends only on the IR. |
+| [`@groundtruth/mcp`](packages/mcp) | ✅ Phase 2 | MCP server (official SDK): `search`, `get_entity`, `list_entities`, `find_usages`, `get_flow`, `diff_channels`, `get_architecture`, `get_doc`, and `docs://{channel}/{path}` resources over stdio or stateless Streamable HTTP (`Request → Response`). |
+| [`groundtruth`](packages/cli) (`grt`) | ✅ Phase 2 | `grt resolve`, `grt extract`, `grt diff`, `grt llms`, `grt mcp`, `grt doctor`. |
+| `@groundtruth/site` | Planned | Static Astro site. |
 
 ## CLI
 
@@ -68,6 +70,36 @@ grt resolve --config groundtruth.config.ts --print-key          # channels → c
 grt extract --config groundtruth.config.ts --out .gt/out         # one snapshot.json per channel
 grt extract --local-repo ../app --channel stable                 # read a local clone (never modified)
 grt doctor .gt/out/stable/snapshot.json                          # validation + coverage report
+grt extract --config groundtruth.config.ts --llms                # + compare/<a>...<b>/diff.json, llms.txt, Markdown
+grt diff .gt/out/stable/snapshot.json .gt/out/nightly/snapshot.json --repo ../app --markdown diff.md
+grt llms --dir .gt/out --site-url https://example.com/atlas       # llms.txt, <channel>/llms-full.txt, <channel>/**/*.md
+grt mcp --dir .gt/out                                            # MCP over stdio (or --remote https://example.com/atlas)
+```
+
+For every `compare` pair whose channels were extracted, `grt extract` writes `compare/<base>...<head>/diff.json`
+(`--skip-diff` to opt out). Diffs cite commits from the full `base..head` git range: a commit is linked to an
+entity change when its patch mentions the entity (or a changed field) in the entity's file. In a blobless clone
+nothing is fetched unless you pass `grt diff --fetch-missing` (Groundtruth's own remote mirror fetches the needed
+blobs in one batch).
+
+Severity rules: inputs (RPC/HTTP/IPC/MCP inputs, CLI flags, env vars) are contravariant, so a new required field,
+a narrowed type, or a removed flag is **breaking** and a new optional field is **notable**; outputs are covariant,
+so a lost field or widened type is **breaking** and a new union member is **notable**. Removing a public entity is
+breaking, adding one is notable, and changes in tests, tooling, or schemas alone are capped.
+
+## MCP
+
+```jsonc
+// Claude Code / any MCP client (stdio)
+{ "mcpServers": { "groundtruth": { "command": "grt", "args": ["mcp", "--dir", ".gt/out"] } } }
+```
+
+```ts
+// Cloudflare Pages Function at functions/[[path]].ts: serves /mcp and /{channel}/mcp
+import { createMcpFetchHandler, createRemoteDataSource } from "@groundtruth/mcp";
+
+const handler = createMcpFetchHandler(createRemoteDataSource("https://example.com/atlas"));
+export const onRequest = ({ request }: { request: Request }) => handler(request);
 ```
 
 `extract` materializes each channel into `.gt/src/<channel>` with `git ls-tree` + `git cat-file --batch`

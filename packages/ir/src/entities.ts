@@ -18,6 +18,28 @@ export const REF_ENTITY_KINDS = [
 ] as const;
 export type RefEntityKind = (typeof REF_ENTITY_KINDS)[number];
 
+/** Singular and plural display labels per entity kind, e.g. `["RPC", "RPCs"]`. */
+export const REF_ENTITY_KIND_LABELS: Record<RefEntityKind, readonly [singular: string, plural: string]> = {
+  "cli-command": ["CLI command", "CLI commands"],
+  "env-var": ["env var", "env vars"],
+  rpc: ["RPC", "RPCs"],
+  "http-route": ["HTTP route", "HTTP routes"],
+  "ipc-channel": ["IPC channel", "IPC channels"],
+  "mcp-tool": ["MCP tool", "MCP tools"],
+  "mcp-resource": ["MCP resource", "MCP resources"],
+  "mcp-prompt": ["MCP prompt", "MCP prompts"],
+  event: ["event", "events"],
+  schema: ["schema", "schemas"],
+  "config-file": ["config file", "config files"],
+  route: ["UI route", "UI routes"],
+  "external-process": ["process", "processes"],
+};
+
+/** Display label of an entity kind for `count` items. */
+export function refEntityKindLabel(kind: RefEntityKind, count = 1): string {
+  return REF_ENTITY_KIND_LABELS[kind][count === 1 ? 0 : 1];
+}
+
 /** Scalar metadata extractors may attach without changing the schema. */
 export type Attributes = Record<string, string | number | boolean>;
 

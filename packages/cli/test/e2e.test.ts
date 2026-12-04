@@ -1,8 +1,8 @@
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { runExtract } from "@groundtruth/engine";
 import { jsExtractors } from "@groundtruth/extractors-js";
-import { validateSnapshot, type RefEntity, type Snapshot } from "@groundtruth/ir";
+import { validateSnapshot, type RefEntity, type Snapshot, type SnapshotDiff } from "@groundtruth/ir";
 import { assertSnapshotDeterministic } from "@groundtruth/sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { main } from "../src/index.js";
@@ -197,5 +197,63 @@ describe("generic fixture repository (express + zod + commander + MCP SDK + Elec
     }
     expect(keys[0]).toMatch(/^[0-9a-f]{32}$/);
     expect(keys[0]).toBe(keys[1]);
+  });
+});
+
+describe("Phase 2 outputs: diffs, llms.txt, Markdown", () => {
+  let out: string;
+  const io = () => {
+    const lines: string[] = [];
+    return { lines, io: { out: (text: string) => lines.push(text), err: (text: string) => lines.push(text) } };
+  };
+
+  beforeAll(async () => {
+    out = join(dirname(repo), "out-phase2");
+    const { io: sink, lines } = io();
+    const code = await main(["extract", "--config", join(repo, "groundtruth.config.ts"), "--local-repo", repo, "--out", out, "--work-dir", join(dirname(repo), ".gt"), "--llms", "--site-url", "https://acme.dev/atlas", "--quiet"], sink);
+    expect(code, lines.join("\n")).toBe(0);
+  }, 120_000);
+
+  it("grt extract writes compare/<base>...<head>/diff.json with git range evidence", () => {
+    const diff = JSON.parse(readFileSync(join(out, "compare", "stable...nightly", "diff.json"), "utf8")) as SnapshotDiff;
+    expect(diff.base).toMatchObject({ channel: "stable", ref: "v1.1.0" });
+    expect(diff.head).toMatchObject({ channel: "nightly", ref: "main" });
+    expect(diff.commits).toMatchObject({ source: "git", total: 1, cited: 1 });
+    const added = diff.entities.find((change) => change.id === "env-var:USERS_TABLE");
+    expect(added).toMatchObject({ op: "added", severity: "notable", subsystem: "api" });
+    expect(added?.evidence).toEqual([{ sha: expect.stringMatching(/^[0-9a-f]{40}$/), subject: "feat(api)!: name the users table", match: "symbol" }]);
+    // The breaking commit is only cited by a notable change, so it stays under Breaking Changes.
+    expect(diff.notes.find((note) => note.subsystem === "api")?.sections.map((section) => section.kind)).toEqual(["breaking", "api"]);
+    expect(diff.headline).toBe("+1 env var · 1 feature");
+  });
+
+  it("grt extract --llms writes llms.txt, llms-full.txt, the Markdown tree, and the manifest", () => {
+    const llms = readFileSync(join(out, "llms.txt"), "utf8");
+    expect(llms.startsWith("# Acme\n")).toBe(true);
+    expect(llms).toContain("- [stable (v1.1.0)](https://acme.dev/atlas/stable/index.md)");
+    expect(llms).toContain("- [stable → nightly](https://acme.dev/atlas/compare/stable...nightly.md): +1 env var · 1 feature");
+    expect(readFileSync(join(out, "nightly", "llms-full.txt"), "utf8")).toContain("## Changes stable → nightly");
+    for (const path of ["stable/index.md", "stable/architecture.md", "stable/reference/cli.md", "stable/reference/env.md", "stable/flows.md", "nightly/about/coverage.md", "compare/stable...nightly.md"]) {
+      expect(existsSync(join(out, path)), path).toBe(true);
+    }
+    expect(JSON.parse(readFileSync(join(out, "groundtruth.json"), "utf8"))).toMatchObject({ generator: "groundtruth", siteUrl: "https://acme.dev/atlas", channels: [{ name: "stable" }, { name: "nightly" }], compare: [{ base: "stable", head: "nightly" }] });
+  });
+
+  it("grt diff compares two snapshot files and writes JSON and Markdown", async () => {
+    const { io: sink, lines } = io();
+    const code = await main(["diff", join(out, "stable", "snapshot.json"), join(out, "nightly", "snapshot.json"), "--repo", repo, "--config", join(repo, "groundtruth.config.ts"), "--out", join(out, "d.json"), "--markdown", join(out, "d.md"), "--quiet"], sink);
+    expect(code, lines.join("\n")).toBe(0);
+    expect(lines[0]).toBe("stable → nightly: +1 env var · 1 feature");
+    expect(readFileSync(join(out, "d.json"), "utf8")).toBe(readFileSync(join(out, "compare", "stable...nightly", "diff.json"), "utf8"));
+    expect(readFileSync(join(out, "d.md"), "utf8")).toContain("# stable → nightly");
+  });
+
+  it("grt llms regenerates byte-identical outputs", async () => {
+    const before = readFileSync(join(out, "llms.txt"), "utf8");
+    const page = readFileSync(join(out, "stable", "reference", "env.md"), "utf8");
+    const { io: sink, lines } = io();
+    expect(await main(["llms", "--dir", out, "--config", join(repo, "groundtruth.config.ts"), "--site-url", "https://acme.dev/atlas"], sink), lines.join("\n")).toBe(0);
+    expect(readFileSync(join(out, "llms.txt"), "utf8")).toBe(before);
+    expect(readFileSync(join(out, "stable", "reference", "env.md"), "utf8")).toBe(page);
   });
 });

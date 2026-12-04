@@ -1,0 +1,42 @@
+{
+  "name": "@groundtruth/mcp",
+  "version": "0.1.0",
+  "description": "Channel-aware Model Context Protocol server over Groundtruth snapshots and diffs (stdio and stateless Streamable HTTP)",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OmarAlex24/groundtruth.git",
+    "directory": "packages/mcp"
+  },
+  "exports": {
+    ".": {
+      "@groundtruth/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --root ../.. packages/mcp",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@groundtruth/diff": "workspace:^",
+    "@groundtruth/ir": "workspace:^",
+    "@groundtruth/llms": "workspace:^",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  }
+}

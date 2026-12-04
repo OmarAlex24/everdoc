@@ -43,7 +43,7 @@ export function createFixtureRepo(): string {
   git("commit", "-q", "-m", "docs(cli): document acme serve (#7)");
   git("tag", "v1.1.0");
   tick++;
-  appendFileSync(join(repo, "apps/api/src/db.ts"), "\nexport const TABLE = \"users\";\n");
+  appendFileSync(join(repo, "apps/api/src/db.ts"), "\nexport const TABLE = process.env.USERS_TABLE ?? \"users\";\n");
   git("add", "-A");
   git("commit", "-q", "-m", "feat(api)!: name the users table", "-m", "BREAKING CHANGE: storage layout changed");
   return repo;

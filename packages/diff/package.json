@@ -1,0 +1,39 @@
+{
+  "name": "@groundtruth/diff",
+  "version": "0.1.0",
+  "description": "Groundtruth structural diff engine: deterministic, zero-LLM snapshot diffs with breaking-change classification, commit evidence, and subsystem release notes",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OmarAlex24/groundtruth.git",
+    "directory": "packages/diff"
+  },
+  "exports": {
+    ".": {
+      "@groundtruth/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --root ../.. packages/diff",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@groundtruth/ir": "workspace:^"
+  }
+}

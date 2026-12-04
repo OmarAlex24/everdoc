@@ -1,0 +1,237 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { diffSnapshots } from "@groundtruth/diff";
+import { canonicalStringify, computeSnapshotContentHash, makeEntityId, type RefEntity, type Snapshot } from "@groundtruth/ir";
+import { buildSiteManifest, SITE_MANIFEST_FILE } from "@groundtruth/llms";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildSnapshot } from "../../ir/test/fixture.js";
+import { createDirectoryDataSource, createGroundtruthMcpServer, createMcpFetchHandler, createRemoteDataSource, type DataSource } from "../src/index.js";
+
+let dir: string;
+let source: DataSource;
+let client: Client;
+
+function nightlySnapshot(stable: Snapshot): Snapshot {
+  const entities: RefEntity[] = stable.entities.map((entity) =>
+    entity.id === "rpc:thread.create" && entity.kind === "rpc"
+      ? { ...entity, input: { kind: "object", fields: [{ name: "title", type: { kind: "primitive", name: "string" } }, { name: "projectId", type: { kind: "primitive", name: "string" } }] } }
+      : entity,
+  );
+  entities.push({ id: makeEntityId("rpc", "thread.archive"), kind: "rpc", name: "thread.archive", method: "thread.archive", namespace: "thread", source: { path: "packages/contracts/src/rpc.ts", line: 40 } });
+  entities.sort((a, b) => (a.id < b.id ? -1 : 1));
+  const snapshot: Snapshot = { ...stable, meta: { ...stable.meta, channel: "nightly", ref: "main", commit: "fedcba9876543210fedcba9876543210fedcba98" }, entities };
+  snapshot.contentHash = computeSnapshotContentHash(snapshot);
+  return snapshot;
+}
+
+const call = async (name: string, args: Record<string, unknown>, target: Client = client) => {
+  const result = await target.callTool({ name, arguments: args });
+  const text = (result.content as Array<{ type: string; text: string }>)[0]?.text ?? "";
+  if (result.isError) throw new Error(text);
+  return JSON.parse(text) as Record<string, any>;
+};
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), "grt-mcp-"));
+  const stable = buildSnapshot();
+  const nightly = nightlySnapshot(stable);
+  const diff = diffSnapshots(stable, nightly);
+  for (const [channel, snapshot] of [["stable", stable], ["nightly", nightly]] as const) {
+    mkdirSync(join(dir, channel), { recursive: true });
+    writeFileSync(join(dir, channel, "snapshot.json"), canonicalStringify(snapshot));
+  }
+  mkdirSync(join(dir, "compare", "stable...nightly"), { recursive: true });
+  writeFileSync(join(dir, "compare", "stable...nightly", "diff.json"), canonicalStringify(diff));
+  writeFileSync(join(dir, SITE_MANIFEST_FILE), canonicalStringify(buildSiteManifest({ title: "Acme", channels: [{ name: "stable", snapshot: stable }, { name: "nightly", snapshot: nightly }], diffs: [diff] })));
+  source = createDirectoryDataSource(dir);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await createGroundtruthMcpServer(source).connect(serverTransport);
+  client = new Client({ name: "test", version: "1.0.0" });
+  await client.connect(clientTransport);
+});
+
+afterAll(async () => {
+  await client?.close();
+  if (dir) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("MCP server over in-memory transport", () => {
+  it("advertises every tool and the docs:// resource template", async () => {
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name).sort()).toEqual(["diff_channels", "find_usages", "get_architecture", "get_doc", "get_entity", "get_flow", "list_entities", "search"]);
+    expect(tools.every((tool) => tool.annotations?.readOnlyHint === true)).toBe(true);
+    const { resourceTemplates } = await client.listResourceTemplates();
+    expect(resourceTemplates.map((template) => template.uriTemplate)).toEqual(["docs://{channel}/{+path}"]);
+    expect(client.getInstructions()).toContain("diff_channels");
+  });
+
+  it("search: scored results across entities, workspaces, flows, and docs", async () => {
+    const result = await call("search", { query: "thread.create" });
+    expect(result.channel).toBe("stable");
+    expect(result.results[0]).toMatchObject({ type: "entity", id: "rpc:thread.create", kind: "rpc", score: 125, docs: "docs://stable/reference/rpc/thread.md#rpc-thread-create" });
+    expect(result.results[0].permalink).toBe("https://github.com/acme/acme/blob/0123456789abcdef0123456789abcdef01234567/packages/contracts/src/rpc.ts#L20-L28");
+    expect((await call("search", { query: "thread", kind: "flow" })).results.map((item: { id: string }) => item.id)).toEqual(["flow:create-thread"]);
+    expect((await call("search", { query: "web", kind: "workspace" })).results[0]).toMatchObject({ type: "workspace", name: "@acme/web" });
+    expect((await call("search", { query: "thread.archive", channel: "nightly", limit: 1 })).results).toHaveLength(1);
+  });
+
+  it("get_entity: definition, signature, wiring, flows, and docs page", async () => {
+    const result = await call("get_entity", { id: "thread.create" });
+    expect(result.entity.id).toBe("rpc:thread.create");
+    // Top-level refs are resolved one level against the snapshot's schemas.
+    expect(result.signature).toEqual({ input: "{ title: string }", output: "Thread = { title: string; id: string }", error: '"NotFound" | 404' });
+    expect(result.wiring.edges).toEqual([{ id: "edge:module%3A@acme/web:rpc:module%3A@acme/server", from: "web", to: "server", kind: "rpc", label: "WebSocket RPC", weight: 3 }]);
+    expect(result.flows).toEqual([{ id: "flow:create-thread", title: "Create a thread" }]);
+    expect(result.docs).toBe("docs://stable/reference/rpc/thread.md#rpc-thread-create");
+    expect((await call("get_entity", { id: "rpc:thread.create", channel: "nightly" })).signature.input).toBe("{ title: string; projectId: string }");
+    await expect(call("get_entity", { id: "nope" })).rejects.toThrow(/No entity "nope"/);
+    await expect(call("get_entity", { id: "rpc:thread.create", channel: "beta" })).rejects.toThrow(/Unknown channel "beta". Available: stable, nightly/);
+  });
+
+  it("list_entities: pagination and workspace filter", async () => {
+    const page = await call("list_entities", { kind: "rpc", channel: "nightly", limit: 1 });
+    expect(page).toMatchObject({ channel: "nightly", kind: "rpc", total: 2, offset: 0, nextOffset: 1 });
+    expect(page.items).toEqual([{ id: "rpc:thread.archive", name: "thread.archive", source: "packages/contracts/src/rpc.ts:40" }]);
+    expect((await call("list_entities", { kind: "route", workspace: "@acme/web" })).items.map((item: { name: string }) => item.name)).toEqual(["/threads/$id"]);
+  });
+
+  it("find_usages: call sites, references, flow steps, and doc mentions", async () => {
+    const schema = await call("find_usages", { id: "schema:Thread" });
+    expect(schema.referencedBy.map((item: { id: string }) => item.id)).toEqual(["rpc:thread.create"]);
+    const env = await call("find_usages", { id: "env-var:ACME_PORT" });
+    expect(env.docMentions).toEqual([{ doc: "README.md", line: 8, text: "ACME_PORT", status: "fresh" }]);
+    const rpc = await call("find_usages", { id: "rpc:thread.create" });
+    expect(rpc.flowSteps).toEqual([{ flow: "flow:create-thread", flowTitle: "Create a thread", step: 1, title: "Send RPC", source: { path: "apps/web/src/rpc.ts", line: 5, permalink: "https://github.com/acme/acme/blob/0123456789abcdef0123456789abcdef01234567/apps/web/src/rpc.ts#L5" } }]);
+  });
+
+  it("get_flow: steps with permalinks and completeness", async () => {
+    const flow = await call("get_flow", { id: "Create a thread" });
+    expect(flow).toMatchObject({ id: "flow:create-thread", completeness: "unknown", docs: "docs://stable/flows/create-thread.md" });
+    expect(flow.steps[0]).toMatchObject({ step: 1, title: "Send RPC", from: "web", to: "server", via: "rpc", entity: { id: "rpc:thread.create", name: "thread.create" }, async: true });
+  });
+
+  it("diff_channels: precomputed stable → nightly diff with filters", async () => {
+    const diff = await call("diff_channels", {});
+    expect(diff).toMatchObject({ precomputed: true, base: { channel: "stable" }, head: { channel: "nightly" }, headline: "+1 RPC · 1 breaking · 1 feature" });
+    expect(diff.changes.map((change: { id: string; severity: string }) => [change.id, change.severity])).toEqual([
+      ["rpc:thread.create", "breaking"],
+      ["rpc:thread.archive", "notable"],
+    ]);
+    const breaking = await call("diff_channels", { severity: "breaking", kind: "rpc" });
+    expect(breaking.matched).toBe(1);
+    expect(breaking.changes[0].fieldChanges[0]).toMatchObject({ path: "input.projectId", op: "added", breaking: true });
+    const reverse = await call("diff_channels", { base: "nightly", head: "stable" });
+    expect(reverse.precomputed).toBe(false);
+    expect(reverse.changes.find((change: { id: string }) => change.id === "rpc:thread.archive")).toMatchObject({ op: "removed", severity: "breaking" });
+  });
+
+  it("get_architecture: views and per-workspace wiring", async () => {
+    await expect(call("get_architecture", {})).rejects.toThrow(/Unknown view "undefined"|Unknown view/);
+    const overview = await call("get_architecture", { view: "view:overview" });
+    expect(overview.nodes.map((node: { label: string }) => node.label)).toEqual(["web", "server"]);
+    expect(overview.edges).toEqual([{ from: "module:@acme/web", to: "module:@acme/server", kind: "rpc", label: "WebSocket RPC", via: "rpc:thread.create", weight: 3 }]);
+    const web = await call("get_architecture", { workspace: "web" });
+    expect(web.workspace).toMatchObject({ name: "@acme/web", role: "web", dependencies: ["workspace:@acme/server"], entities: { route: 1 }, docs: "docs://stable/architecture/acme-web.md" });
+    expect(web.workspace.protocolEdges[0]).toMatchObject({ kind: "rpc", from: "web", to: "server" });
+  });
+
+  it("get_doc: headings, links, mentions, and drift", async () => {
+    const doc = await call("get_doc", { path: "README.md" });
+    expect(doc).toMatchObject({ path: "README.md", title: "Acme", status: "fresh", headings: [{ depth: 1, text: "Acme", slug: "acme" }] });
+    expect(doc.mentions).toEqual([{ entity: "env-var:ACME_PORT", text: "ACME_PORT", line: 8, name: "ACME_PORT" }]);
+    expect(doc.drift[0]).toMatchObject({ kind: "stale-signature" });
+  });
+
+  it("serves rendered Markdown pages as docs:// resources", async () => {
+    const result = await client.readResource({ uri: "docs://nightly/reference/rpc/thread.md" });
+    const content = result.contents[0] as { text: string; mimeType: string };
+    expect(content.mimeType).toBe("text/markdown");
+    expect(content.text).toContain("## `thread.archive`");
+    const compare = await client.readResource({ uri: "docs://stable/compare/stable...nightly.md" });
+    expect((compare.contents[0] as { text: string }).text).toContain("## Breaking changes (1)");
+    const { resources } = await client.listResources();
+    expect(resources.map((resource) => resource.uri)).toContain("docs://stable/index.md");
+    await expect(client.readResource({ uri: "docs://stable/missing.md" })).rejects.toThrow(/No page "missing.md"/);
+  });
+});
+
+describe("remote data source", () => {
+  it("reads the manifest, snapshots, and diffs over HTTP with caching", async () => {
+    const requests: string[] = [];
+    const fakeFetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      requests.push(url);
+      const path = url.replace("https://atlas.example/", "");
+      try {
+        return new Response(readFileSync(join(dir, path), "utf8"), { headers: { "content-type": "application/json" } });
+      } catch {
+        return new Response("not found", { status: 404 });
+      }
+    }) as typeof fetch;
+    const remote = createRemoteDataSource("https://atlas.example/", { fetch: fakeFetch });
+    expect(await remote.channels()).toEqual(["stable", "nightly"]);
+    expect(await remote.compares()).toEqual([{ base: "stable", head: "nightly" }]);
+    expect((await remote.snapshot("nightly")).meta.channel).toBe("nightly");
+    expect((await remote.diff("stable", "nightly"))?.headline).toBe("+1 RPC · 1 breaking · 1 feature");
+    expect(await remote.diff("nightly", "stable")).toBeUndefined();
+    await remote.snapshot("nightly");
+    expect(requests.filter((url) => url.endsWith("nightly/snapshot.json"))).toHaveLength(1);
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await createGroundtruthMcpServer(remote).connect(serverTransport);
+    const remoteClient = new Client({ name: "remote", version: "1.0.0" });
+    await remoteClient.connect(clientTransport);
+    expect((await call("get_entity", { id: "thread.archive", channel: "nightly" }, remoteClient)).entity.method).toBe("thread.archive");
+    await remoteClient.close();
+  });
+});
+
+describe("createMcpFetchHandler (stateless Streamable HTTP)", () => {
+  const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+  const rpc = (handler: (request: Request) => Promise<Response>, path: string, body: unknown) => handler(new Request(`https://atlas.example${path}`, { method: "POST", headers, body: JSON.stringify(body) }));
+
+  it("answers raw JSON-RPC over Web Request/Response", async () => {
+    const handler = createMcpFetchHandler(source);
+    const init = await rpc(handler, "/mcp", { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "curl", version: "1" } } });
+    expect(init.status).toBe(200);
+    expect(init.headers.get("content-type")).toContain("application/json");
+    expect(init.headers.get("access-control-allow-origin")).toBe("*");
+    expect(init.headers.get("mcp-session-id")).toBeNull();
+    const body = (await init.json()) as { result: { serverInfo: { name: string }; capabilities: Record<string, unknown> } };
+    expect(body.result.serverInfo.name).toBe("groundtruth");
+    expect(Object.keys(body.result.capabilities).sort()).toEqual(expect.arrayContaining(["resources", "tools"]));
+
+    const list = await rpc(handler, "/mcp", { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+    expect(((await list.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(8);
+
+    const searched = await rpc(handler, "/nightly/mcp", { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "search", arguments: { query: "thread.archive" } } });
+    const payload = JSON.parse(((await searched.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]?.text ?? "{}");
+    expect(payload.channel).toBe("nightly");
+    expect(payload.results[0].id).toBe("rpc:thread.archive");
+  });
+
+  it("rejects GET with 405 and answers CORS preflight", async () => {
+    const handler = createMcpFetchHandler(source);
+    const get = await handler(new Request("https://atlas.example/mcp", { method: "GET", headers: { accept: "text/event-stream" } }));
+    expect(get.status).toBe(405);
+    expect(get.headers.get("allow")).toBe("POST, OPTIONS");
+    const preflight = await handler(new Request("https://atlas.example/mcp", { method: "OPTIONS" }));
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-headers")).toContain("mcp-protocol-version");
+  });
+
+  it("works with the SDK's Streamable HTTP client", async () => {
+    const handler = createMcpFetchHandler(source);
+    const transport = new StreamableHTTPClientTransport(new URL("https://atlas.example/stable/mcp"), { fetch: (input, init) => handler(new Request(input, init)) });
+    const httpClient = new Client({ name: "http", version: "1.0.0" });
+    await httpClient.connect(transport);
+    const flow = await call("get_flow", { id: "flow:create-thread" }, httpClient);
+    expect(flow.channel).toBe("stable");
+    const page = await httpClient.readResource({ uri: "docs://stable/index.md" });
+    expect((page.contents[0] as { text: string }).text).toContain("# acme/acme architecture");
+    await httpClient.close();
+  });
+});

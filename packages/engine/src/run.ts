@@ -24,6 +24,10 @@ export interface RunExtractOptions {
 
 export interface RunExtractResult {
   lock: RefsLock;
+  /** Repository git queries ran against: the local clone or Groundtruth's own mirror. */
+  source: RepoSource;
+  /** Git directory of `source` (the mirror for remote sources), once a channel was extracted. */
+  repoDir?: string;
   channels: Array<{ channel: string; snapshotPath: string; snapshot: Snapshot; stats: ExtractStats; durationMs: number }>;
 }
 
@@ -43,9 +47,10 @@ export async function runExtract(options: RunExtractOptions): Promise<RunExtract
   writeRefsLock(join(out, "refs.lock.json"), lock);
   const extractors = selectExtractors(config, options.extractors);
   const results: RunExtractResult["channels"] = [];
+  let repoDir: string | undefined;
   for (const channel of Object.values(lock.channels).sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const started = performance.now();
-    const { snapshot, stats } = await extractChannel({
+    const extracted = await extractChannel({
       config,
       extractors,
       source,
@@ -54,6 +59,8 @@ export async function runExtract(options: RunExtractOptions): Promise<RunExtract
       cache: options.cache !== false,
       ...(options.log ? { log: options.log } : {}),
     });
+    const { snapshot, stats } = extracted;
+    repoDir = extracted.repoDir;
     const durationMs = Math.round(performance.now() - started);
     const dir = join(out, channel.name);
     mkdirSync(dir, { recursive: true });
@@ -62,5 +69,5 @@ export async function runExtract(options: RunExtractOptions): Promise<RunExtract
     writeFileSync(join(dir, "stats.json"), JSON.stringify({ ...stats, durationMs }, null, 2) + "\n");
     results.push({ channel: channel.name, snapshotPath, snapshot, stats, durationMs });
   }
-  return { lock, channels: results };
+  return { lock, source, ...(repoDir ? { repoDir } : {}), channels: results };
 }
