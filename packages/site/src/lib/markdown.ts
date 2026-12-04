@@ -44,7 +44,8 @@ export function stripFrontMatter(source: string): string {
 /**
  * Renders a repository Markdown document for a guide page: GFM, Shiki-highlighted code
  * (dual light/dark themes), heading anchors, links to other indexed docs rewritten to their
- * guide pages, and every other relative link or image pinned to the snapshot commit.
+ * guide pages, and every other relative link or image (Markdown or raw HTML) pinned to the
+ * snapshot commit.
  */
 export async function renderDoc(ctx: ChannelContext, docPath: string, source: string): Promise<RenderedDoc> {
   const shiki = await getHighlighter();
@@ -87,6 +88,12 @@ export async function renderDoc(ctx: ChannelContext, docPath: string, source: st
         const href = resolve(token.href, false);
         const external = /^https?:/i.test(href) && !href.startsWith(ctx.base);
         return `<a href="${escapeHtml(href)}"${token.title ? ` title="${escapeHtml(token.title)}"` : ""}${external ? ' rel="noopener"' : ""}>${this.parser.parseInline(token.tokens)}</a>`;
+      },
+      html(token: Tokens.HTML | Tokens.Tag) {
+        return token.text.replace(/(\s(src|href)\s*=\s*)(["'])([^"']*)\3/gi, (match, prefix: string, attr: string, quote: string, url: string) => {
+          const resolved = resolve(url, attr.toLowerCase() === "src");
+          return resolved === url ? match : `${prefix}${quote}${escapeHtml(resolved)}${quote}`;
+        });
       },
       image(token: Tokens.Image) {
         return `<img src="${escapeHtml(resolve(token.href, true))}" alt="${escapeHtml(token.text)}" loading="lazy" decoding="async">`;

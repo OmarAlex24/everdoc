@@ -6,7 +6,7 @@ import CommandPalette from "../islands/CommandPalette.tsx";
 import LlmsDrawer from "../islands/LlmsDrawer.tsx";
 import { comparePair } from "../lib/context.js";
 import { base, ctxFor, data } from "../lib/page.js";
-import { REFERENCE_SECTIONS, sectionCounts } from "../lib/routes.js";
+import { planSite, REFERENCE_SECTIONS, sectionCounts } from "../lib/routes.js";
 
 interface Props {
   title: string;
@@ -34,7 +34,18 @@ const siteTitle = manifest.title;
 const pageTitle = title === siteTitle ? siteTitle : `${title} · ${siteTitle}`;
 const metaDescription = description ?? `Architecture, flows, and API reference for ${repo.name}, compiled from source by Groundtruth.`;
 const canonical = manifest.siteUrl ? `${manifest.siteUrl}/${Astro.url.pathname.slice(root.length)}`.replace(/\/+$/, "") : undefined;
-const channels = site.channels.map((item) => ({ name: item.name, label: item.label, ...(item.snapshot.meta.ref ? { ref: item.snapshot.meta.ref } : {}) }));
+const routePaths = new Set(planSite(site, root).routes.map((route) => route.path));
+const switchSub = pair ? "" : sub;
+/** Deepest page of `switchSub` that exists on `name` (pages differ between channels). */
+const switchHref = (name: string) => {
+  const parts = switchSub.split("/").filter(Boolean);
+  for (let length = parts.length; length > 0; length--) {
+    const path = `${name}/${parts.slice(0, length).join("/")}`;
+    if (routePaths.has(path)) return `${root}${path}`;
+  }
+  return `${root}${name}`;
+};
+const channels = site.channels.map((item) => ({ name: item.name, label: item.label, href: switchHref(item.name), ...(item.snapshot.meta.ref ? { ref: item.snapshot.meta.ref } : {}) }));
 const compares = site.diffs.map((diff) => ({ pair: comparePair(diff), label: `${diff.base.channel} → ${diff.head.channel}` }));
 const isCurrent = (path: string) => (path === "" ? sub === "" && !pair : sub === path || sub.startsWith(`${path}/`));
 const exact = (path: string) => sub === path;
@@ -89,7 +100,7 @@ const mdHref = md ? `${root}${md}` : undefined;
         <span>{siteTitle}</span>
         <small class="hide-sm">{repo.name}</small>
       </a>
-      <ChannelSwitcher client:load base={root} channels={channels} compares={compares} sub={pair ? "" : sub} {...(pair ? { currentPair: pair } : { current: channel })} />
+      <ChannelSwitcher client:load base={root} channels={channels} compares={compares} sub={switchSub} {...(pair ? { currentPair: pair } : { current: channel })} />
       <div style="flex:1"></div>
       <button type="button" class="btn gt-search-trigger" id="gt-search" aria-label="Search (Ctrl+K)">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"></circle><path d="m10.5 10.5 3 3"></path></svg>

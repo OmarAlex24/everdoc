@@ -44,10 +44,24 @@ function jsonLinks(value: unknown, prefix: string, out: string[]): void {
   }
 }
 
+/** Keys of island props that hold links: `href`, `exploreHref`, `dataUrl`, `links: { id: href }`, ... */
+const LINK_KEY = /(?:href|url|links)$/i;
+
+/** Link-valued strings in Astro island props (serialized as `[type, value]` tuples). */
+function propLinks(value: unknown, linky: boolean, out: string[]): void {
+  if (typeof value === "string") {
+    if (linky) out.push(value);
+  } else if (Array.isArray(value)) {
+    for (const item of value) propLinks(item, linky, out);
+  } else if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) propLinks(item, linky || LINK_KEY.test(key), out);
+  }
+}
+
 /**
  * Checks every link a built site can follow, straight from disk: HTML attributes and island
  * props, JSON `h`/`href` values (search index, flows, changes), Markdown and llms.txt links,
- * and CSS `url()`s. Each local link must stay under `base`, resolve to a file the way
+ * and CSS `url()`s (not text that merely looks like a path, such as code samples). Each local link must stay under `base`, resolve to a file the way
  * `grt serve` (and GitHub Pages) resolves clean URLs, and point at an existing `#fragment`.
  * Links to `siteUrl` are treated as local.
  */
@@ -63,6 +77,17 @@ export function checkSiteLinks(root: string, base: string, options: { siteUrl?: 
     }
     return set;
   };
+  // A flows page opens `#<slug>` from its `flows.json` on load (only some flows are prerendered).
+  const slugs = new Map<string, Set<string>>();
+  const flowSlugs = (page: string) => {
+    let set = slugs.get(page);
+    if (!set) {
+      const flows = JSON.parse(readFileSync(page.replace(/\.html$/, ".json"), "utf8")) as Array<{ slug: string }>;
+      set = new Set(flows.map((flow) => flow.slug));
+      slugs.set(page, set);
+    }
+    return set;
+  };
   const seen = new Set<string>();
   let checked = 0;
   for (const path of walk(root)) {
@@ -75,9 +100,8 @@ export function checkSiteLinks(root: string, base: string, options: { siteUrl?: 
     const text = ext === ".html" || ext === ".md" || ext === ".txt" || ext === ".css" || ext === ".json" ? readFileSync(path, "utf8") : "";
     const links: string[] = [];
     if (ext === ".html") {
-      const html = decode(text);
-      for (const match of html.matchAll(/\s(?:href|src|component-url|renderer-url|action)="([^"]*)"/g)) links.push(match[1] as string);
-      for (const match of html.matchAll(/(["'])(\/[^"'\s<>()]*)\1/g)) links.push(match[2] as string);
+      for (const match of text.matchAll(/\s(?:href|src|component-url|renderer-url|action)="([^"]*)"/g)) links.push(decode(match[1] as string));
+      for (const match of text.matchAll(/\sprops="([^"]*)"/g)) propLinks(JSON.parse(decode(match[1] as string)), false, links);
     } else if (ext === ".md" || ext === ".txt") {
       for (const match of text.matchAll(/\]\(([^)\s]+)\)/g)) links.push(match[1] as string);
     } else if (ext === ".css") {
@@ -108,7 +132,7 @@ export function checkSiteLinks(root: string, base: string, options: { siteUrl?: 
         continue;
       }
       const fragment = decodeURIComponent(url.hash.slice(1));
-      if (fragment && target.endsWith(".html") && !idsOf(target).has(fragment)) problems.push({ file, link: raw, reason: `no element with id "${fragment}"` });
+      if (fragment && target.endsWith(".html") && !idsOf(target).has(fragment) && !(target.endsWith(`${sep}flows.html`) && flowSlugs(target).has(fragment))) problems.push({ file, link: raw, reason: `no element with id "${fragment}"` });
     }
   }
   return { checked, problems };

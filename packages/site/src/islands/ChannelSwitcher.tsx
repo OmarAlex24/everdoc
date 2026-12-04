@@ -2,7 +2,8 @@ import { useCallback, useEffect } from "react";
 
 export interface ChannelSwitcherProps {
   base: string;
-  channels: Array<{ name: string; label: string; ref?: string }>;
+  /** `href`: the deepest page of `sub` that exists on that channel. */
+  channels: Array<{ name: string; label: string; href: string; ref?: string }>;
   compares: Array<{ pair: string; label: string }>;
   /** Current channel, or `undefined` on a compare page. */
   current?: string;
@@ -12,31 +13,17 @@ export interface ChannelSwitcherProps {
   sub: string;
 }
 
-/** Resolves the deepest existing page for `sub` on another channel (pages differ between channels). */
-async function resolveTarget(base: string, channel: string, sub: string): Promise<string> {
-  const parts = sub.split("/").filter(Boolean);
-  for (let length = parts.length; length > 0; length--) {
-    const candidate = `${base}${channel}/${parts.slice(0, length).join("/")}`;
-    try {
-      const response = await fetch(candidate, { method: "HEAD" });
-      if (response.ok) return candidate;
-    } catch {
-      break;
-    }
-  }
-  return `${base}${channel}`;
-}
-
 /** Stable / Nightly / Compare switcher that keeps the current sub-page (shortcut `c`). */
 export default function ChannelSwitcher({ base, channels, compares, current, currentPair, sub }: ChannelSwitcherProps) {
   const switchTo = useCallback(
-    async (channel: string) => {
-      if (channel === current) return;
+    (channel: string) => {
+      const target = channels.find((candidate) => candidate.name === channel)?.href;
+      if (channel === current || !target) return;
+      // Keep the anchor when the same page exists on the other channel.
       const hash = window.location.hash;
-      const target = sub ? await resolveTarget(base, channel, sub) : `${base}${channel}`;
-      window.location.assign(target.endsWith(`/${sub}`) && hash ? `${target}${hash}` : target);
+      window.location.assign(sub && target === `${base}${channel}/${sub}` && hash ? `${target}${hash}` : target);
     },
-    [base, current, sub],
+    [base, channels, current, sub],
   );
 
   useEffect(() => {
@@ -47,7 +34,7 @@ export default function ChannelSwitcher({ base, channels, compares, current, cur
       if (document.querySelector("[cmdk-dialog]")) return;
       const names = channels.map((channel) => channel.name);
       const next = current ? names[(names.indexOf(current) + 1) % names.length] : names[0];
-      if (next) void switchTo(next);
+      if (next) switchTo(next);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -58,13 +45,13 @@ export default function ChannelSwitcher({ base, channels, compares, current, cur
       {channels.map((channel) => (
         <a
           key={channel.name}
-          href={`${base}${channel.name}${sub ? `/${sub}` : ""}`}
+          href={channel.href}
           aria-current={channel.name === current ? "true" : undefined}
           title={`${channel.label}${channel.ref ? ` · ${channel.ref}` : ""} (press c to cycle)`}
           onClick={(event) => {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
             event.preventDefault();
-            void switchTo(channel.name);
+            switchTo(channel.name);
           }}
         >
           {channel.label}
