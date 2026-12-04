@@ -1,0 +1,1 @@
+{ "name": "@acme/cli", "version": "1.0.0", "private": true, "type": "module", "bin": { "acme": "./src/cli.ts" }, "dependencies": { "commander": "^12.0.0", "@acme/contracts": "workspace:*" } }

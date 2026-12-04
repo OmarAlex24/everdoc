@@ -1,0 +1,236 @@
+import { makeEntityId, type GraphEdge, type Workspace } from "@groundtruth/ir";
+import { compileSinkPattern, defineExtractor, foldCandidates, matchCallee, staticString, type StaticValue } from "@groundtruth/sdk";
+import { describe, expect, it } from "vitest";
+import {
+  ModuleResolver,
+  Program,
+  analyzeDocs,
+  compareVersions,
+  channelTags,
+  defaultExclusion,
+  detectFamilies,
+  matchSinks,
+  parseConventional,
+  parseMarkdown,
+  registerMemberSinks,
+  registerSinks,
+  slugify,
+  summarizeModule,
+  transitiveReduction,
+  type Interest,
+  type ModuleSummary,
+} from "../src/index.js";
+
+function program(files: Record<string, string>, interest?: Interest): Program {
+  const summaries = new Map<string, ModuleSummary>();
+  for (const [path, text] of Object.entries(files)) summaries.set(path, summarizeModule(path, text, interest));
+  const resolver = new ModuleResolver(new Set(Object.keys(files)), [], "/nonexistent");
+  return new Program(summaries, resolver);
+}
+
+describe("constant evaluator", () => {
+  it("folds as-const maps, templates, spreads, and enums across modules", () => {
+    const p = program({
+      "src/consts.ts": `
+        const PREFIX = "api";
+        export const BASE = \`/\${PREFIX}/v1\`;
+        export const METHODS = { list: "users.list", get: "users" + ".get" } as const;
+        const shared = { verbose: true, retries: 3 };
+        export const OPTIONS = { ...shared, retries: 5 };
+        export enum Level { Low, High = 10, Next }
+      `,
+      "src/use.ts": `
+        import { BASE, METHODS as M, OPTIONS, Level } from "./consts.ts";
+        import * as C from "./consts.ts";
+        export const route = \`\${BASE}/users\`;
+        export const method = M.list;
+        export const viaNamespace = C.METHODS.get;
+        export const retries = OPTIONS.retries;
+        export const verbose = OPTIONS.verbose;
+        export const next = Level.Next;
+      `,
+    });
+    const value = (name: string) => staticString(p.evaluate("src/use.ts", name));
+    expect(value("route")).toBe("/api/v1/users");
+    expect(value("method")).toBe("users.list");
+    expect(value("viaNamespace")).toBe("users.get");
+    expect(value("retries")).toBe("5");
+    expect(value("verbose")).toBe("true");
+    expect(value("next")).toBe("11");
+  });
+
+  it("keeps unresolved parts symbolic and canonicalizes imported callees", () => {
+    const interest: Interest = { sinks: [compileSinkPattern({ module: "electron", callee: "ipcMain.handle" })], packages: [] };
+    const p = program({
+      "src/a.ts": `
+        import * as Schema from "effect/Schema";
+        import { ipcMain } from "electron";
+        export const User = Schema.Struct({ id: Schema.String });
+        export function register(channel) { ipcMain.handle(channel, () => 1); }
+      `,
+    }, interest);
+    const user = p.evaluate("src/a.ts", "User");
+    expect(user.kind).toBe("call");
+    expect(p.calleeName((user as Extract<StaticValue, { kind: "call" }>).callee)).toBe("effect/Schema#Struct");
+    const call = p.calls().find((site) => site.calleeName === "electron#ipcMain.handle");
+    expect(call?.args[0]).toMatchObject({ kind: "param", index: 0, name: "channel" });
+  });
+});
+
+describe("sink matching and wrapper following", () => {
+  const ipc = defineExtractor({
+    name: "ipc-test",
+    sinks: [{ id: "handle", module: "electron", callee: "ipcMain.handle", fact: "ipc.handle", args: [{ index: 0, role: "name" }] }],
+  });
+  const env = defineExtractor({ name: "env-test", sinks: [{ id: "env", callee: "process.env", match: "member", fact: "env.read" }] });
+  const sinks = registerSinks([ipc]);
+  const interest: Interest = { sinks: sinks.map((sink) => sink.pattern), packages: [] };
+
+  it("promotes direct wrappers and builder wrappers into derived sinks", () => {
+    const p = program(
+      {
+        "src/channels.ts": `export const CHANNELS = { open: "app:open", save: "app:save", quit: "app:quit" } as const;`,
+        "src/ipc.ts": `
+          import { ipcMain } from "electron";
+          export function on(channel, fn) { ipcMain.handle(channel, fn); }
+          // Builder pattern: the registration object is produced elsewhere and destructured here.
+          export const makeMethod = (method) => ({ channel: method.channel, handler: method.handler });
+          export const Service = { handle: ({ channel, handler }) => ipcMain.handle(channel, handler) };
+        `,
+        "src/main.ts": `
+          import { CHANNELS } from "./channels.ts";
+          import * as Ipc from "./ipc.ts";
+          Ipc.on(CHANNELS.open, () => 1);
+          export const save = Ipc.makeMethod({ channel: CHANNELS.save, payload: "SavePayload", handler: () => 2 });
+          import { ipcMain } from "electron";
+          ipcMain.handle(CHANNELS.quit, () => 3);
+        `,
+      },
+      interest,
+    );
+    const result = matchSinks(p, sinks, []);
+    expect(result.facts.map((fact) => fact.key).sort()).toEqual(["app:open", "app:quit", "app:save"]);
+    expect(result.derived.map((item) => item.target)).toEqual(["src/ipc.ts#makeMethod", "src/ipc.ts#on"]);
+    const save = result.facts.find((fact) => fact.key === "app:save");
+    expect(save?.data).toMatchObject({ via: ["src/ipc.ts#makeMethod"], extra: { payload: { kind: "literal", value: "SavePayload" } } });
+  });
+
+  it("matches member sinks including destructuring defaults", () => {
+    const p = program({ "src/env.ts": `const { PORT = "3000" } = process.env; export const url = process.env.DATABASE_URL; export const x = process.env["API_KEY"];` });
+    const facts = matchSinks(p, [], registerMemberSinks([env])).facts;
+    expect(facts.map((fact) => fact.key).sort()).toEqual(["API_KEY", "DATABASE_URL", "PORT"]);
+    expect(facts.find((fact) => fact.key === "PORT")?.data["default"]).toEqual({ kind: "literal", value: "3000" });
+  });
+});
+
+describe("pattern matching", () => {
+  it("folds subpath namespace imports", () => {
+    expect(foldCandidates("effect/rpc/Rpc", ["make"])).toEqual([
+      ["effect/rpc/Rpc", ["make"]],
+      ["effect/rpc", ["Rpc", "make"]],
+      ["effect", ["rpc", "Rpc", "make"]],
+    ]);
+    expect(matchCallee("effect/rpc/Rpc#make", ["@effect/rpc", "effect/rpc"], "Rpc.make")).toBe(true);
+    expect(matchCallee("express#default.Router.get", "express", "**.get")).toBe(true);
+    expect(matchCallee("@modelcontextprotocol/sdk/server/mcp.js#McpServer.tool", "@modelcontextprotocol/sdk", "**.tool")).toBe(true);
+    expect(matchCallee("?#window.webContents.send", "electron", "webContents.send")).toBe(true);
+    expect(compileSinkPattern({ callee: "**.get" }).byName).toBe(false);
+  });
+
+  it("applies default exclusions", () => {
+    expect(defaultExclusion(".repos/x/a.ts")).toBe("dot-directory");
+    expect(defaultExclusion("packages/a/node_modules/x.js")).toBe("node_modules/");
+    expect(defaultExclusion("src/a.test.ts")).toBe("test");
+    expect(defaultExclusion("src/routeTree.gen.ts")).toBe("generated");
+    expect(defaultExclusion("src/types.d.ts")).toBe("generated");
+    expect(defaultExclusion("pnpm-lock.yaml")).toBe("lockfile");
+    expect(defaultExclusion("src/big.ts", 2_000_000)).toBe("too-large");
+    expect(defaultExclusion("apps/api/.env.example")).toBeUndefined();
+  });
+});
+
+describe("channels and history", () => {
+  it("orders version tags numerically", () => {
+    const tags = ["v1.9.0", "v1.10.0", "v0.1.14-nightly.20261203.5677", "v0.1.14-nightly.20261204.5719"].map((name) => ({ name, commit: name }));
+    expect(channelTags(tags, /^v\d+\.\d+\.\d+$/).map((tag) => tag.name)).toEqual(["v1.10.0", "v1.9.0"]);
+    expect(channelTags(tags, /nightly/)[0]?.name).toBe("v0.1.14-nightly.20261204.5719");
+    expect(compareVersions("v2.0.0", "v10.0.0")).toBe(-1);
+  });
+
+  it("parses conventional commits", () => {
+    expect(parseConventional("feat(server)!: add thing (#42)")).toEqual({ type: "feat", scope: "server", breaking: true, pr: 42 });
+    expect(parseConventional("fix: x", "BREAKING CHANGE: y")).toEqual({ type: "fix", breaking: true });
+    expect(parseConventional("Update readme")).toEqual({});
+  });
+});
+
+describe("docs", () => {
+  it("parses headings, links, and code spans outside fences", () => {
+    const doc = parseMarkdown("docs/a.md", "# Title\n\n## Setup & Run\n\n[x](./b.md#intro) `PORT`\n\n```sh\n[ignored](nope.md) `NOPE`\n```\n");
+    expect(doc.title).toBe("Title");
+    expect(doc.headings.map((heading) => heading.slug)).toEqual(["title", "setup--run"]);
+    expect(doc.links).toEqual([{ text: "x", target: "./b.md#intro", line: 5 }]);
+    expect(doc.codeSpans.map((span) => span.text)).toEqual(["PORT"]);
+    expect(slugify("Hello, World!")).toBe("hello-world");
+  });
+
+  it("flags broken links, missing anchors, and stale mentions", () => {
+    const pages = analyzeDocs({
+      pages: new Map([
+        ["docs/a.md", "# A\n[ok](./b.md#intro) [anchor](./b.md#missing) [gone](./c.md) `PORT`"],
+        ["docs/b.md", "# B\n## Intro"],
+      ]),
+      trackedFiles: new Set(["docs/a.md", "docs/b.md", "src/env.ts"]),
+      entities: [{ id: makeEntityId("env-var", "PORT"), kind: "env-var", name: "PORT", source: { path: "src/env.ts", line: 1 } }],
+      lastModified: new Map([
+        ["docs/a.md", "2026-01-01T00:00:00Z"],
+        ["src/env.ts", "2026-02-01T00:00:00Z"],
+      ]),
+      drift: true,
+    });
+    const a = pages.find((page) => page.path === "docs/a.md");
+    expect(a?.links.map((link) => [link.target, link.broken ?? false])).toEqual([
+      ["./b.md#intro", false],
+      ["./b.md#missing", true],
+      ["./c.md", true],
+    ]);
+    expect(a?.drift.map((drift) => drift.kind)).toEqual(["broken-link", "broken-link", "stale-mention"]);
+    expect(a?.status).toBe("broken");
+    expect(pages.find((page) => page.path === "docs/b.md")?.status).toBe("fresh");
+  });
+});
+
+describe("graph hygiene", () => {
+  const ws = (name: string, deps: string[] = []): Workspace => ({
+    id: makeEntityId("workspace", name),
+    name,
+    path: `packages/${name}`,
+    role: "library",
+    runtimes: [],
+    dependencies: deps.map((dep) => makeEntityId("workspace", dep)),
+    entrypoints: [],
+    manifest: { path: `packages/${name}/package.json` },
+  });
+
+  it("detects package families by stem and dependency similarity", () => {
+    const families = detectFamilies([
+      ws("storage-core"),
+      ws("storage-s3", ["storage-core"]),
+      ws("storage-gcs", ["storage-core"]),
+      ws("secret-provider-core"),
+      ws("secret-provider-a", ["secret-provider-core"]),
+      ws("secret-provider-b", ["secret-provider-core"]),
+      ws("web"),
+    ]);
+    expect(families.map((family) => [family.stem, family.members.length, family.core.length])).toEqual([
+      ["secret-provider", 3, 1],
+      ["storage", 3, 1],
+    ]);
+  });
+
+  it("computes transitive reductions and keeps cycles", () => {
+    const edge = (from: string, to: string): GraphEdge => ({ id: `${from}>${to}`, from, to, kind: "imports" });
+    expect([...transitiveReduction([edge("a", "b"), edge("b", "c"), edge("a", "c")])]).toEqual(["a>c"]);
+    expect([...transitiveReduction([edge("a", "b"), edge("b", "a")])]).toEqual([]);
+  });
+});

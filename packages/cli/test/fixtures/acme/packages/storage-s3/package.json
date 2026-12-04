@@ -1,0 +1,1 @@
+{ "name": "@acme/storage-s3", "version": "1.0.0", "private": true, "type": "module", "exports": { ".": "./src/index.ts" }, "dependencies": { "@acme/contracts": "workspace:*", "@acme/storage-core": "workspace:*" } }

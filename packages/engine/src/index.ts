@@ -1,0 +1,25 @@
+/**
+ * @groundtruth/engine — the deterministic, zero-LLM extraction pipeline:
+ * channel resolution, safe materialization, cached per-file summaries (oxc),
+ * cross-module constant evaluation, sink matching with wrapper following,
+ * contract pairing, architecture graph + ELK layout, flows, docs drift, and history.
+ */
+export * from "./config-loader.js";
+export * from "./resolve.js";
+export * from "./tree.js";
+export * from "./git.js";
+export * from "./summary.js";
+export { summarizeModule, NO_INTEREST, type Interest } from "./summarize.js";
+export * from "./modules.js";
+export * from "./program.js";
+export * from "./sinks.js";
+export * from "./classify.js";
+export * from "./families.js";
+export * from "./graph.js";
+export * from "./layout.js";
+export * from "./flows.js";
+export * from "./docs.js";
+export * from "./history.js";
+export * from "./extract.js";
+export * from "./run.js";
+export * from "./version.js";

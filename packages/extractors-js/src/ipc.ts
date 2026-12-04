@@ -1,0 +1,126 @@
+import { makeEntityId, type Id, type IpcChannelEntity, type IpcDirection, type SourceRef, type TypeShape } from "@groundtruth/ir";
+import { defineExtractor, type EntityLink, type StaticValue } from "@groundtruth/sdk";
+import { shapeContext } from "./schemas.js";
+import { sinkData, str, toShape } from "./util.js";
+
+type Role = "handle" | "listen-main" | "invoke" | "send" | "listen-renderer" | "push";
+
+const ROLE_LINK: Record<Role, EntityLink["role"]> = {
+  handle: "handle",
+  "listen-main": "handle",
+  invoke: "call",
+  send: "call",
+  "listen-renderer": "subscribe",
+  push: "emit",
+};
+
+/**
+ * Electron IPC channels: `ipcMain.handle/on`, `ipcRenderer.invoke/send/on`,
+ * `webContents.send`, and `contextBridge.exposeInMainWorld`. Channel constants
+ * are folded across modules and wrappers such as
+ * `defineChannel({ channel, payload, result })` are followed automatically.
+ */
+export const ipcExtractor = defineExtractor({
+  name: "ipc",
+  version: "1",
+  description: "Electron IPC channels with direction, payload and response shapes",
+  sinks: [
+    { id: "main-handle", module: "electron", callee: "ipcMain.handle", fact: "ipc.handle", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "handler" }] },
+    { id: "main-handle-once", module: "electron", callee: "ipcMain.handleOnce", fact: "ipc.handle", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "handler" }] },
+    { id: "main-on", module: "electron", callee: "ipcMain.on", fact: "ipc.listen-main", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "handler" }] },
+    { id: "main-once", module: "electron", callee: "ipcMain.once", fact: "ipc.listen-main", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "handler" }] },
+    { id: "renderer-invoke", module: "electron", callee: "ipcRenderer.invoke", fact: "ipc.invoke", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "payload" }] },
+    { id: "renderer-send", module: "electron", callee: "ipcRenderer.send", fact: "ipc.send", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "payload" }] },
+    { id: "renderer-send-sync", module: "electron", callee: "ipcRenderer.sendSync", fact: "ipc.send", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "payload" }] },
+    { id: "renderer-on", module: "electron", callee: "ipcRenderer.on", fact: "ipc.listen-renderer", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "handler" }] },
+    { id: "renderer-once", module: "electron", callee: "ipcRenderer.once", fact: "ipc.listen-renderer", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "handler" }] },
+    { id: "renderer-add-listener", module: "electron", callee: "ipcRenderer.addListener", fact: "ipc.listen-renderer", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "handler" }] },
+    { id: "web-contents-send", module: "electron", callee: "webContents.send", fact: "ipc.push", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "payload" }] },
+    { id: "expose", module: "electron", callee: "contextBridge.exposeInMainWorld", fact: "ipc.expose", args: [{ index: 0, role: "name" }, { index: 1, role: "options" }], follow: false },
+  ],
+  link(ctx) {
+    const program = ctx.program;
+    const shapes = program ? shapeContext(program) : undefined;
+    interface ChannelInfo {
+      roles: Set<Role>;
+      source?: SourceRef;
+      rank: number;
+      workspace?: Id;
+      payload?: TypeShape;
+      response?: TypeShape;
+      bridge?: string;
+      wrappers: Set<string>;
+    }
+    const channels = new Map<string, ChannelInfo>();
+
+    // Functions exposed to the renderer: `exposeInMainWorld("api", { method: () => ipcRenderer.invoke(CH) })`.
+    const bridgeNames = new Map<string, string>();
+    for (const fact of ctx.facts.query({ type: "ipc.expose" })) {
+      const data = sinkData(fact);
+      const api = str(data.args.name) ?? "api";
+      const options = program?.deref(data.args.options ?? { kind: "unknown" });
+      if (options?.kind !== "object") continue;
+      for (const item of options.entries) {
+        const value = program?.deref(item.value);
+        if (value?.kind === "function") bridgeNames.set(`${value.module}\0${value.fn}`, `${api}.${item.key}`);
+      }
+    }
+
+    const rank: Record<Role, number> = { handle: 0, "listen-main": 1, push: 2, invoke: 3, send: 4, "listen-renderer": 5 };
+    for (const role of Object.keys(ROLE_LINK) as Role[]) {
+      for (const fact of ctx.facts.query({ type: `ipc.${role}` })) {
+        if (!fact.key) continue;
+        const data = sinkData(fact);
+        let info = channels.get(fact.key);
+        if (!info) channels.set(fact.key, (info = { roles: new Set(), rank: 99, wrappers: new Set() }));
+        info.roles.add(role);
+        if (rank[role] < info.rank || (rank[role] === info.rank && info.source && (fact.source.path < info.source.path || (fact.source.path === info.source.path && (fact.source.line ?? 0) < (info.source.line ?? 0))))) {
+          info.rank = rank[role];
+          info.source = fact.source;
+          if (fact.workspace) info.workspace = fact.workspace;
+        }
+        for (const wrapper of data.via ?? []) info.wrappers.add(wrapper.split("#").pop() as string);
+        if (shapes) {
+          const payload = data.extra?.["payload"] ?? data.extra?.["input"] ?? data.extra?.["request"];
+          const response = data.extra?.["result"] ?? data.extra?.["response"] ?? data.extra?.["output"] ?? data.extra?.["success"];
+          if (payload && !info.payload) info.payload = toShape(shapes, payload);
+          if (response && !info.response) info.response = toShape(shapes, response);
+        }
+        if (data.fn !== undefined) {
+          const bridge = bridgeNames.get(`${fact.source.path}\0${data.fn}`);
+          if (bridge && !info.bridge) info.bridge = bridge;
+        }
+        const handler: StaticValue | undefined = data.args.handler ?? data.extra?.["handler"];
+        ctx.addLink({
+          entity: makeEntityId("ipc-channel", fact.key),
+          role: ROLE_LINK[role],
+          source: fact.source,
+          ...(handler && (role === "handle" || role === "listen-main") ? { handler } : {}),
+          ...(data.fn !== undefined ? { fn: data.fn } : {}),
+        });
+      }
+    }
+
+    for (const [channel, info] of [...channels.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
+      if (!info.source) continue;
+      const toMain = info.roles.has("handle") || info.roles.has("listen-main") || info.roles.has("invoke") || info.roles.has("send");
+      const toRenderer = info.roles.has("push") || info.roles.has("listen-renderer");
+      const direction: IpcDirection = toMain && toRenderer ? "bidirectional" : toRenderer ? "main-to-renderer" : "renderer-to-main";
+      const entity: IpcChannelEntity = {
+        id: makeEntityId("ipc-channel", channel),
+        kind: "ipc-channel",
+        name: channel,
+        channel,
+        direction,
+        source: info.source,
+        attributes: { invoke: info.roles.has("invoke") || info.roles.has("handle"), roles: [...info.roles].sort().join(",") },
+      };
+      if (info.workspace) entity.workspace = info.workspace;
+      if (info.payload) entity.payload = info.payload;
+      if (info.response) entity.response = info.response;
+      if (info.bridge) entity.attributes = { ...entity.attributes, bridge: info.bridge };
+      if (info.wrappers.size > 0) entity.attributes = { ...entity.attributes, via: [...info.wrappers].sort().join(",") };
+      ctx.addEntity(entity);
+    }
+  },
+});

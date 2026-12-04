@@ -1,0 +1,42 @@
+{
+  "name": "groundtruth",
+  "version": "0.1.0",
+  "description": "Groundtruth CLI (grt): resolve channels, extract deterministic architecture snapshots, and diagnose coverage",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OmarAlex24/groundtruth.git",
+    "directory": "packages/cli"
+  },
+  "bin": {
+    "groundtruth": "./bin/grt.js",
+    "grt": "./bin/grt.js"
+  },
+  "exports": {
+    ".": {
+      "@groundtruth/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["bin", "dist", "src"],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --root ../.. packages/cli",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@groundtruth/engine": "workspace:^",
+    "@groundtruth/extractors-js": "workspace:^",
+    "@groundtruth/ir": "workspace:^",
+    "@groundtruth/sdk": "workspace:^"
+  }
+}

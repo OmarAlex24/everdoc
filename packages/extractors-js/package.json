@@ -1,0 +1,46 @@
+{
+  "name": "@groundtruth/extractors-js",
+  "version": "0.1.0",
+  "description": "Generic, dependency-auto-detected Groundtruth extractor packs for JavaScript/TypeScript repositories",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OmarAlex24/groundtruth.git",
+    "directory": "packages/extractors-js"
+  },
+  "exports": {
+    ".": {
+      "@groundtruth/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --root ../.. packages/extractors-js",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@groundtruth/ir": "workspace:^",
+    "@groundtruth/sdk": "workspace:^",
+    "picomatch": "^4.0.7",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/picomatch": "^4.0.3",
+    "@groundtruth/engine": "workspace:^"
+  }
+}

@@ -55,10 +55,25 @@ export default defineConfig({
 | --- | --- | --- |
 | [`@groundtruth/ir`](packages/ir) | ✅ Phase 1A | Canonical IR types (`schemaVersion: 1`), `canonicalStringify`, SHA-256 content/shape hashing, `normalizeTypeShape`, stable ID builders, permalinks, and a strict runtime `validateSnapshot`. |
 | [`@groundtruth/sdk`](packages/sdk) | ✅ Phase 1A | `defineConfig` + `resolveConfig`, the extractor plugin API (`defineExtractor`, `Sink`, phase contexts), an in-memory `FactStore`, and fixture-test helpers (`assertSnapshotDeterministic`). |
-| `@groundtruth/core` | Planned | Engine: git checkout per channel, file walking, extractor orchestration, linking. |
-| `@groundtruth/extractors` | Planned | Built-in extractors (workspaces, imports, CLI, env, RPC, HTTP, IPC, MCP, routes, processes). |
+| [`@groundtruth/engine`](packages/engine) | ✅ Phase 1B | Deterministic pipeline: channel resolution (`refs.lock.json`), read-only materialization, git-blob-keyed fact cache, oxc parsing, cross-module constant evaluation, sink matching with wrapper following, contract ↔ handler ↔ caller pairing, workspace roles/runtimes, package families, ELK-laid-out views, flows, docs drift, and history. |
+| [`@groundtruth/extractors-js`](packages/extractors-js) | ✅ Phase 1B | Generic JS/TS packs: workspaces, CLI (`@effect/cli`, commander, yargs, citty), env, RPC (`@effect/rpc`, method registries, tRPC), HTTP (Effect platform, express, hono, fastify, elysia), Electron IPC, MCP (Effect AI, MCP SDK), schemas (Effect Schema, zod, TS unions), file-based routes, events and spawned processes. |
+| [`groundtruth`](packages/cli) (`grt`) | ✅ Phase 1B | `grt resolve`, `grt extract`, `grt doctor`. |
 | `@groundtruth/diff` | Planned | Snapshot → `SnapshotDiff` and subsystem release notes. |
-| `@groundtruth/site`, `grt` CLI, MCP | Planned | Static site, `llms.txt`, MCP server. |
+| `@groundtruth/site`, MCP | Planned | Static site, `llms.txt`, MCP server. |
+
+## CLI
+
+```sh
+grt resolve --config groundtruth.config.ts --print-key          # channels → commits → cache key (refs.lock.json)
+grt extract --config groundtruth.config.ts --out .gt/out         # one snapshot.json per channel
+grt extract --local-repo ../app --channel stable                 # read a local clone (never modified)
+grt doctor .gt/out/stable/snapshot.json                          # validation + coverage report
+```
+
+`extract` materializes each channel into `.gt/src/<channel>` with `git ls-tree` + `git cat-file --batch`
+(blobless mirror for remote URLs), so a `--local-repo` is only ever read. Per-file summaries are cached
+in `.gt/cache/facts/<packHash>/<blobSha>.json` and shared between channels; repeated runs are
+byte-identical with or without the cache.
 
 ## Writing an extractor
 

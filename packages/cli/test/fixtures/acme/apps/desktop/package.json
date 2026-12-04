@@ -1,0 +1,1 @@
+{ "name": "@acme/desktop", "version": "1.0.0", "private": true, "type": "module", "main": "./src/main.ts", "dependencies": { "electron": "^31.0.0", "@acme/contracts": "workspace:*" } }
