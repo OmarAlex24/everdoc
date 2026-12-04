@@ -22,7 +22,7 @@ export interface Workspace {
   manifest: SourceRef;
 }
 
-export const GRAPH_NODE_KINDS = ["workspace", "module", "subsystem", "entity", "external"] as const;
+export const GRAPH_NODE_KINDS = ["workspace", "module", "subsystem", "family", "entity", "external"] as const;
 export type GraphNodeKind = (typeof GRAPH_NODE_KINDS)[number];
 
 export interface GraphNode {
@@ -39,6 +39,8 @@ export interface GraphNode {
   source?: SourceRef;
   /** Relative importance used for layout and key-flow ranking. */
   weight?: number;
+  /** Containing node, e.g. the `family` node a workspace was collapsed into. */
+  parent?: Id;
 }
 
 export interface GraphEdge {
@@ -65,6 +67,14 @@ export interface LayoutBox {
   parent?: Id;
 }
 
+/** Nodes and edges deliberately left out of a {@link GraphView} to keep it readable. */
+export interface GraphViewHidden {
+  /** Nodes depended on by most of the view (e.g. shared contracts), drawn as badges instead of edges. */
+  ubiquitous?: Id[];
+  /** Edges removed by transitive reduction (implied by a longer path). */
+  reduced?: Id[];
+}
+
 /** A named, curated projection of the graph (e.g. "Runtime overview"). */
 export interface GraphView {
   id: Id;
@@ -73,6 +83,7 @@ export interface GraphView {
   nodes: Id[];
   edges: Id[];
   layout?: LayoutBox[];
+  hidden?: GraphViewHidden;
 }
 
 export interface ArchGraph {
@@ -101,7 +112,15 @@ export interface FlowStep {
   payload?: TypeShape;
   async?: boolean;
   source?: SourceRef;
+  /** Intra-module hops folded into this step (e.g. local helper calls). */
+  collapsed?: SourceRef[];
+  /** True when the next hop could not be resolved statically (dynamic dispatch). */
+  unresolved?: boolean;
 }
+
+export const FLOW_COMPLETENESS = ["complete", "partial"] as const;
+/** `partial` when at least one hop of the flow is dynamic and could not be resolved. */
+export type FlowCompleteness = (typeof FLOW_COMPLETENESS)[number];
 
 /** A step-through, end-to-end path through the architecture. */
 export interface Flow {
@@ -116,4 +135,5 @@ export interface Flow {
   /** Ranking score used to select key flows. */
   score?: number;
   tags?: string[];
+  completeness?: FlowCompleteness;
 }

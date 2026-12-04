@@ -6,6 +6,7 @@ export const ID_KINDS = [
   "workspace",
   "module",
   "subsystem",
+  "family",
   "external",
   "edge",
   "view",

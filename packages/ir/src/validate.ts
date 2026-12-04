@@ -1,6 +1,6 @@
 import { EDGE_KINDS, ROLES, RUNTIMES, SCHEMA_VERSION, SEVERITIES } from "./core.js";
 import type { Diagnostic, SourceRef } from "./core.js";
-import { DOC_DRIFT_KINDS } from "./docs.js";
+import { DOC_DRIFT_KINDS, DOC_STATUSES } from "./docs.js";
 import type { DocDrift, DocHeading, DocLink, DocMention, DocPage } from "./docs.js";
 import { CONFIG_FORMATS, HTTP_METHODS, IPC_DIRECTIONS, SPAWN_METHODS } from "./entities.js";
 import type {
@@ -21,7 +21,7 @@ import type {
   RpcEntity,
   SchemaEntity,
 } from "./entities.js";
-import { GRAPH_NODE_KINDS } from "./graph.js";
+import { FLOW_COMPLETENESS, GRAPH_NODE_KINDS } from "./graph.js";
 import type {
   ArchGraph,
   Flow,
@@ -30,6 +30,7 @@ import type {
   GraphEdge,
   GraphNode,
   GraphView,
+  GraphViewHidden,
   LayoutBox,
   Workspace,
 } from "./graph.js";
@@ -398,6 +399,7 @@ const graphNodeV = object<GraphNode>({
   entity: opt(nonEmpty),
   source: opt(sourceRefV),
   weight: opt(num),
+  parent: opt(nonEmpty),
 });
 
 const graphEdgeV = object<GraphEdge>({
@@ -427,6 +429,7 @@ const graphViewV = object<GraphView>({
   nodes: array(nonEmpty),
   edges: array(nonEmpty),
   layout: opt(array(layoutBoxV)),
+  hidden: opt(object<GraphViewHidden>({ ubiquitous: opt(array(nonEmpty)), reduced: opt(array(nonEmpty)) })),
 });
 
 const archGraphV = object<ArchGraph>({
@@ -446,6 +449,8 @@ const flowStepV = object<FlowStep>({
   payload: opt(typeShapeV),
   async: opt(bool),
   source: opt(sourceRefV),
+  collapsed: opt(array(sourceRefV)),
+  unresolved: opt(bool),
 });
 
 const flowV = object<Flow>({
@@ -457,6 +462,7 @@ const flowV = object<Flow>({
   pinned: bool,
   score: opt(num),
   tags: opt(array(nonEmpty)),
+  completeness: opt(oneOf(FLOW_COMPLETENESS)),
 });
 
 const entityBase = <K extends RefEntityKind>(kind: K): Shape<RefEntityBase<K>> => ({
@@ -584,6 +590,8 @@ const docPageV = object<DocPage>({
     }),
   ),
   hash: hashV,
+  status: opt(oneOf(DOC_STATUSES)),
+  updatedAt: opt(isoDate),
 });
 
 const historyV = object<History>({
@@ -608,6 +616,8 @@ const historyV = object<History>({
       scope: opt(nonEmpty),
       breaking: opt(bool),
       pr: opt(int(1)),
+      subsystem: opt(nonEmpty),
+      entities: opt(array(nonEmpty)),
     }),
   ),
 });
@@ -670,6 +680,7 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
   snapshot.graph.nodes.forEach((node, i) => {
     ref(workspaces, "workspace", node.workspace, `$.graph.nodes[${i}].workspace`);
     ref(entities, "entity", node.entity, `$.graph.nodes[${i}].entity`);
+    ref(nodes, "node", node.parent, `$.graph.nodes[${i}].parent`);
   });
 
   snapshot.graph.edges.forEach((edge, i) => {
@@ -681,6 +692,8 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
   snapshot.graph.views.forEach((view, i) => {
     view.nodes.forEach((id, j) => ref(nodes, "node", id, `$.graph.views[${i}].nodes[${j}]`));
     view.edges.forEach((id, j) => ref(edges, "edge", id, `$.graph.views[${i}].edges[${j}]`));
+    view.hidden?.ubiquitous?.forEach((id, j) => ref(nodes, "node", id, `$.graph.views[${i}].hidden.ubiquitous[${j}]`));
+    view.hidden?.reduced?.forEach((id, j) => ref(edges, "edge", id, `$.graph.views[${i}].hidden.reduced[${j}]`));
     view.layout?.forEach((box, j) => {
       ref(nodes, "node", box.node, `$.graph.views[${i}].layout[${j}].node`);
       ref(nodes, "node", box.parent, `$.graph.views[${i}].layout[${j}].parent`);
@@ -702,6 +715,10 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
 
   snapshot.entities.forEach((entity, i) =>
     ref(workspaces, "workspace", entity.workspace, `$.entities[${i}].workspace`),
+  );
+
+  snapshot.history?.commits.forEach((commit, i) =>
+    commit.entities?.forEach((id, j) => ref(entities, "entity", id, `$.history.commits[${i}].entities[${j}]`)),
   );
 
   snapshot.docs.forEach((page, i) =>

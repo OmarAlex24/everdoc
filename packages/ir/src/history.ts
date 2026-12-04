@@ -1,3 +1,5 @@
+import type { Id } from "./core.js";
+
 /** A commit summarized from git history. */
 export interface CommitInfo {
   sha: string;
@@ -12,6 +14,10 @@ export interface CommitInfo {
   breaking?: boolean;
   /** Pull request number referenced by the commit, if any. */
   pr?: number;
+  /** Subsystem resolved from the scope or the touched workspaces (see `subsystems` config). */
+  subsystem?: string;
+  /** Entities defined in files the commit touched. */
+  entities?: Id[];
 }
 
 /** A release (tag) on a channel. */

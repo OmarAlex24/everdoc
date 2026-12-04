@@ -29,6 +29,7 @@ export const DOC_DRIFT_KINDS = [
   "unknown-entity",
   "removed-entity",
   "stale-signature",
+  "stale-mention",
   "undocumented-entity",
 ] as const;
 export type DocDriftKind = (typeof DOC_DRIFT_KINDS)[number];
@@ -42,6 +43,13 @@ export interface DocDrift {
   line?: number;
 }
 
+export const DOC_STATUSES = ["fresh", "stale", "broken"] as const;
+/**
+ * Overall health of a page: `broken` when it has broken links, `stale` when code it
+ * mentions changed after the page was last edited, `fresh` otherwise.
+ */
+export type DocStatus = (typeof DOC_STATUSES)[number];
+
 /** A hand-written documentation page in the analyzed repository. */
 export interface DocPage {
   id: Id;
@@ -54,4 +62,7 @@ export interface DocPage {
   drift: DocDrift[];
   /** Hash of the page's raw content. */
   hash: Hash;
+  status?: DocStatus;
+  /** ISO-8601 date of the last commit that touched the page. */
+  updatedAt?: string;
 }

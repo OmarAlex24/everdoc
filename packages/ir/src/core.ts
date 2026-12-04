@@ -55,6 +55,8 @@ export const ROLES = [
   "mobile",
   "cli",
   "library",
+  "contracts",
+  "adapter",
   "shared",
   "tooling",
   "test",

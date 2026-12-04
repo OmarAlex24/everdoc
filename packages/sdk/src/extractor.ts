@@ -1,6 +1,7 @@
-import type { Diagnostic, Flow, GraphEdge, GraphNode, RefEntity, RefEntityKind, Workspace } from "@groundtruth/ir";
+import type { Diagnostic, Flow, GraphEdge, GraphNode, Id, RefEntity, RefEntityKind, SourceRef, Workspace } from "@groundtruth/ir";
 import type { ResolvedConfig } from "./config.js";
 import type { FactInput, ReadonlyFactStore } from "./facts.js";
+import type { ProgramView, StaticValue } from "./program.js";
 
 /** Glob patterns used for `file()` hooks and sinks when an extractor sets no `files`. */
 export const DEFAULT_SOURCE_FILES: readonly string[] = ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"];
@@ -44,9 +45,20 @@ export interface SinkArg {
 export interface Sink {
   /** Unique within the extractor. */
   id: string;
-  /** Module the callee is imported from (e.g. `electron`, `node:child_process`). Omit for globals. */
-  module?: string;
-  /** Dotted access path from the import or global, e.g. `ipcMain.handle`, `process.env`. */
+  /**
+   * Module(s) the callee is imported from (e.g. `electron`, `node:child_process`).
+   * `*` globs are allowed (`effect/**`), a package name also matches its subpaths,
+   * and namespace imports of subpaths are folded (`import * as Rpc from "effect/rpc/Rpc"`
+   * matches module `effect/rpc` with callee `Rpc.make`). Omit for globals.
+   */
+  module?: string | readonly string[];
+  /**
+   * Dotted access path from the import or global, e.g. `ipcMain.handle`, `process.env`.
+   * Intermediate calls are transparent (`express().get` is `default.get`), `*`
+   * matches one segment and `**` any number (`**.get`). Exact paths with two or
+   * more segments also match unresolved receivers by name (a parameter named
+   * `ipcMain`), unless `matchByName` is `false`.
+   */
   callee: string;
   /** `call` (default): `f(...)`; `new`: `new F(...)`; `member`: `obj.KEY` / `obj["KEY"]` reads. */
   match?: "call" | "new" | "member";
@@ -55,6 +67,54 @@ export interface Sink {
   fact: string;
   /** Entity kind the default linker should create from matches. */
   entity?: RefEntityKind;
+  /** Arg role whose folded string becomes the fact `key`. Defaults to `name`, then `path`, `method`, `command`. */
+  key?: SinkArgRole;
+  /**
+   * Follow wrappers (up to two hops): a function that forwards one of its
+   * parameters into this sink's key slot becomes a derived sink. Defaults to `true`.
+   */
+  follow?: boolean;
+  /** See {@link Sink.callee}. Defaults to `true`. */
+  matchByName?: boolean;
+}
+
+/**
+ * `data` of facts emitted by sinks. The fact `key` is the folded key argument
+ * (empty when it could not be resolved statically).
+ */
+export interface SinkFactData extends Record<string, unknown> {
+  /** `<extractor>/<sink id>`. */
+  sink: string;
+  /** Canonical callee of the matched call (the wrapper, for derived matches). */
+  callee: string;
+  /** Evaluated arguments by role. */
+  args: Partial<Record<SinkArgRole, StaticValue>>;
+  /** Remaining properties of an options-object argument of a derived (wrapper) call. */
+  extra?: Record<string, StaticValue>;
+  /** Wrapper functions followed to reach the sink, outermost first. */
+  via?: string[];
+  /** True when the key argument is dynamic. */
+  unresolved?: boolean;
+  /** Enclosing function index within the module. */
+  fn?: number;
+  /** True when the receiver was matched by name rather than by import. */
+  byName?: boolean;
+}
+
+/**
+ * How code takes part in a reference entity. The engine pairs links by entity
+ * (contract ↔ handler ↔ caller), builds protocol edges, and traces flows from them.
+ */
+export interface EntityLink {
+  entity: Id;
+  role: "define" | "handle" | "call" | "emit" | "subscribe" | "read" | "spawn";
+  source: SourceRef;
+  /** Defaults to the workspace that owns `source.path`. */
+  workspace?: Id;
+  /** Handler implementation, when known (used by the flow tracer). */
+  handler?: StaticValue;
+  /** Enclosing function index of the call site, when known. */
+  fn?: number;
 }
 
 interface PhaseCtx {
@@ -83,12 +143,30 @@ export interface FileCtx extends PhaseCtx {
   readonly text: string;
 }
 
+/** Context for workspace discovery, run once before every other phase. */
+export interface DiscoverCtx {
+  readonly config: ResolvedConfig;
+  readonly repoRoot: string;
+  /** Repository-relative paths of every tracked file (before exclusions), sorted. */
+  readonly files: readonly string[];
+  readFile(path: string): Promise<string>;
+  report(diagnostic: Omit<Diagnostic, "extractor">): void;
+}
+
 /** Context for the link phase, run once after every fact has been collected. */
 export interface LinkCtx {
   readonly config: ResolvedConfig;
   readonly facts: ReadonlyFactStore;
   readonly workspaces: readonly Workspace[];
+  /** Cross-module view of analyzed JS/TS modules (absent when none were analyzed). */
+  readonly program?: ProgramView;
+  /** Repository-relative paths of analyzed files, sorted. */
+  readonly files: readonly string[];
+  /** Workspace owning a repository-relative path. */
+  workspaceOf(path: string): Id | undefined;
+  readFile(path: string): Promise<string>;
   addEntity(entity: RefEntity): void;
+  addLink(link: EntityLink): void;
   addNode(node: GraphNode): void;
   addEdge(edge: GraphEdge): void;
   addFlow(flow: Flow): void;
@@ -110,6 +188,11 @@ export interface Extractor {
   /** Globs (relative to each workspace) selecting files for `file` and `sinks`. */
   files?: readonly string[];
   sinks?: readonly Sink[];
+  /**
+   * Discovers workspaces (packages) before any other phase. The first extractor
+   * returning a non-empty list wins; otherwise the repository root is one workspace.
+   */
+  discover?(ctx: DiscoverCtx): Workspace[] | Promise<Workspace[]>;
   workspace?(ctx: WorkspaceCtx): void | Promise<void>;
   file?(ctx: FileCtx): void | Promise<void>;
   link?(ctx: LinkCtx): void | Promise<void>;
@@ -132,11 +215,12 @@ export function checkExtractor(extractor: Extractor): string[] {
     problems.push("name must be kebab-case (e.g. `electron-ipc`)");
   }
   const hasWork =
+    typeof extractor.discover === "function" ||
     typeof extractor.workspace === "function" ||
     typeof extractor.file === "function" ||
     typeof extractor.link === "function" ||
     (extractor.sinks?.length ?? 0) > 0;
-  if (!hasWork) problems.push("must define at least one of `workspace`, `file`, `link`, or `sinks`");
+  if (!hasWork) problems.push("must define at least one of `discover`, `workspace`, `file`, `link`, or `sinks`");
   if (extractor.files !== undefined && extractor.files.length === 0) {
     problems.push("`files` must not be empty when set");
   }

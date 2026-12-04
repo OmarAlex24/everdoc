@@ -119,7 +119,7 @@ describe("resolveConfig", () => {
       "flows.maxKeyFlows: must be a non-negative integer",
       'extractors: "x" is both enabled and disabled',
       "extractors.custom[0]: name must be kebab-case (e.g. `electron-ipc`)",
-      "extractors.custom[0]: must define at least one of `workspace`, `file`, `link`, or `sinks`",
+      "extractors.custom[0]: must define at least one of `discover`, `workspace`, `file`, `link`, or `sinks`",
       'extractors.custom[2]: duplicate extractor name "dup"',
       'llm.mode: must be "off" or "surgical"',
       "llm.budget.maxTokens: must be a non-negative number",
