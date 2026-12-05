@@ -28,6 +28,7 @@ Hand-written architecture docs rot the week they are written. LLM-written docs a
 - **Diffs are structural, not textual.** Compare `stable` against `nightly` and get "the `t3 update` command gained a required `--github-token` flag", grouped by subsystem and linked to the PR, instead of a wall of changed lines.
 - **Docs drift detection.** Hand-written Markdown is indexed and checked against the code: broken links, removed entities, stale signatures.
 - **Generic.** Nothing is hard-coded for a framework or a repository. Extractors are small plugins; most are declarative call-site `sinks` with no AST code at all.
+- **Polyglot.** TypeScript/JavaScript, Rust/Cargo, and Swift workspaces in one repository, wired across languages (HTTP, WASM, FFI).
 - **Machine-readable.** Ships `llms.txt`, a Markdown twin of every page, and an MCP server, so agents get the same ground truth humans do.
 - **Surgical LLM, optional.** `llm: { mode: "surgical" }` adds a few content-hash-cached prose summaries on top ([below](#ai-summaries-optional)). Structure is never model-derived, and unchanged code costs zero tokens.
 
@@ -272,6 +273,31 @@ const handler = createMcpFetchHandler(createRemoteDataSource("https://example.co
 export const onRequest = ({ request }: { request: Request }) => handler(request);
 ```
 
+## Polyglot repositories (Rust, TypeScript, Swift)
+
+A repository with a Cargo workspace, JS/TS packages, and a Swift app needs no extra config: every
+discoverer contributes workspaces, and `.rs`/`.swift` files are analyzed and cached by blob SHA like
+JS/TS modules (Cargo's `target/` and Rust/Swift tests are skipped).
+
+- **Workspaces:** Cargo `[workspace].members` globs (and standalone crates such as `src-tauri/`), with
+  `path`/`workspace = true` internal dependencies, `[lib]`/`[[bin]]` entrypoints, and a role and runtime
+  from the manifest (`cdylib` + `wasm-bindgen` → `wasm`, `cdylib`/`staticlib` → `native`); XcodeGen
+  `project.yml`, `Package.swift`, and `*.xcodeproj` apps (`ios`/`native`) unless they are a JS/TS package's
+  native module. Rust `use` paths become import edges between crates and modules.
+- **Reference:** clap derives (nested subcommands, flattened args, `env`/`default_value` flags, the `match`
+  arm that dispatches each command), axum/actix-web/rocket routes (`nest`/`merge`/`scope`/`mount` prefixes,
+  paths from constants and `format!`), public serde types as schemas (renames, `tag`/`content`, `flatten`),
+  tagged `Request`/`Command` enums as RPC methods (handler arms and constructions across crates),
+  `std::env::var`/`env!`/`option_env!` env vars, MCP tools (`json!` tool lists, `#[tool]`, `Tool::new`),
+  and `std`/`tokio` `Command::new` spawns.
+- **Bridges:** `#[wasm_bindgen]`, `#[uniffi::export]`, and `extern "C"` exports are RPCs (transport =
+  the bridge); JS/TS packages importing the wasm module and Swift apps embedding the FFI library are
+  their callers, and TS `fetch`/axios calls are paired with Rust routes, so the system map draws
+  TypeScript → WASM, Swift → Rust, and web → server edges.
+
+The Rust packs (`@groundtruth/extractors-rust`) read code with a small built-in parser: no native or
+WebAssembly dependencies.
+
 ## Writing an extractor
 
 ```ts
@@ -311,6 +337,7 @@ await assertSnapshotDeterministic(() => analyze("fixtures/electron-app"));
 | [`@groundtruth/sdk`](packages/sdk) | `defineConfig` + `resolveConfig`, the extractor plugin API (`defineExtractor`, `Sink`, phase contexts), an in-memory `FactStore`, and fixture-test helpers (`assertSnapshotDeterministic`). |
 | [`@groundtruth/engine`](packages/engine) | Deterministic pipeline: channel resolution (`refs.lock.json`), read-only materialization (blobless mirror, one batched blob fetch), git-blob-keyed fact cache, oxc parsing, cross-module constant evaluation, sink matching with wrapper following, contract ↔ handler ↔ caller pairing, workspace roles/runtimes, package families, curated graph views, flows, docs drift, and history. |
 | [`@groundtruth/extractors-js`](packages/extractors-js) | Generic JS/TS packs: workspaces, CLI (`@effect/cli`, commander, yargs, citty), env, RPC (`@effect/rpc`, method registries, tRPC), HTTP (Effect platform, express, hono, fastify, elysia), Electron IPC, MCP (Effect AI, MCP SDK), schemas (Effect Schema, zod, TS unions), file-based routes, events, and spawned processes. |
+| [`@groundtruth/extractors-rust`](packages/extractors-rust) | Generic Rust/Cargo packs and polyglot glue: Cargo and Swift/Xcode workspace discovery, crate import edges, clap CLIs, axum/actix-web/rocket routes, serde schemas and tagged wire protocols, env vars, MCP tools, process spawns, and wasm-bindgen/uniffi/C ABI bridges with TS and Swift callers. |
 | [`@groundtruth/diff`](packages/diff) | `diffSnapshots(base, head)` → `SnapshotDiff`: ID/rename/move matching, ref-resolving field-level shape diffs, contravariant-input / covariant-output breaking rules, graph + layer-violation and docs-drift diffs, commit/PR evidence, subsystem release notes. |
 | [`@groundtruth/llms`](packages/llms) | Deterministic `llms.txt`, `llms-full.txt`, the Markdown mirror of the site, and the `groundtruth.json` manifest. Depends only on the IR and owns the page plan the site follows. |
 | [`@groundtruth/mcp`](packages/mcp) | MCP server (official SDK) over stdio or stateless Streamable HTTP (`Request → Response`), backed by a directory or a deployed site. |

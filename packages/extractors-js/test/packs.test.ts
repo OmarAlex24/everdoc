@@ -32,6 +32,7 @@ async function run(files: Record<string, string>, extractors: Extractor[]) {
       addNode: () => {},
       addEdge: () => {},
       addFlow: () => {},
+      addImport: () => {},
       report: () => {},
     });
   }

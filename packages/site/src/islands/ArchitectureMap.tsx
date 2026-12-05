@@ -19,9 +19,11 @@ import {
   AppWindowIcon,
   ArrowLeftRightIcon,
   ArrowUpRightIcon,
+  BinaryIcon,
   BookOpenIcon,
   BoxesIcon,
   CloudIcon,
+  CpuIcon,
   FileCode2Icon,
   FileJson2Icon,
   FlaskConicalIcon,
@@ -82,7 +84,9 @@ function nodeIcon(node: MapNode, band: Band | undefined): ReactNode {
   if (node.kind === "family") return <BoxesIcon />;
   if (node.kind === "module") return node.role ? <FileCode2Icon /> : <FolderIcon />;
   const runtime = node.runtime ?? "";
-  if (runtime === "react-native" || node.role === "mobile") return <SmartphoneIcon />;
+  if (runtime === "react-native" || runtime === "ios" || node.role === "mobile") return <SmartphoneIcon />;
+  if (runtime === "wasm") return <BinaryIcon />;
+  if (runtime === "native") return <CpuIcon />;
   if (runtime.startsWith("electron") || node.role === "desktop") return <MonitorIcon />;
   if (runtime === "edge" || runtime === "worker") return <CloudIcon />;
   if (band === "core" || node.role === "server") return <ServerIcon />;

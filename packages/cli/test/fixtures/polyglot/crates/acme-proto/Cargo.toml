@@ -1,0 +1,9 @@
+[package]
+name = "acme-proto"
+description = "Wire types shared by the Acme server and its clients"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true

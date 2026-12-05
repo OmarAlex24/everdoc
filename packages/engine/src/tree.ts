@@ -9,7 +9,8 @@ import type { RepoSource } from "./resolve.js";
 /** Files above this size are never analyzed. */
 export const MAX_FILE_BYTES = 1024 * 1024;
 
-const EXCLUDED_DIRS = new Set(["node_modules", "vendor", "dist", "build", "__tests__", "coverage", "out"]);
+// `target` is Cargo's build output directory.
+const EXCLUDED_DIRS = new Set(["node_modules", "vendor", "dist", "build", "__tests__", "coverage", "out", "target"]);
 const LOCKFILES = new Set([
   "pnpm-lock.yaml",
   "package-lock.json",
@@ -26,6 +27,10 @@ const LOCKFILES = new Set([
 ]);
 const GENERATED = /\.(gen|generated)\.[cm]?[jt]sx?$|\.d\.[cm]?ts$|\.min\.js$/;
 const TESTS = /\.(test|spec|e2e|bench|stories)\.[a-z0-9]+$/i;
+// Rust integration tests and benches (`<crate>/tests/**`, `<crate>/benches/**`), test-only modules
+// (`tests.rs`, `foo_tests.rs`), and Swift test targets (`AppTests/**`).
+const RUST_TESTS = /(^|\/)(tests|benches)\/.*\.rs$|(^|\/)(tests?|[\w-]+_tests?)\.rs$/;
+const SWIFT_TESTS = /(^|\/)[\w-]*Tests\/.*\.swift$|Tests?\.swift$/;
 
 /** Why a path is excluded by the built-in rules, or `undefined` when it is kept. */
 export function defaultExclusion(path: string, size = 0): string | undefined {
@@ -38,7 +43,7 @@ export function defaultExclusion(path: string, size = 0): string | undefined {
   }
   if (LOCKFILES.has(base)) return "lockfile";
   if (GENERATED.test(base)) return "generated";
-  if (TESTS.test(base)) return "test";
+  if (TESTS.test(base) || RUST_TESTS.test(path) || SWIFT_TESTS.test(path)) return "test";
   if (size > MAX_FILE_BYTES) return "too-large";
   return undefined;
 }

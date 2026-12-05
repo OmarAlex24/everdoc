@@ -10,11 +10,13 @@ export function normalizeBase(base: string | undefined): string {
 
 /** URL slug of a hand-written doc: its path without the extension, each segment slugged. */
 export function docSlug(path: string): string {
-  return path
+  const out = path
     .replace(/\.(md|mdx|markdown)$/i, "")
     .split("/")
     .map((segment) => slug(segment))
     .join("/");
+  // `docs/agents/index.mdx` is served as `guides/docs/agents` (a route ending in `/index` is the directory route).
+  return out.endsWith("/index") ? out.slice(0, -"/index".length) : out;
 }
 
 /** `<base>...<head>` path segment of a diff. */

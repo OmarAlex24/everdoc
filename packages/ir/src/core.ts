@@ -41,9 +41,17 @@ export const RUNTIMES = [
   "react-native",
   "worker",
   "edge",
+  "rust",
+  "wasm",
+  "native",
+  "ios",
   "unknown",
 ] as const;
-/** Where a workspace or module executes. */
+/**
+ * Where a workspace or module executes. `rust` is a native Rust binary or library built by Cargo,
+ * `wasm` a WebAssembly module (e.g. a `cdylib` built for the browser), `native` a native library
+ * loaded through FFI (`cdylib`/`staticlib`) or a native desktop app, and `ios` an Apple mobile app.
+ */
 export type Runtime = (typeof RUNTIMES)[number];
 
 export const ROLES = [

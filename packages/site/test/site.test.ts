@@ -148,6 +148,8 @@ describe("data loading", () => {
     expect(normalizeBase("atlas")).toBe("/atlas/");
     expect(normalizeBase("/atlas/")).toBe("/atlas/");
     expect(docSlug("docs/internals/01_Architecture.md")).toBe("docs/internals/01_architecture");
+    expect(docSlug("apps/docs/src/content/docs/agents/index.mdx")).toBe("apps/docs/src/content/docs/agents");
+    expect(docSlug("index.md")).toBe("index");
   });
 });
 

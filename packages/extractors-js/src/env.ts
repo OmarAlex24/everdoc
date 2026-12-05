@@ -1,6 +1,6 @@
 import { makeEntityId, type EnvVarEntity, type Id, type SourceRef, type TypeShape } from "@groundtruth/ir";
-import { defineExtractor, staticString, unwrapPipe, type StaticValue } from "@groundtruth/sdk";
-import { callAt, EFFECT_MODULES, looksSecret, namespaceCall, sinkData, text } from "./util.js";
+import { defineExtractor, looksSecret, staticString, unwrapPipe, type StaticValue } from "@groundtruth/sdk";
+import { callAt, EFFECT_MODULES, namespaceCall, sinkData, text } from "./util.js";
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const DEFINE = /\b(__[A-Z][A-Z0-9_]*__)\b/g;

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { loadConfig, runExtract } from "@groundtruth/engine";
-import { jsExtractors } from "@groundtruth/extractors-js";
+import { builtInExtractors } from "./extractors.js";
 import type { ResolvedConfig } from "@groundtruth/sdk";
 import { computeDiff, diffPath, writeJson } from "./outputs.js";
 
@@ -31,7 +31,7 @@ export async function extractAll(options: ExtractAllOptions): Promise<ExtractAll
     out,
     ...(options.workDir ? { workDir: options.workDir } : {}),
     cache: options.cache,
-    extractors: jsExtractors,
+    extractors: builtInExtractors,
     ...(options.log ? { log: options.log } : {}),
   });
   for (const channel of result.channels) {

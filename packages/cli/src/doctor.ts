@@ -106,6 +106,12 @@ export function doctor(snapshot: unknown): DoctorReport {
   const routesHandled = routes.filter((entity) => attr(entity, "handlers") > 0).length;
   const routesCalled = routes.filter((entity) => attr(entity, "callers") > 0).length;
   lines.push(`  ${pad("http with handler")}${routesHandled}/${routes.length} (${pct(routesHandled, routes.length)}); ${routesCalled} with client calls`);
+  const tools = byKind.get("mcp-tool") ?? [];
+  const toolsHandled = tools.filter((entity) => attr(entity, "handlers") > 0).length;
+  if (tools.length > 0) lines.push(`  ${pad("mcp tools with handler")}${toolsHandled}/${tools.length} (${pct(toolsHandled, tools.length)})`);
+  const commands = byKind.get("cli-command") ?? [];
+  const commandsHandled = commands.filter((entity) => attr(entity, "handlers") > 0).length;
+  if (commands.length > 0) lines.push(`  ${pad("cli with handler")}${commandsHandled}/${commands.length} (${pct(commandsHandled, commands.length)})`);
   lines.push("");
 
   // Flows.
@@ -149,6 +155,30 @@ export function doctor(snapshot: unknown): DoctorReport {
     lines.push(`  ${pad("releases")}${s.history.releases.length}${s.history.releases[0] ? ` (latest ${s.history.releases[0].tag})` : ""}`);
     lines.push(`  ${pad("commits since previous")}${s.history.commits.length}${types.size ? ` (${fmt(types)})` : ""}`);
     lines.push(`  ${pad("breaking")}${s.history.commits.filter((commit) => commit.breaking).length}`);
+    lines.push("");
+  }
+
+  // Insights and rules.
+  if (s.insights) {
+    const { window, hotspots, coChanges, orphans, layerViolations, readingOrder } = s.insights;
+    lines.push("Insights");
+    lines.push(`  ${pad("history window")}${window.commits} commits (${window.fixes} fixes, ${window.reverts} reverts)`);
+    const top = (list: readonly { id: string; fixCount: number; totalCommits: number }[]) => list.slice(0, 3).map((spot) => `${spot.id.replace(/^workspace:/, "")} (${spot.fixCount}/${spot.totalCommits} fixes)`).join(", ");
+    lines.push(`  ${pad("hotspots")}${hotspots.files.length} files, ${hotspots.workspaces.length} workspaces, ${hotspots.entities.length} entities`);
+    if (hotspots.workspaces.length > 0) lines.push(`    ${pad("top workspaces", 26)}${top(hotspots.workspaces)}`);
+    if (hotspots.files.length > 0) lines.push(`    ${pad("top files", 26)}${top(hotspots.files)}`);
+    lines.push(`  ${pad("co-change pairs")}${coChanges.length} (${coChanges.filter((pair) => pair.hiddenCoupling).length} hidden coupling)`);
+    lines.push(`  ${pad("orphan contracts")}${orphans.length}`);
+    lines.push(`  ${pad("layer violations")}${layerViolations.length}`);
+    lines.push(`  ${pad("reading order")}${readingOrder.map((step) => step.title).join(" → ") || "—"}`);
+    lines.push("");
+  }
+  if (s.rules) {
+    const categories = new Map<string, number>();
+    for (const rule of s.rules) categories.set(rule.category, (categories.get(rule.category) ?? 0) + 1);
+    lines.push("Rules");
+    lines.push(`  ${pad("suggested rules")}${s.rules.length}${categories.size ? ` (${fmt(categories)})` : ""}`);
+    for (const rule of s.rules.slice(0, 5)) lines.push(`    ${rule.statement.length > 110 ? `${rule.statement.slice(0, 107)}...` : rule.statement}`);
     lines.push("");
   }
 

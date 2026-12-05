@@ -6,5 +6,6 @@ export * from "./config.js";
 export * from "./extractor.js";
 export * from "./facts.js";
 export * from "./program.js";
+export * from "./http.js";
 export * from "./match.js";
 export * from "./testing.js";

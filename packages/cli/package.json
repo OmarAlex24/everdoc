@@ -41,6 +41,7 @@
     "@groundtruth/diff": "workspace:^",
     "@groundtruth/engine": "workspace:^",
     "@groundtruth/extractors-js": "workspace:^",
+    "@groundtruth/extractors-rust": "workspace:^",
     "@groundtruth/ir": "workspace:^",
     "@groundtruth/llms": "workspace:^",
     "@groundtruth/mcp": "workspace:^",

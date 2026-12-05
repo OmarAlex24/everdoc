@@ -67,11 +67,6 @@ export function namespaceOf(method: string): string | undefined {
   return index > 0 ? method.slice(0, index) : undefined;
 }
 
-const SECRET = /(SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE|CREDENTIAL|API_?KEY|ACCESS_?KEY|AUTH|DSN|SIGNING|SESSION_KEY)/i;
-export function looksSecret(name: string): boolean {
-  return SECRET.test(name);
-}
-
 // ---------------------------------------------------------------------------
 // Schema values → TypeShape (Effect Schema, zod)
 // ---------------------------------------------------------------------------
@@ -489,7 +484,3 @@ export function callAt(program: ProgramView, source: SourceRef): CallSite | unde
   return index.get(`${source.path}:${source.line}:${source.column}`);
 }
 
-/** Non-empty `/`-separated segments of a URL path. */
-export function splitPath(path: string): string[] {
-  return path.split("/").filter((segment) => segment !== "");
-}

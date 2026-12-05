@@ -29,6 +29,9 @@ importers:
       '@groundtruth/extractors-js':
         specifier: workspace:^
         version: link:../extractors-js
+      '@groundtruth/extractors-rust':
+        specifier: workspace:^
+        version: link:../extractors-rust
       '@groundtruth/ir':
         specifier: workspace:^
         version: link:../ir
@@ -97,6 +100,31 @@ importers:
       picomatch:
         specifier: ^4.0.7
         version: 4.0.7
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+    devDependencies:
+      '@groundtruth/engine':
+        specifier: workspace:^
+        version: link:../engine
+      '@types/picomatch':
+        specifier: ^4.0.3
+        version: 4.0.3
+
+  packages/extractors-rust:
+    dependencies:
+      '@groundtruth/ir':
+        specifier: workspace:^
+        version: link:../ir
+      '@groundtruth/sdk':
+        specifier: workspace:^
+        version: link:../sdk
+      picomatch:
+        specifier: ^4.0.7
+        version: 4.0.7
+      smol-toml:
+        specifier: ^1.9.1
+        version: 1.9.1
       yaml:
         specifier: ^2.9.1
         version: 2.9.1

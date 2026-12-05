@@ -1,0 +1,18 @@
+[package]
+name = "acme-server"
+description = "Acme HTTP server, MCP server, and daemon"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "acme"
+path = "src/main.rs"
+
+[dependencies]
+acme-proto.workspace = true
+axum = "0.8"
+clap = { version = "4", features = ["derive", "env"] }
+serde.workspace = true
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }

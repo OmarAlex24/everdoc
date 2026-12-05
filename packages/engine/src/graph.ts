@@ -11,7 +11,7 @@ import {
   type SourceRef,
   type Workspace,
 } from "@groundtruth/ir";
-import type { ResolvedConfig } from "@groundtruth/sdk";
+import type { ResolvedConfig, TraceCall } from "@groundtruth/sdk";
 import picomatch from "picomatch";
 import type { Family } from "./families.js";
 
@@ -31,6 +31,8 @@ export interface ResolvedLink {
   workspace?: Id;
   /** Target label for `spawn` links (the spawned command). */
   target?: string;
+  /** Calls made by the handler, pre-traced by the extractor (languages the engine does not evaluate). */
+  calls?: TraceCall[];
 }
 
 export interface GraphInput {

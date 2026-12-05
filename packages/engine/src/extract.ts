@@ -56,8 +56,11 @@ import { ENGINE_VERSION, GENERATOR_NAME } from "./version.js";
 export const REDACTED = "[redacted]";
 
 const JS_FILE = /\.(?:[cm]?[jt]sx?)$/;
-const TEXT_FILE = /\.(?:[cm]?[jt]sx?|json|jsonc|ya?ml|toml|md|mdx|html|txt|graphql|gql|prisma)$|(^|\/)\.env(\.[\w.-]+)?$|(^|\/)(Dockerfile|Procfile)$/;
-const MANIFEST = /(^|\/)(package\.json|pnpm-workspace\.yaml|tsconfig(\.[\w-]+)?\.json|jsconfig\.json|lerna\.json|turbo\.json|nx\.json)$/;
+/** Source files of languages analyzed by extractor `file` hooks (they become module nodes like JS/TS modules). */
+const POLYGLOT_SOURCE = /\.(?:rs|swift)$/;
+const TEXT_FILE = /\.(?:[cm]?[jt]sx?|rs|swift|json|jsonc|ya?ml|toml|md|mdx|html|txt|graphql|gql|prisma|pbxproj)$|(^|\/)\.env(\.[\w.-]+)?$|(^|\/)(Dockerfile|Procfile)$/;
+const MANIFEST =
+  /(^|\/)(package\.json|pnpm-workspace\.yaml|tsconfig(\.[\w-]+)?\.json|jsconfig\.json|lerna\.json|turbo\.json|nx\.json|Cargo\.toml|Package\.swift|project\.yml|project\.pbxproj)$/;
 
 export interface ExtractOptions {
   config: ResolvedConfig;
@@ -99,6 +102,8 @@ export function languageOfPath(path: string): FileLanguage {
   if (/\.mdx?$/.test(path)) return "markdown";
   if (/\.ya?ml$/.test(path)) return "yaml";
   if (/\.toml$/.test(path)) return "toml";
+  if (/\.rs$/.test(path)) return "rust";
+  if (/\.swift$/.test(path)) return "swift";
   return "other";
 }
 
@@ -155,16 +160,13 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   const readTree = (path: string) => readFile(join(tree.treeDir, path), "utf8");
   const readTreeSync = (path: string) => readFileSync(join(tree.treeDir, path), "utf8");
 
-  // 2. Workspace discovery.
+  // 2. Workspace discovery: every discoverer contributes (JS/TS packages, Cargo crates, Swift apps).
   let workspaces: Workspace[] = [];
   const discoverable = trackedPaths.filter((path) => !excludedDirectory(path) && existsSync(join(tree.treeDir, path)));
   for (const extractor of extractors) {
     if (!extractor.discover) continue;
     const found = await extractor.discover({ config, repoRoot: tree.treeDir, files: discoverable, readFile: readTree, report: report(extractor.name) });
-    if (found.length > 0) {
-      workspaces = found;
-      break;
-    }
+    workspaces = mergeWorkspaces(workspaces, found);
   }
   // Workspaces whose manifest is excluded by the config are not analyzed at all.
   if (config.exclude.length > 0) {
@@ -193,6 +195,8 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   const analyzed = tree.entries.filter((entry) => filter(entry.path, entry.size) && TEXT_FILE.test(entry.path));
   const jsEntries = analyzed.filter((entry) => JS_FILE.test(entry.path));
   const files = new Set(jsEntries.map((entry) => entry.path));
+  // Files drawn as module nodes: JS/TS modules plus sources of other languages in a workspace.
+  const codeFiles = new Set(analyzed.filter((entry) => JS_FILE.test(entry.path) || POLYGLOT_SOURCE.test(entry.path)).map((entry) => entry.path));
   const resolver = new ModuleResolver(files, packages, tree.treeDir);
   const workspaceOfPath = (path: string): Workspace | undefined => {
     const pkg = resolver.workspaceOf(path);
@@ -324,6 +328,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   const extraNodes: GraphNode[] = [];
   const extraEdges: GraphEdge[] = [];
   const extraFlows: Flow[] = [];
+  const extraImports: FileImport[] = [];
   const analyzedFiles = analyzed.map((entry) => entry.path);
   for (const extractor of extractors) {
     if (!extractor.link) continue;
@@ -341,6 +346,9 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
         addNode: (node) => extraNodes.push(node),
         addEdge: (edge) => extraEdges.push(edge),
         addFlow: (flow) => extraFlows.push(flow),
+        addImport: (edge) => {
+          if (edge.from !== edge.to && codeFiles.has(edge.from) && codeFiles.has(edge.to)) extraImports.push({ from: edge.from, to: edge.to, line: edge.line ?? 0 });
+        },
         report: report(extractor.name),
       });
     } catch (error) {
@@ -382,7 +390,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   // 8. Classification.
   const importedPackages = new Map<Id, Set<string>>();
   const electronImports = new Map<Id, Set<string>>();
-  const fileImports: FileImport[] = [];
+  const fileImports: FileImport[] = [...extraImports].sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : a.line - b.line || (a.to < b.to ? -1 : a.to > b.to ? 1 : 0)));
   for (const imp of program.imports()) {
     const ws = workspaceIdOf(imp.module);
     if (imp.resolved) {
@@ -468,6 +476,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
     if (ws) out.workspace = ws;
     if (link.role === "spawn" && entity.kind === "external-process") out.target = entity.command;
     if (link.handler) out.handler = link.handler;
+    if (link.calls) out.calls = link.calls.map((call) => ({ ...call, source: cleanRef(call.source), ...(call.target ? { target: cleanRef(call.target) } : {}) }));
     return out;
   });
   resolvedLinks.sort((a, b) => (a.entity < b.entity ? -1 : a.entity > b.entity ? 1 : 0) || a.role.localeCompare(b.role) || compareRefs(a.source, b.source));
@@ -483,7 +492,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
       const ws = workspaceOfPath(path);
       return ws?.runtimes.includes("electron-main") ? "electron-main" : undefined;
     },
-    filesByWorkspace: new Map([...analyzedByWorkspace].map(([id, list]) => [id, list.filter((path) => files.has(path))])),
+    filesByWorkspace: new Map([...analyzedByWorkspace].map(([id, list]) => [id, list.filter((path) => codeFiles.has(path))])),
     imports: fileImports,
     links: resolvedLinks,
     entities,
@@ -703,6 +712,32 @@ function mergeEntity(entities: Map<Id, RefEntity>, entity: RefEntity): void {
   }
   if (entity.tags) existing.tags = [...new Set([...(existing.tags ?? []), ...entity.tags])].sort();
   if (entity.attributes) existing.attributes = { ...entity.attributes, ...existing.attributes };
+}
+
+/**
+ * Adds workspaces from one discoverer to those found so far. A directory already claimed keeps its
+ * first workspace; an ID taken by a workspace elsewhere (a Cargo crate named like an npm package)
+ * gets a path-qualified ID, and the discoverer's own dependencies follow the rename.
+ */
+export function mergeWorkspaces(existing: readonly Workspace[], found: readonly Workspace[]): Workspace[] {
+  if (found.length === 0) return [...existing];
+  const paths = new Set(existing.map((workspace) => workspace.path));
+  const ids = new Set(existing.map((workspace) => workspace.id));
+  const renamed = new Map<Id, Id>();
+  const added: Workspace[] = [];
+  for (const workspace of found) {
+    if (paths.has(workspace.path)) continue;
+    paths.add(workspace.path);
+    const id = ids.has(workspace.id) ? makeEntityId("workspace", workspace.name, workspace.path) : workspace.id;
+    if (id !== workspace.id) renamed.set(workspace.id, id);
+    added.push(id === workspace.id ? workspace : { ...workspace, id });
+    ids.add(id);
+  }
+  const kept = new Set(added.map((workspace) => workspace.id));
+  for (const workspace of added) {
+    workspace.dependencies = [...new Set(workspace.dependencies.map((dep) => renamed.get(dep) ?? dep))].filter((dep) => dep !== workspace.id && (kept.has(dep) || ids.has(dep))).sort();
+  }
+  return [...existing, ...added].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 function dedupeDiagnostics(diagnostics: Diagnostic[]): Diagnostic[] {

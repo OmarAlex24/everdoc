@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { extractChannel, findConfig, loadConfig, resolveLocalRef, resolveLocalRepo, selectExtractors, type ChannelLock } from "@groundtruth/engine";
-import { jsExtractors } from "@groundtruth/extractors-js";
+import { builtInExtractors } from "./extractors.js";
 import { formatPermalink, formatTypeShape, refEntityKindLabel, repoWebUrl, type DocStatusChange, type EntityChange, type FieldChange, type LayerViolation, type Snapshot, type SnapshotDiff, type TypeShape } from "@groundtruth/ir";
 import { resolveConfig, type ResolvedConfig } from "@groundtruth/sdk";
 import { computeDiff } from "./outputs.js";
@@ -81,7 +81,7 @@ export async function runPrCheck(options: PrCheckOptions = {}): Promise<PrCheckR
     return { name, kind: "ref", spec: ref, ref, commit };
   };
   const locks = [lock("pr-base", baseRef), lock("pr-head", headRef)];
-  const extractors = selectExtractors(config, jsExtractors);
+  const extractors = selectExtractors(config, builtInExtractors);
   const workDir = resolve(options.workDir ?? ".gt");
   const snapshots: Snapshot[] = [];
   for (const channel of locks) {

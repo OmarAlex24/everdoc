@@ -6,7 +6,7 @@ import type { ProgramView, StaticValue } from "./program.js";
 /** Glob patterns used for `file()` hooks and sinks when an extractor sets no `files`. */
 export const DEFAULT_SOURCE_FILES: readonly string[] = ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"];
 
-export type FileLanguage = "ts" | "tsx" | "js" | "jsx" | "json" | "markdown" | "yaml" | "toml" | "other";
+export type FileLanguage = "ts" | "tsx" | "js" | "jsx" | "json" | "markdown" | "yaml" | "toml" | "rust" | "swift" | "other";
 
 /** What a call-site argument means to a {@link Sink}. */
 export type SinkArgRole =
@@ -115,6 +115,33 @@ export interface EntityLink {
   handler?: StaticValue;
   /** Enclosing function index of the call site, when known. */
   fn?: number;
+  /**
+   * Calls made by the handler, in source order, for languages the engine does not evaluate itself
+   * (the flow tracer follows them instead of the JS/TS program). An empty list means the handler
+   * was found and makes no traceable calls.
+   */
+  calls?: TraceCall[];
+}
+
+/** One call made inside a handler (see {@link EntityLink.calls}). */
+export interface TraceCall {
+  /** Call site. */
+  source: SourceRef;
+  /** Definition of the called function, when it was resolved. */
+  target?: SourceRef;
+  /** Called function, for step titles. */
+  name?: string;
+  /** Nesting below the handler: 0 for calls in the handler body, 1 for calls inside those callees, ... */
+  depth?: number;
+}
+
+/** A file-level import between two analyzed files (see {@link LinkCtx.addImport}). */
+export interface FileImportInput {
+  /** Repository-relative path of the importing file. */
+  from: string;
+  /** Repository-relative path of the imported file. */
+  to: string;
+  line?: number;
 }
 
 interface PhaseCtx {
@@ -170,6 +197,11 @@ export interface LinkCtx {
   addNode(node: GraphNode): void;
   addEdge(edge: GraphEdge): void;
   addFlow(flow: Flow): void;
+  /**
+   * Records an import between two analyzed files, for languages the engine does not parse itself
+   * (e.g. Rust `use` paths). Imports become workspace and module edges exactly like JS/TS imports.
+   */
+  addImport(edge: FileImportInput): void;
   report(diagnostic: Omit<Diagnostic, "extractor">): void;
 }
 
@@ -189,8 +221,10 @@ export interface Extractor {
   files?: readonly string[];
   sinks?: readonly Sink[];
   /**
-   * Discovers workspaces (packages) before any other phase. The first extractor
-   * returning a non-empty list wins; otherwise the repository root is one workspace.
+   * Discovers workspaces (packages) before any other phase. Results of every extractor are
+   * merged in extractor order, so polyglot repositories get their JS/TS packages, Cargo crates,
+   * and Swift apps side by side; when two extractors report the same directory the first wins.
+   * When none reports anything, the repository root is one workspace.
    */
   discover?(ctx: DiscoverCtx): Workspace[] | Promise<Workspace[]>;
   workspace?(ctx: WorkspaceCtx): void | Promise<void>;

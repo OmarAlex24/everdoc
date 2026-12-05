@@ -107,7 +107,47 @@ export function traceFlows(input: FlowInput): Flow[] {
     }
 
     // 2. Handler body: downstream hops.
-    if (handler && handlerNode && program) {
+    if (handler && handlerNode && handler.calls) {
+      // Pre-traced by the extractor (languages the engine does not evaluate): calls in source order
+      // with their nesting depth below the handler.
+      const fromAt: Id[] = [handlerNode];
+      for (const call of handler.calls) {
+        if (steps.length >= MAX_STEPS) break;
+        const depth = Math.max(0, Math.min(call.depth ?? 0, fromAt.length - 1));
+        const fromNode = fromAt[depth] as Id;
+        fromAt.length = depth + 1;
+        const boundary = boundaries.get(`${call.source.path}:${call.source.line ?? 0}`)?.find((link) => link.entity !== entity.id);
+        if (boundary) {
+          const target = boundaryTarget(boundary, entityById, linksByEntity, graph, nodeOf);
+          const boundaryEntity = entityById.get(boundary.entity);
+          if (target && boundaryEntity) {
+            push({
+              title: `${boundary.role === "spawn" ? "spawns" : "calls"} ${boundaryEntity.name}`,
+              from: fromNode,
+              to: target,
+              via: PROTOCOL_EDGE[boundaryEntity.kind] ?? "calls",
+              entity: boundaryEntity.id,
+              async: true,
+              source: call.source,
+            });
+          }
+          fromAt.push(fromNode);
+          continue;
+        }
+        const targetNode = call.target ? nodeOf(call.target.path) : undefined;
+        if (!targetNode) {
+          fromAt.push(fromNode);
+          continue;
+        }
+        if (targetNode === fromNode) {
+          const last = steps[steps.length - 1];
+          if (last && call.target) (last.collapsed ??= []).push(call.target);
+        } else {
+          push({ title: `calls ${call.name ?? call.target?.symbol ?? "function"}`, from: fromNode, to: targetNode, via: "calls", source: call.source });
+        }
+        fromAt.push(targetNode);
+      }
+    } else if (handler && handlerNode && program) {
       const fn = findFunction(program, handler.handler);
       if (!fn) {
         partial = true;

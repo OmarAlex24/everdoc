@@ -270,6 +270,13 @@ export interface ResolvedPrivacy {
 /** Variable names `redactEnvDefaults: "secrets"` treats as secrets. */
 export const SECRET_ENV_NAME = /KEY|SECRET|TOKEN|PASSWORD|PASS|PRIVATE|CREDENTIAL|DSN|WEBHOOK|AUTH/i;
 
+const SECRET_VALUE_NAME = /(SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE|CREDENTIAL|API_?KEY|ACCESS_?KEY|AUTH|DSN|SIGNING|SESSION_KEY)/i;
+
+/** True when an env var name reads as a secret (extractors set `secret` on such `env-var` entities). */
+export function looksSecret(name: string): boolean {
+  return SECRET_VALUE_NAME.test(name);
+}
+
 /** True when the default value of env var `name` must be redacted under `privacy`. */
 export function shouldRedactEnvDefault(privacy: ResolvedPrivacy | undefined, name: string, secret = false): boolean {
   const mode = privacy?.redactEnvDefaults ?? false;

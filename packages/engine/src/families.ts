@@ -11,8 +11,31 @@ export interface Family {
 const CORE_SUFFIX = /^(core|shared|common|base|definitions|types|utils|registry|testing|test-utils|kit|sdk)$/;
 const MIN_MEMBERS = 3;
 
-function baseName(workspace: Workspace): string {
-  return workspace.name.replace(/^@[^/]+\//, "");
+/**
+ * Name without its scope: the npm scope (`@acme/`), or for Cargo crates the dash prefix every
+ * crate of the repository shares (`acme-` in `acme-core`, `acme-cli`), which Rust projects use the
+ * way npm projects use a scope.
+ */
+function scopeStripper(workspaces: readonly Workspace[]): (workspace: Workspace) => string {
+  const crates = workspaces.filter((workspace) => workspace.manifest.path.endsWith("Cargo.toml"));
+  let prefix: string[] | undefined;
+  if (crates.length >= 2) {
+    for (const crate of crates) {
+      const parts = crate.name.split("-").slice(0, -1);
+      if (prefix === undefined) {
+        prefix = parts;
+        continue;
+      }
+      let shared = 0;
+      while (shared < prefix.length && shared < parts.length && prefix[shared] === parts[shared]) shared++;
+      prefix = prefix.slice(0, shared);
+    }
+  }
+  const cargoScope = prefix && prefix.length > 0 ? `${prefix.join("-")}-` : undefined;
+  return (workspace) => {
+    if (cargoScope && workspace.manifest.path.endsWith("Cargo.toml") && workspace.name.startsWith(cargoScope)) return workspace.name.slice(cargoScope.length);
+    return workspace.name.replace(/^@[^/]+\//, "");
+  };
 }
 
 function jaccard(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
@@ -29,6 +52,7 @@ function jaccard(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
  * largest family wins; ties prefer the longer (more specific) stem.
  */
 export function detectFamilies(workspaces: readonly Workspace[]): Family[] {
+  const baseName = scopeStripper(workspaces);
   const byStem = new Map<string, Workspace[]>();
   for (const workspace of workspaces) {
     const parts = baseName(workspace).split("-");

@@ -19,6 +19,7 @@ export { doctor, doctorFile, type DoctorReport } from "./doctor.js";
 export { runCapture, loadPlaywright, PLAYWRIGHT_MISSING, type CaptureOptions, type CaptureResult, type PlaywrightModule } from "./capture.js";
 export { computeDiff, readOutputDir, writeLlmsOutputs } from "./outputs.js";
 export { extractAll, type ExtractAllOptions } from "./pipeline.js";
+export { builtInExtractors } from "./extractors.js";
 export { serveSite, resolveStaticFile, type ServeOptions } from "./serve.js";
 export { runPrCheck, renderPrCheckMarkdown, prCheckJson, prFindings, evaluateGates, PR_CHECK_MARKER, MAX_COMMENT_CHARS, type PrCheckOptions, type PrCheckResult, type PrCheckGates, type GateResult } from "./pr-check.js";
 export { createTokenAuth, safeEqual, SESSION_COOKIE } from "./auth.js";
