@@ -111,6 +111,9 @@ grt summarize --dry-run                                          # summary slots
 grt build --config groundtruth.config.ts --base /atlas/ --out dist   # site served from a sub-path (GitHub Pages)
 grt build --skip-extract --data-dir .gt/out --out dist           # render existing snapshots only
 grt serve --dir dist --base /atlas/ --port 4321                  # site + MCP at http://127.0.0.1:4321/atlas/mcp
+grt serve --dir dist --require-auth                              # token in $GROUNDTRUTH_TOKEN: Bearer or browser sign-in
+grt mcp --remote https://atlas.acme.dev --token-env GROUNDTRUTH_TOKEN   # MCP over stdio from a protected site
+grt pr-check --base origin/main --head HEAD --fail-on-breaking   # structural PR report (sticky comment), exit 2 on policy
 ```
 
 For every `compare` pair whose channels were extracted, `grt extract` writes `compare/<base>...<head>/diff.json`
@@ -200,7 +203,25 @@ adding one secret and `llm: { mode: "surgical" }` turns on cached summaries.
 
 **Cloudflare Pages, with live MCP.** The build also writes a self-contained `_worker.js` (no Node built-ins, no
 compatibility flags) and a `_routes.json` that limits it to `/mcp` and `/{channel}/mcp`; every other request is
-served as a static file. `npx wrangler pages deploy dist` and the site answers MCP over Streamable HTTP.
+served as a static file. `npx wrangler pages deploy dist` and the site answers MCP over Streamable HTTP. Set the
+`GROUNDTRUTH_TOKEN` secret to require a Bearer token on `/mcp` ([private deployments](docs/private-repos.md#cloudflare-pages-with-access-sso)).
+
+## Private repositories
+
+Private code gets the same atlas without publishing anything you do not choose to. The full guide is
+[`docs/private-repos.md`](docs/private-repos.md):
+
+- **Git auth:** `repo: { url, tokenEnv: "ACME_GIT_TOKEN" }` sends the token as an `Authorization` header for that
+  host only (never in URLs, `.git/config`, snapshots, or logs); SSH remotes use your agent; `repo: "."` documents
+  the repository the config lives in, read-only.
+- **Privacy:** `privacy: { stripSourceLinks, redactEnvDefaults: "secrets", noindex }` removes links to the git host,
+  redacts secret env defaults before anything is written, and keeps search engines out.
+- **Access:** `grt serve --require-auth` (Bearer token or browser sign-in, open `/healthz`), a
+  [Docker image](docker/Dockerfile), and a Cloudflare `_worker.js` that enforces `GROUNDTRUTH_TOKEN` on `/mcp`
+  (or everywhere), alongside Cloudflare Access SSO ([workflow template](templates/private-docs-cloudflare.yml)).
+- **PR diff gate:** `grt pr-check` posts one sticky comment per PR with breaking changes (field-level), notable API
+  changes, new layer violations, and docs drift, and exits `2` when a `--fail-on-*` policy trips
+  ([workflow template](templates/pr-check.yml)).
 
 ## MCP
 
