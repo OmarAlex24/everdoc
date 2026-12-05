@@ -15,7 +15,7 @@
  * Pure function of the view: the same view and options always give the same drawing.
  */
 import { PROTOCOL_LABELS, type Protocol } from "./protocol.js";
-import type { MapEdge, MapNode, MapView } from "./types.js";
+import type { MapEdgeData as MapEdge, MapNode, MapViewData as MapView } from "./types.js";
 
 export type Band = "entry" | "client" | "core" | "shared";
 export const BAND_LABELS: Record<Band, string> = { entry: "Entrypoints", client: "Clients & apps", core: "Core runtimes", shared: "Shared & services" };

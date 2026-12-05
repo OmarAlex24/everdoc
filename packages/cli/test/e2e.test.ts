@@ -295,12 +295,36 @@ describe("Phase 3: everdoc build and everdoc serve", () => {
   afterAll(() => server?.close());
 
   it("everdoc build writes the static site with .md siblings, data files, and the Cloudflare MCP worker", () => {
-    for (const path of ["index.html", "stable.html", "stable/architecture.html", "stable/flows.html", "stable/reference/cli.html", "stable/reference/env.html", "stable/guides.html", "stable/about/coverage.html", "compare/stable...nightly.html", "stable/index.md", "stable/architecture.md", "compare/stable...nightly.md", "stable/search-index.json", "stable/flows.json", "llms.txt", "everdoc.json", "stable/snapshot.json", "nightly/llms-full.txt", "compare/stable...nightly/diff.json", "compare/stable...nightly/changes.json", "_worker.js", "_routes.json", "_headers"]) {
+    for (const path of ["index.html", "stable.html", "stable/architecture.html", "stable/flows.html", "stable/reference/cli.html", "stable/reference/env.html", "stable/guides.html", "stable/about/coverage.html", "compare/stable...nightly.html", "stable/index.md", "stable/architecture.md", "compare/stable...nightly.md", "stable/search-index.json", "stable/data/flows.json", "stable/data/sequences.json", "stable/data/env.json", "stable/data/edge-entities.json", "stable/data/graph-system.json", "llms.txt", "everdoc.json", "stable/snapshot.json", "nightly/llms-full.txt", "compare/stable...nightly/diff.json", "compare/stable...nightly/changes.json", "_worker.js", "_routes.json", "_headers"]) {
       expect(existsSync(join(site, path)), path).toBe(true);
     }
     const home = readFileSync(join(site, "stable.html"), "utf8");
     expect(home).toContain("<title>Acme</title>");
     expect(home).not.toMatch(/t3code|T3 Code/i);
+  });
+
+  it("keeps datasets out of the pages: islands load them from <channel>/data/*.json on demand", () => {
+    const props = (page: string) => [...readFileSync(join(site, page), "utf8").matchAll(/\sprops="([^"]*)"/g)].map((match) => match[1] as string).join("\n");
+    // The maps carry only where their views live; the edge entities load when an edge is opened.
+    for (const page of ["stable.html", "stable/architecture.html"]) {
+      const html = readFileSync(join(site, page), "utf8");
+      expect(html, page).toMatch(/component-url="[^"]*ArchitectureMap[^"]*"[^>]*client="(?:visible|idle)"/);
+      expect(props(page), page).toContain("data/graph-system.json");
+      expect(props(page), page).toContain("data/edge-entities.json");
+      expect(props(page), page).not.toContain("&quot;entities&quot;");
+    }
+    const graph = JSON.parse(readFileSync(join(site, "stable", "data", "graph-system.json"), "utf8")) as { edges: Array<Record<string, unknown>> };
+    expect(graph.edges.every((edge) => !("entities" in edge) && !("sources" in edge))).toBe(true);
+    // The env page ships an outline (every variable as an anchor) and the explorer fetches env.json at idle.
+    const env = readFileSync(join(site, "stable", "reference", "env.html"), "utf8");
+    expect(env).toMatch(/component-url="[^"]*EnvTable[^"]*"[^>]*client="idle"/);
+    expect(env).toContain('id="env-var-port"');
+    expect(props("stable/reference/env.html")).not.toContain("readers");
+    // The flows page ships packed top rows; the palette's index is fetched on first open, never inlined.
+    expect(props("stable/flows.html")).toContain("data/flows.json");
+    expect(props("stable/flows.html")).not.toContain("&quot;triggerLabel&quot;");
+    expect(JSON.parse(readFileSync(join(site, "stable", "search-index.json"), "utf8"))).toMatchObject({ v: 2, base: "/stable/" });
+    for (const page of ["stable.html", "stable/flows.html", "stable/reference/env.html"]) expect(readFileSync(join(site, page), "utf8"), page).not.toContain('"v":2');
   });
 
   it("everdoc build renders the coss ui shell with its theme tokens and component classes compiled", () => {

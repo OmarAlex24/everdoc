@@ -1,11 +1,12 @@
 ---
 import "../styles/global.css";
-import SidebarNav, { type NavGroup } from "./nav.tsx";
+import SidebarNav, { packNav, type NavGroup } from "./nav.tsx";
 import { buttonVariants } from "./ui/button.tsx";
 import ChannelSwitcher from "../islands/ChannelSwitcher.tsx";
 import CommandPalette from "../islands/CommandPalette.tsx";
 import LlmsDialog from "../islands/LlmsDialog.tsx";
 import MobileNav from "../islands/MobileNav.tsx";
+import { analyticsHead, readAnalytics } from "../lib/analytics.js";
 import { brandHref, buildBrand, EVERDOC_MARK } from "../lib/brand.js";
 import { comparePair } from "../lib/context.js";
 import { base, ctxFor, data, formatDate } from "../lib/page.js";
@@ -82,26 +83,26 @@ const groups: NavGroup[] = [
   {
     title: "Explore",
     items: [
-      { href: ctx.url(), label: "Overview", active: isCurrent("") },
-      { href: ctx.url("architecture"), label: "Architecture", count: ctx.snapshot.workspaces.length, active: isCurrent("architecture") },
-      { href: ctx.url("flows"), label: "Flows", count: ctx.snapshot.flows.length, active: isCurrent("flows") },
-      ...((ctx.snapshot.visualFlows?.length ?? 0) > 0 ? [{ href: ctx.url("walkthroughs"), label: "Walkthroughs", count: ctx.snapshot.visualFlows?.length ?? 0, active: isCurrent("walkthroughs") }] : []),
-      { href: ctx.url("insights"), label: "Insights", active: isCurrent("insights") },
-      { href: ctx.url("rules"), label: "Suggested rules", ...(ctx.snapshot.rules ? { count: ctx.snapshot.rules.length } : {}), active: isCurrent("rules") },
+      { href: ctx.url(), label: "Overview", ...(isCurrent("") ? { active: true } : {}) },
+      { href: ctx.url("architecture"), label: "Architecture", count: ctx.snapshot.workspaces.length, ...(isCurrent("architecture") ? { active: true } : {}) },
+      { href: ctx.url("flows"), label: "Flows", count: ctx.snapshot.flows.length, ...(isCurrent("flows") ? { active: true } : {}) },
+      ...((ctx.snapshot.visualFlows?.length ?? 0) > 0 ? [{ href: ctx.url("walkthroughs"), label: "Walkthroughs", count: ctx.snapshot.visualFlows?.length ?? 0, ...(isCurrent("walkthroughs") ? { active: true } : {}) }] : []),
+      { href: ctx.url("insights"), label: "Insights", ...(isCurrent("insights") ? { active: true } : {}) },
+      { href: ctx.url("rules"), label: "Suggested rules", ...(ctx.snapshot.rules ? { count: ctx.snapshot.rules.length } : {}), ...(isCurrent("rules") ? { active: true } : {}) },
     ],
   },
   {
     title: "Reference",
     href: ctx.url("reference"),
-    items: REFERENCE_SECTIONS.filter((section) => (counts.get(section.kind) ?? 0) > 0).map((section) => ({ href: ctx.url(section.sub), label: section.label, count: counts.get(section.kind) ?? 0, active: isCurrent(section.sub) })),
+    items: REFERENCE_SECTIONS.filter((section) => (counts.get(section.kind) ?? 0) > 0).map((section) => ({ href: ctx.url(section.sub), label: section.label, count: counts.get(section.kind) ?? 0, ...(isCurrent(section.sub) ? { active: true } : {}) })),
   },
   {
     title: "Project",
     items: [
-      { href: ctx.url("guides"), label: "Guides", count: ctx.snapshot.docs.length, active: isCurrent("guides") },
-      { href: ctx.url("changes"), label: "Changes", ...(ctx.snapshot.history ? { count: ctx.snapshot.history.releases.length } : {}), active: isCurrent("changes") },
-      { href: ctx.url("about/coverage"), label: "Coverage", active: isCurrent("about/coverage") },
-      ...compares.map((compare) => ({ href: `${root}compare/${compare.pair}`, label: "Compare", detail: compare.pair, active: pair === compare.pair })),
+      { href: ctx.url("guides"), label: "Guides", count: ctx.snapshot.docs.length, ...(isCurrent("guides") ? { active: true } : {}) },
+      { href: ctx.url("changes"), label: "Changes", ...(ctx.snapshot.history ? { count: ctx.snapshot.history.releases.length } : {}), ...(isCurrent("changes") ? { active: true } : {}) },
+      { href: ctx.url("about/coverage"), label: "Coverage", ...(isCurrent("about/coverage") ? { active: true } : {}) },
+      ...compares.map((compare) => ({ href: `${root}compare/${compare.pair}`, label: "Compare", detail: compare.pair, ...(pair === compare.pair ? { active: true } : {}) })),
     ],
   },
   {
@@ -119,6 +120,8 @@ const commitHref = ctx.treeUrl;
 const noindex = site.channels.some((item) => item.snapshot.meta.privacy?.noindex === true);
 const serverName = repo.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "everdoc";
 const iconButton = buttonVariants({ variant: "ghost", size: "icon" });
+// site.analytics: deferred provider scripts (nothing when unconfigured).
+const analytics = analyticsHead(readAnalytics());
 ---
 
 <!doctype html>
@@ -148,6 +151,7 @@ const iconButton = buttonVariants({ variant: "ghost", size: "icon" });
     <meta name="twitter:title" content={pageTitle} />
     <meta name="twitter:description" content={metaDescription} />
     {ogImage ? <meta name="twitter:image" content={ogImage} /> : null}
+    {analytics ? <Fragment set:html={analytics} /> : null}
     <script is:inline>
       (function () {
         var theme = "light";
@@ -163,7 +167,7 @@ const iconButton = buttonVariants({ variant: "ghost", size: "icon" });
     <div class="relative isolate flex min-h-svh flex-col">
       <header class="sticky top-0 z-40 w-full bg-sidebar/80 backdrop-blur-sm before:pointer-events-none before:absolute before:inset-x-0 before:bottom-0 before:h-px before:bg-border/64">
         <div class="relative mx-auto flex h-14 w-full max-w-[100rem] items-center gap-2 px-4 sm:px-6">
-          <MobileNav client:media="(max-width: 1023.98px)" title={siteTitle} subtitle={`${ctx.label} · ${meta.ref ?? meta.commit.slice(0, 12)}`} groups={groups} switcher={{ base: root, channels, compares, sub: switchSub, ...(pair ? { currentPair: pair } : { current: channel }) }} />
+          <MobileNav client:media="(max-width: 1023.98px)" title={siteTitle} subtitle={`${ctx.label} · ${meta.ref ?? meta.commit.slice(0, 12)}`} nav={packNav(groups)} switcher={{ base: root, channels, compares, sub: switchSub, ...(pair ? { currentPair: pair } : { current: channel }) }} />
           <a class="flex min-w-0 shrink-0 items-center gap-2 font-heading font-semibold text-[0.9375rem] tracking-tight" href={root}>
             <span class="flex size-7 shrink-0 items-center justify-center rounded-lg border bg-background shadow-xs/5">
               {logoHref ? <img class="size-[1.125rem] object-contain" src={logoHref} alt="" width="18" height="18" /> : <svg width="18" height="18" viewBox="0 0 32 32" aria-hidden="true" set:html={EVERDOC_MARK} />}
@@ -236,81 +240,9 @@ const iconButton = buttonVariants({ variant: "ghost", size: "icon" });
         </div>
       </div>
     </div>
-    <script is:inline>
-      (function () {
-        var root = document.documentElement;
-        var theme = document.getElementById("everdoc-theme");
-        theme &&
-          theme.addEventListener("click", function () {
-            var next = root.dataset.theme === "dark" ? "light" : "dark";
-            root.dataset.theme = next;
-            try {
-              localStorage.setItem("everdoc-theme", next);
-            } catch (_) {}
-          });
-        document.querySelectorAll("[data-open-llms]").forEach(function (button) {
-          button.addEventListener("click", function () {
-            window.dispatchEvent(new CustomEvent("everdoc:open-llms"));
-          });
-        });
-        // Copy buttons on rendered code blocks.
-        var copyIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
-        var checkIcon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
-        document.querySelectorAll(".code-block").forEach(function (block) {
-          var button = document.createElement("button");
-          button.type = "button";
-          button.className = "code-copy";
-          button.setAttribute("aria-label", "Copy code");
-          button.innerHTML = copyIcon;
-          button.addEventListener("click", function () {
-            var code = block.querySelector("pre");
-            var text = code ? code.innerText : "";
-            var done = function () {
-              button.innerHTML = checkIcon;
-              button.setAttribute("data-copied", "");
-              setTimeout(function () {
-                button.innerHTML = copyIcon;
-                button.removeAttribute("data-copied");
-              }, 1400);
-            };
-            if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, function () {});
-          });
-          block.appendChild(button);
-        });
-        // "On this page": highlight the section in view.
-        var toc = document.getElementById("everdoc-toc");
-        if (toc && "IntersectionObserver" in window) {
-          var links = Array.prototype.slice.call(toc.querySelectorAll("a"));
-          var targets = links
-            .map(function (link) {
-              var id = decodeURIComponent((link.getAttribute("href") || "").slice(1));
-              return id ? document.getElementById(id) : null;
-            })
-            .filter(Boolean);
-          var visible = new Set();
-          var mark = function () {
-            var active = null;
-            for (var i = 0; i < targets.length; i++) if (visible.has(targets[i])) { active = targets[i]; break; }
-            if (!active) return;
-            links.forEach(function (link) {
-              link.dataset.active = String(decodeURIComponent((link.getAttribute("href") || "").slice(1)) === active.id);
-            });
-          };
-          var observer = new IntersectionObserver(
-            function (entries) {
-              entries.forEach(function (entry) {
-                if (entry.isIntersecting) visible.add(entry.target);
-                else visible.delete(entry.target);
-              });
-              mark();
-            },
-            { rootMargin: "-72px 0px -60% 0px" },
-          );
-          targets.forEach(function (target) {
-            observer.observe(target);
-          });
-        }
-      })();
+    <script>
+      // Bundled once (a cached module, deferred) instead of inlined in every page.
+      import "../lib/page-scripts.ts";
     </script>
   </body>
 </html>

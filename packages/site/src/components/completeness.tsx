@@ -18,15 +18,16 @@ function badgeText(complete: boolean, unresolved: number | undefined): string {
 }
 
 /** Completeness badge; `tooltip` needs hydration (islands), otherwise the help is a native title. */
-export function CompletenessBadge({ completeness, unresolved, tooltip = false, size, className }: { completeness: string | undefined; unresolved?: number; tooltip?: boolean; size?: "sm"; className?: string }) {
+/** `help: false` leaves the explanation out (lists already show the legend). */
+export function CompletenessBadge({ completeness, unresolved, tooltip = false, help: explain = true, size, className }: { completeness: string | undefined; unresolved?: number; tooltip?: boolean; help?: boolean; size?: "sm"; className?: string }) {
   const complete = completeness === "complete";
   const help = complete ? COMPLETENESS_HELP.complete : COMPLETENESS_HELP.partial;
   const badge = (
-    <Badge variant={complete ? "success" : "warning"} {...(size ? { size } : {})} className={cn("cursor-help", className)} {...(tooltip ? {} : { title: help })}>
+    <Badge variant={complete ? "success" : "warning"} {...(size ? { size } : {})} className={cn(explain && "cursor-help", className)} {...(tooltip || !explain ? {} : { title: help })}>
       {badgeText(complete, unresolved)}
     </Badge>
   );
-  if (!tooltip) return badge;
+  if (!tooltip || !explain) return badge;
   return (
     <TooltipProvider delay={150}>
       <Tooltip>

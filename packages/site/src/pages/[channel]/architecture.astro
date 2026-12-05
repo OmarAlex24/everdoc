@@ -1,10 +1,8 @@
 ---
 import Layout from "../../components/Layout.astro";
-import MapFallback from "../../components/MapFallback.astro";
 import ArchitectureMap from "../../islands/ArchitectureMap.tsx";
-import { buildMapView } from "../../lib/graph.js";
+import { channelDataPath, mapSources } from "../../lib/channel-data.js";
 import { channelPaths, ctxFor, routeFor } from "../../lib/page.js";
-import type { MapView } from "../../lib/types.js";
 import { ArchitectureDetails } from "../../views/architecture.tsx";
 import { DocHeader } from "../../views/header.tsx";
 
@@ -14,16 +12,15 @@ export function getStaticPaths() {
 const { channel } = Astro.params as { channel: string };
 const ctx = ctxFor(channel);
 const md = routeFor(`${channel}/architecture`)?.md;
-const views = ["view:system", "view:workspaces", "view:packages"].map((id) => buildMapView(ctx, id)).filter((view): view is MapView => !!view);
+// The map loads each view from its data file; the page itself carries only where they live.
+const sources = mapSources(ctx, ["system", "workspaces", "packages"]);
 ---
 
 <Layout title="Architecture" channel={channel} sub="architecture" {...(md ? { md } : {})} wide>
   <div class="flex flex-col gap-10">
-    <DocHeader ctx={ctx} crumbs={[{ label: "Architecture" }]} title="Architecture" lede={views[0]?.description ?? "Workspaces and the protocol edges between them."} md={md} />
+    <DocHeader ctx={ctx} crumbs={[{ label: "Architecture" }]} title="Architecture" lede={sources[0]?.description ?? "Workspaces and the protocol edges between them."} md={md} />
     <div class="flex flex-col gap-2">
-      <ArchitectureMap client:only="react" views={views} height={640} {...(ctx.headDiff?.base.channel ? { deltaBase: ctx.headDiff.base.channel } : {})}>
-        <MapFallback slot="fallback" height={640} label="Loading map…" />
-      </ArchitectureMap>
+      <ArchitectureMap client:idle sources={sources} edgesUrl={ctx.siteUrl(channelDataPath(channel, "edge-entities"))} height={640} {...(ctx.headDiff?.base.channel ? { deltaBase: ctx.headDiff.base.channel } : {})} />
       <p class="px-1 text-muted-foreground text-xs">Hover a node or edge to spotlight its connections; click an edge to see what it carries, a workspace to open it, a family to list its packages.</p>
     </div>
     <ArchitectureDetails ctx={ctx} />

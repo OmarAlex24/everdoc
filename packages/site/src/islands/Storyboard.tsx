@@ -47,8 +47,9 @@ function useSiteTheme(): Theme {
   return theme;
 }
 
+/** A stage screenshot: the active step loads first (`fetchpriority="high"`); every other image is lazy. */
 function Shot({ image, alt, eager, className }: { image: StoryboardImage; alt: string; eager?: boolean; className?: string }) {
-  return <img src={image.url} alt={alt} {...(image.width ? { width: image.width } : {})} {...(image.height ? { height: image.height } : {})} loading={eager ? "eager" : "lazy"} decoding="async" className={cn("block h-auto max-h-[68vh] w-auto max-w-full rounded-lg border bg-background object-contain shadow-xs/5", className)} />;
+  return <img src={image.url} alt={alt} {...(image.width ? { width: image.width } : {})} {...(image.height ? { height: image.height } : {})} loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : "auto"} decoding="async" className={cn("block h-auto max-h-[68vh] w-auto max-w-full rounded-lg border bg-background object-contain shadow-xs/5", className)} />;
 }
 
 export default function Storyboard({ flow, channelLabel, compare }: StoryboardProps) {
@@ -146,7 +147,7 @@ export default function Storyboard({ flow, channelLabel, compare }: StoryboardPr
                 { label: compare?.channelLabel ?? "", image: pick(other, theme) as StoryboardImage },
               ].map((side) => (
                 <figure key={side.label} className="flex flex-col items-center gap-2">
-                  <Shot image={side.image} alt={`${alt} (${side.label})`} eager className="max-h-[56vh]" />
+                  <Shot image={side.image} alt={`${alt} (${side.label})`} className="max-h-[56vh]" />
                   <figcaption className="text-muted-foreground text-xs">{side.label}</figcaption>
                 </figure>
               ))}
@@ -227,7 +228,7 @@ export default function Storyboard({ flow, channelLabel, compare }: StoryboardPr
               Step {index + 1} of {steps.length} · {activeView === "other" ? compare?.channelLabel : channelLabel} · use ← and → to move between steps
             </DialogDescription>
           </DialogHeader>
-          <DialogPanel className="flex justify-center">{shown ? <img src={shown.url} alt={alt} className="h-auto max-w-full rounded-lg border" /> : null}</DialogPanel>
+          <DialogPanel className="flex justify-center">{shown ? <img src={shown.url} alt={alt} loading="lazy" decoding="async" className="h-auto max-w-full rounded-lg border" /> : null}</DialogPanel>
         </DialogPopup>
       </Dialog>
     </div>

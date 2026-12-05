@@ -2,7 +2,32 @@
  * Client-safe palette search over a prebuilt {@link SearchIndex}: no snapshot imports, so
  * the command palette island stays small.
  */
-import type { SearchItem } from "./types.js";
+import type { PackedSearchIndex, SearchIndex, SearchItem } from "./types.js";
+
+/** The anchor a reference entry gets by default: the slug of `<kind>-<name>` (as the page plan slugs entity IDs). */
+export function defaultSearchAnchor(kind: string, name: string): string {
+  const out = `${kind}-${name}`
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/%3a/g, "-")
+    .replace(/[^a-z0-9_]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return out === "" ? "index" : out;
+}
+
+/** Expands the wire format of the search index ({@link PackedSearchIndex}) into its items; accepts the plain format too. */
+export function unpackSearchIndex(data: PackedSearchIndex | SearchIndex): SearchIndex {
+  if (data.v === 1) return data;
+  const items = data.i.map(([typeKind, name, path, anchor, detail]): SearchItem => {
+    const tk = data.s[typeKind] as string;
+    const t = tk.slice(0, 1) as SearchItem["t"];
+    const k = tk.slice(2);
+    const hash = anchor === 0 ? defaultSearchAnchor(k, name) : typeof anchor === "string" ? anchor : undefined;
+    const d = detail !== undefined ? data.s[detail] : undefined;
+    return { t, k, n: name, h: `${data.s[path]}${hash !== undefined ? `#${hash}` : ""}`, ...(d !== undefined ? { d } : {}) };
+  });
+  return { v: 1, channel: data.channel, base: data.base, items };
+}
 
 /** Kind prefixes understood by the command palette (`rpc thread`, `env port`, ...). */
 export const SEARCH_PREFIXES: Record<string, { label: string; t?: SearchItem["t"]; kinds?: string[] }> = {

@@ -179,7 +179,9 @@ describe("privacy, authenticated everdoc serve, remote MCP, and the Cloudflare w
     expect(filesContaining(site, SECRET_DEFAULT)).toEqual([]);
     expect(filesContaining(data, SECRET_DEFAULT)).toEqual([]);
     expect(readFileSync(join(site, "stable", "reference", "env.md"), "utf8")).toContain("[redacted]");
-    expect(filesContaining(site, "eu-west-3")).toContain("stable/reference/env.html");
+    // The Env Explorer's rows ship in data/env.json (the page carries the outline).
+    expect(filesContaining(site, "eu-west-3")).toContain("stable/data/env.json");
+    expect(readFileSync(join(site, "stable", "reference", "env.html"), "utf8")).toContain('id="env-var-deploy_region"');
   });
 
   it("redacts every default with true and matching names with regexes", async () => {
@@ -199,8 +201,9 @@ describe("privacy, authenticated everdoc serve, remote MCP, and the Cloudflare w
     expect(stable.history?.releases.every((release) => release.url === undefined)).toBe(true);
     expect(filesContaining(site, "github.com/acme/acme")).toEqual([]);
     expect(readFileSync(join(site, "llms.txt"), "utf8")).toContain("static analysis of Acme (no LLM");
-    const env = readFileSync(join(site, "stable", "reference", "env.html"), "utf8");
+    const env = readFileSync(join(site, "stable", "data", "env.json"), "utf8");
     expect(env).toContain("apps/api/src/db.ts");
+    expect(JSON.parse(env)).toMatchObject({ v: 1, linkBase: "" });
     expect(checkSiteLinks(site, "/").problems).toEqual([]);
   });
 
@@ -361,10 +364,15 @@ describe("privacy, authenticated everdoc serve, remote MCP, and the Cloudflare w
     const all = { ...secured, EVERDOC_PROTECT_ALL: "true" };
     expect((await call(page(), all)).status).toBe(401);
     expect((await call(page({ authorization: `Bearer ${SITE_TOKEN}` }), all)).status).toBe(200);
-    // _routes.json sends pages and MCP through the worker; static files skip it except in protect-all builds.
+    // _routes.json sends pages, Markdown, llms.txt, and MCP through the worker; static files skip it except in protect-all builds.
     const routes = JSON.parse(readFileSync(join(site, "_routes.json"), "utf8")) as { include: string[]; exclude: string[] };
     expect(routes.include).toEqual(["/*"]);
-    expect(routes.exclude).toEqual(expect.arrayContaining(["/_astro/*", "/*.json", "/*.md"]));
+    expect(routes.exclude).toEqual(expect.arrayContaining(["/_astro/*", "/*.json", "/assets/*"]));
+    expect(routes.exclude).not.toContain("/*.md");
+    // A noindex site's worker keeps X-Robots-Tag on what it serves.
+    const markdown = await call(new Request("https://atlas.example/stable/reference/env.md"), secured);
+    expect(markdown.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+    expect(markdown.headers.get("x-robots-tag")).toBe("noindex, nofollow");
     const copy = join(root, "protect-all-site");
     finalizeSite({ outDir: copy, dataDir: data, protectAll: true });
     expect(JSON.parse(readFileSync(join(copy, "_routes.json"), "utf8"))).toMatchObject({ include: ["/*"], exclude: [] });

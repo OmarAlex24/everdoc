@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ANALYTICS_ENV, type SiteAnalytics } from "./lib/analytics.js";
 import { brandAsset, isUrl } from "./lib/brand.js";
 import { normalizeBase } from "./lib/context.js";
 import { loadSiteData } from "./lib/data.js";
@@ -19,8 +20,11 @@ import { writeOgCard } from "./node/og.js";
 export { loadSiteData, readSourceFile, type SiteData, type SiteChannel } from "./lib/data.js";
 export { channelContext, docSlug, normalizeBase, comparePair, type ChannelContext } from "./lib/context.js";
 export { planSite, channelRoutes, fileBudget, visualAssetPath, REFERENCE_SECTIONS, type SitePlan, type SiteRoute, type RouteKind, type FileBudget } from "./lib/routes.js";
-export { buildSearchIndex } from "./lib/search.js";
-export { searchItems, parseQuery, SEARCH_PREFIXES } from "./lib/search-query.js";
+export { buildSearchIndex, packSearchIndex } from "./lib/search.js";
+export { searchItems, parseQuery, unpackSearchIndex, defaultSearchAnchor, SEARCH_PREFIXES } from "./lib/search-query.js";
+export { channelData, channelDataFiles, channelDataPath, envRows, edgeDetails, mapViewData, FLOWS_IN_HTML, GRAPH_VIEWS } from "./lib/channel-data.js";
+export { packEnvRows, unpackEnvData, envGrouping, type EnvRow, type EnvData } from "./lib/env-data.js";
+export { packFlowRows, unpackFlowRows, type FlowRow } from "./lib/flow-rows.js";
 export { buildMapView, findView } from "./lib/graph.js";
 export { prefixGroups, groupBy, OTHER_GROUP, type NameGroup, type EntityGroup } from "./lib/grouping.js";
 export { layoutDiagram, visibleSelection, classifyBands, longestPathLayers, placeInOrder, dominantScope, displayLabel, BAND_LABELS, GEOMETRY, type Band, type DiagramLayout, type DiagramBox, type DiagramBundle, type DiagramLane, type DiagramOptions } from "./lib/diagram.js";
@@ -32,6 +36,8 @@ export { PROTOCOLS, PROTOCOL_COLORS, edgeProtocol, entityProtocol, type Protocol
 export { EVERDOC_MARK, markSvg, faviconSvg, brandAsset, brandHref, type BrandAsset } from "./lib/brand.js";
 export { renderOgSvg, writeOgCard, OG_WIDTH, OG_HEIGHT, type OgCardOptions } from "./node/og.js";
 export { prefersMarkdown, markdownCandidates, isPagePath, llmsLinkHeader, MARKDOWN_TYPE } from "./lib/negotiate.js";
+export { analyticsHead, readAnalytics, ANALYTICS_ENV, type SiteAnalytics } from "./lib/analytics.js";
+export { classifyClient, telemetrySurface, telemetryChannel, type TelemetryEvent, type ClientFamily, type TelemetrySurface } from "./lib/telemetry.js";
 
 /** Root of the Astro project (this package). */
 export const SITE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -52,6 +58,8 @@ export interface BuildSiteOptions {
   logo?: string;
   /** Social image (`site.ogImage`): absolute file path or http(s) URL. Defaults to a generated 1200×630 card. */
   ogImage?: string;
+  /** Page analytics providers (`site.analytics`): deferred script tags in every page's `<head>`. */
+  analytics?: SiteAnalytics;
   logLevel?: "debug" | "info" | "warn" | "error" | "silent";
 }
 
@@ -99,6 +107,8 @@ export async function buildSite(options: BuildSiteOptions): Promise<BuildSiteRes
   else delete env["EVERDOC_SITE_URL"];
   if (options.logo) env["EVERDOC_LOGO"] = options.logo;
   else delete env["EVERDOC_LOGO"];
+  if (options.analytics && Object.keys(options.analytics).length > 0) env[ANALYTICS_ENV] = JSON.stringify(options.analytics);
+  else delete env[ANALYTICS_ENV];
   const args = [astro, "build", "--root", SITE_ROOT, "--outDir", staging];
   if (options.logLevel === "silent" || options.logLevel === "error") args.push("--silent");
   // Without a configured social image, render the card from the data (removed after the build).

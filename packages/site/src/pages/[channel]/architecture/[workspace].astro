@@ -34,7 +34,7 @@ const rendered = readme ? await renderDoc(ctx, readmePath, readme) : undefined;
     <BlastRadiusCard ctx={ctx} targets={workspace.id} subject={workspace.name} />
     {
       view && view.nodes.length > 1 ? (
-        <ArchitectureMap client:only="react" views={[view]} height={460} title="Internal map" description={view.description ?? `Modules of ${workspace.name}`} {...(ctx.headDiff?.base.channel ? { deltaBase: ctx.headDiff.base.channel } : {})}>
+        <ArchitectureMap client:only="react" sources={[{ id: view.id, title: view.title, url: "", nodes: view.nodes.length, edges: view.edges.length, data: view }]} height={460} title="Internal map" description={view.description ?? `Modules of ${workspace.name}`} {...(ctx.headDiff?.base.channel ? { deltaBase: ctx.headDiff.base.channel } : {})}>
           <MapFallback slot="fallback" height={460} label="Loading map…" />
         </ArchitectureMap>
       ) : null

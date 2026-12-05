@@ -12,6 +12,7 @@ import { sourceLink } from "../lib/graph.js";
 import type { EntityGroup } from "../lib/grouping.js";
 import { entityProtocol } from "../lib/protocol.js";
 import { REFERENCE_SECTIONS, sectionCounts } from "../lib/routes.js";
+import { envGrouping, type EnvRow } from "../lib/env-data.js";
 import { cn } from "../lib/utils.js";
 
 const BLURBS: Record<string, string> = {
@@ -366,3 +367,39 @@ export function RemovedNote({ names, base }: { names: string[]; base: string | u
   );
 }
 
+
+/**
+ * Server-rendered outline of the environment reference: every prefix group with its counts and the
+ * variables as anchors (`#env-var-...`), in the Env Explorer's default order. It is what crawlers,
+ * readers without JavaScript, and the first paint see; the island swaps in the full table once
+ * `env.json` loads.
+ */
+export function EnvOutline({ rows }: { rows: EnvRow[] }) {
+  const { groupOf, order } = envGrouping(rows, "prefix");
+  const byGroup = new Map<string, EnvRow[]>();
+  for (const row of rows) byGroup.set(groupOf(row), [...(byGroup.get(groupOf(row)) ?? []), row]);
+  return (
+    <div className="divide-y">
+      {order.map((title) => {
+        const members = byGroup.get(title) ?? [];
+        const required = members.filter((row) => row.required).length;
+        const build = members.filter((row) => row.phase !== "runtime").length;
+        const counts = [`${members.length} ${members.length === 1 ? "variable" : "variables"}`, required ? `${required} required` : "", build ? `${build} build-time` : ""].filter(Boolean).join(" · ");
+        return (
+          <section key={title} className="cv-auto px-4 py-3">
+            <h3 className="font-medium font-mono text-[0.8125rem]">
+              {title} <span className="ms-1 font-normal font-sans text-muted-foreground text-xs">{counts}</span>
+            </h3>
+            <p className="env-outline-names">
+              {members.map((row) => (
+                <span key={row.anchor} id={row.anchor}>
+                  {row.name}
+                </span>
+              ))}
+            </p>
+          </section>
+        );
+      })}
+    </div>
+  );
+}

@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describeMcpRequest } from "../src/index.js";
 import { buildInsightfulSnapshot, buildSnapshot } from "../../ir/test/fixture.js";
 import { createDirectoryDataSource, createEverdocMcpServer, createMcpFetchHandler, createRemoteDataSource, type DataSource } from "../src/index.js";
 
@@ -295,5 +296,18 @@ describe("createMcpFetchHandler (stateless Streamable HTTP)", () => {
     const page = await httpClient.readResource({ uri: "docs://stable/index.md" });
     expect((page.contents[0] as { text: string }).text).toContain("# acme/acme architecture");
     await httpClient.close();
+  });
+});
+
+describe("MCP request labels (edge telemetry)", () => {
+  it("keeps only the method and tool name, never arguments", () => {
+    expect(describeMcpRequest({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "me@example.com" } } })).toEqual({ method: "initialize" });
+    expect(describeMcpRequest({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "search", arguments: { query: "secret project" } } })).toEqual({ method: "tools/call:search", tool: "search" });
+    expect(describeMcpRequest({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "get_rules" } })).toEqual({ method: "tools/call:get_rules", tool: "get_rules" });
+    expect(describeMcpRequest([{ jsonrpc: "2.0", method: "notifications/initialized" }, { jsonrpc: "2.0", id: 4, method: "tools/list" }])).toEqual({ method: "notifications/initialized" });
+    expect(describeMcpRequest({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "drop table; <script>" } })).toEqual({ method: "tools/call:other", tool: "other" });
+    expect(describeMcpRequest({ jsonrpc: "2.0", id: 6, method: "x".repeat(200) })).toEqual({ method: "other" });
+    expect(describeMcpRequest({ jsonrpc: "2.0", id: 7, method: "tools/call" })).toEqual({ method: "tools/call" });
+    for (const junk of [null, 42, "tools/list", [], {}, { method: 3 }]) expect(describeMcpRequest(junk)).toEqual({});
   });
 });

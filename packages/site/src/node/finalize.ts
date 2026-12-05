@@ -40,8 +40,13 @@ export interface FinalizeResult {
 
 const WORKER_BASE = "/__EVERDOC_BASE__/";
 const WORKER_DEFAULT_CHANNEL = "__EVERDOC_DEFAULT_CHANNEL__";
-/** Static files the worker never needs to see (pages and the MCP endpoint still go through it). */
-const STATIC_PATTERNS = ["_astro/*", "assets/*", "*.md", "*.txt", "*.json", "*.png", "*.svg", "*.webp", "*.jpg"];
+const WORKER_CHANNELS = "__EVERDOC_CHANNELS__";
+const WORKER_NOINDEX = "__EVERDOC_NOINDEX__";
+/**
+ * Static files the worker never needs to see. Pages, `.md` files, `llms.txt`, and the MCP endpoint
+ * go through it (content negotiation, and the optional edge telemetry of agent traffic).
+ */
+const STATIC_PATTERNS = ["_astro/*", "assets/*", "*.json", "*.png", "*.svg", "*.webp", "*.jpg", "robots.txt"];
 
 function defaultWorkerPath(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), "../../dist/worker.js");
@@ -96,15 +101,16 @@ export function finalizeSite(options: FinalizeOptions, data: SiteData = loadSite
   for (const asset of [brandAsset("logo", options.logo), brandAsset("og", options.ogImage)]) if (asset?.file) copyFileSync(asset.source, join(out, asset.file));
   const workerPath = options.workerPath ?? defaultWorkerPath();
   let worker = false;
+  const noindex = data.channels.some((channel) => channel.snapshot.meta.privacy?.noindex === true);
   if (existsSync(workerPath)) {
-    write("_worker.js", readFileSync(workerPath, "utf8").split(WORKER_BASE).join(base).split(WORKER_DEFAULT_CHANNEL).join(data.channels[0]?.name ?? ""));
+    const script = readFileSync(workerPath, "utf8").split(WORKER_BASE).join(base).split(WORKER_DEFAULT_CHANNEL).join(data.channels[0]?.name ?? "").split(WORKER_CHANNELS).join(data.channels.map((channel) => channel.name).join(",")).split(WORKER_NOINDEX).join(noindex ? "1" : "");
+    write("_worker.js", script);
     const protectAll = options.protectAll ?? process.env["EVERDOC_PROTECT_ALL"] === "true";
     write("_routes.json", `${JSON.stringify({ version: 1, include: [`${base}*`], exclude: protectAll ? [] : STATIC_PATTERNS.map((pattern) => `${base}${pattern}`) }, null, 2)}\n`);
     worker = true;
   } else {
     options.log?.(`everdoc: ${workerPath} not found (build @everdoc/site first); skipping the Cloudflare MCP worker`);
   }
-  const noindex = data.channels.some((channel) => channel.snapshot.meta.privacy?.noindex === true);
   write(
     "_headers",
     [`${base}*`, `  Link: ${llmsLinkHeader(base)}`, ...(noindex ? ["  X-Robots-Tag: noindex, nofollow"] : []), `${base}*.md`, "  Content-Type: text/markdown; charset=utf-8", `${base}llms.txt`, "  Content-Type: text/plain; charset=utf-8", `${base}*/llms-full.txt`, "  Content-Type: text/plain; charset=utf-8", `${base}*.json`, "  Access-Control-Allow-Origin: *", ""].join("\n"),

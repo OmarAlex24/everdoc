@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
+import { unpackSearchIndex } from "@everdoc/site";
 import { resolveStaticFile } from "../src/serve.js";
 
 export interface LinkProblem {
@@ -77,12 +78,12 @@ export function checkSiteLinks(root: string, base: string, options: { siteUrl?: 
     }
     return set;
   };
-  // A flows page opens `#<slug>` from its `flows.json` on load (only some flows are prerendered).
+  // A flows page opens `#<slug>` from its `data/flows.json` on load (only the top-ranked flows are prerendered).
   const slugs = new Map<string, Set<string>>();
   const flowSlugs = (page: string) => {
     let set = slugs.get(page);
     if (!set) {
-      const flows = JSON.parse(readFileSync(page.replace(/\.html$/, ".json"), "utf8")) as Array<{ slug: string }>;
+      const flows = JSON.parse(readFileSync(page.replace(/flows\.html$/, join("data", "flows.json")), "utf8")) as Array<{ slug: string }>;
       set = new Set(flows.map((flow) => flow.slug));
       slugs.set(page, set);
     }
@@ -107,7 +108,9 @@ export function checkSiteLinks(root: string, base: string, options: { siteUrl?: 
     } else if (ext === ".css") {
       for (const match of text.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)) links.push(match[1] as string);
     } else if (ext === ".json" && !/(^|\/)(snapshot|diff|everdoc)\.json$/.test(file)) {
-      const data = JSON.parse(text) as { base?: unknown };
+      const parsed = JSON.parse(text) as { base?: unknown; v?: unknown };
+      // The search index ships packed; check the links it expands to.
+      const data = /(^|\/)search-index\.json$/.test(file) && parsed.v === 2 ? unpackSearchIndex(parsed as Parameters<typeof unpackSearchIndex>[0]) : parsed;
       jsonLinks(data, typeof data.base === "string" ? data.base : "", links);
     }
     const from = new URL(servedPath(base, file), "http://site.invalid");

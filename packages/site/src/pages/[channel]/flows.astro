@@ -2,6 +2,8 @@
 import Layout from "../../components/Layout.astro";
 import { CompletenessLegend } from "../../components/completeness.tsx";
 import FlowExplorer from "../../islands/FlowExplorer.tsx";
+import { channelDataPath, FLOWS_IN_HTML } from "../../lib/channel-data.js";
+import { packFlowRows } from "../../lib/flow-rows.js";
 import { flowList } from "../../lib/flows.js";
 import { channelPaths, ctxFor, routeFor } from "../../lib/page.js";
 import { DocHeader } from "../../views/header.tsx";
@@ -15,6 +17,8 @@ const md = routeFor(`${channel}/flows`)?.md;
 const flows = flowList(ctx);
 const complete = flows.filter((flow) => flow.completeness === "complete").length;
 const pct = flows.length ? Math.round((complete / flows.length) * 100) : 0;
+// The top-ranked flows render in the page; the explorer fetches the full list on the first search, filter, or "Show all".
+const kinds = [...new Set(flows.map((flow) => flow.triggerKind))].sort();
 ---
 
 <Layout title="Flows" channel={channel} sub="flows" {...(md ? { md } : {})} wide>
@@ -27,6 +31,6 @@ const pct = flows.length ? Math.round((complete / flows.length) * 100) : 0;
       md={md}
     />
     <CompletenessLegend complete={complete} total={flows.length} />
-    <FlowExplorer client:load flows={flows} dataUrl={ctx.url("flows.json")} />
+    <FlowExplorer client:load rows={packFlowRows(flows.slice(0, FLOWS_IN_HTML), ctx.url("flows"))} pageBase={ctx.url("flows")} total={flows.length} kinds={kinds} complete={complete} listUrl={ctx.siteUrl(channelDataPath(channel, "flows"))} sequencesUrl={ctx.siteUrl(channelDataPath(channel, "sequences"))} />
   </div>
 </Layout>

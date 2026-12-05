@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { DiffBadge, SourceLink } from "../components/site.js";
 import { Accordion, AccordionItem, AccordionPanel, AccordionTrigger } from "../components/ui/accordion.js";
 import { Badge } from "../components/ui/badge.js";
@@ -7,35 +7,22 @@ import { Frame, FramePanel } from "../components/ui/frame.js";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table.js";
 import { Tabs, TabsList, TabsTab } from "../components/ui/tabs.js";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group.js";
-import { OTHER_GROUP, prefixGroups } from "../lib/grouping.js";
-import type { DiffMark } from "../lib/protocol.js";
+import { envGrouping, unpackEnvData, type EnvData, type EnvRow } from "../lib/env-data.js";
 import { SearchInput } from "./filters.js";
 
-export interface EnvRow {
-  name: string;
-  anchor: string;
-  phase: "runtime" | "build" | "both";
-  via: string;
-  required: boolean;
-  default?: string;
-  secret: boolean;
-  workspace?: string;
-  workspaceHref?: string;
-  /** Owning package family (e.g. `provider-*`) or workspace, for grouping. */
-  owner?: string;
-  description?: string;
-  readers: Array<{ label: string; href?: string; title?: string }>;
-  readerTotal: number;
-  mark?: DiffMark;
-}
+export type { EnvRow } from "../lib/env-data.js";
 
 export interface EnvTableProps {
-  rows: EnvRow[];
+  /** `/<channel>/data/env.json`, fetched once the island hydrates. */
+  dataUrl: string;
+  /** Number of variables (shown before the data arrives). */
+  total: number;
+  /** Server-rendered outline (group headers and every variable as an anchor), shown until the data loads. */
+  children?: ReactNode;
 }
 
 type Mode = "prefix" | "owner" | "flat";
 type Filter = "all" | "required" | "runtime" | "build";
-const NO_OWNER = "Repository";
 
 function EnvRowsTable({ rows, showWorkspace }: { rows: EnvRow[]; showWorkspace: boolean }) {
   return (
@@ -85,7 +72,7 @@ function EnvRowsTable({ rows, showWorkspace }: { rows: EnvRow[]; showWorkspace: 
             <TableCell className="pe-4 align-top">
               <div className="flex flex-col gap-1">
                 {row.readers.map((reader, index) => (
-                  <SourceLink key={`${reader.label}-${index}`} link={reader} className="max-w-56" />
+                  <SourceLink key={`${reader.label}-${index}`} link={{ ...reader, label: reader.label.split("/").slice(-2).join("/") }} className="max-w-56" />
                 ))}
                 {row.readerTotal > row.readers.length ? <span className="text-muted-foreground text-xs">+{row.readerTotal - row.readers.length} more</span> : null}
               </div>
@@ -99,38 +86,44 @@ function EnvRowsTable({ rows, showWorkspace }: { rows: EnvRow[]; showWorkspace: 
 
 /**
  * Environment variables, grouped by shared name prefix (default) or owning workspace/family, or as
- * one flat table; searchable and filterable by required and read phase. Collapsed groups stay in
- * the DOM (`hidden="until-found"`), so find-in-page and `#anchor` links reach every variable.
+ * one flat table; searchable and filterable by required and read phase. The rows load from
+ * `env.json` when the island hydrates; until then the server-rendered outline stands in. Collapsed
+ * groups stay in the DOM (`hidden="until-found"`), so find-in-page and `#anchor` links reach every variable.
  */
-export default function EnvTable({ rows }: EnvTableProps) {
+export default function EnvTable({ dataUrl, total, children }: EnvTableProps) {
+  const [rows, setRows] = useState<EnvRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [mode, setMode] = useState<Mode>("prefix");
   const [open, setOpen] = useState<string[]>([]);
 
+  useEffect(() => {
+    let live = true;
+    fetch(dataUrl)
+      .then((response) => {
+        if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+        return response.json() as Promise<EnvData>;
+      })
+      .then((data) => live && setRows(unpackEnvData(data)))
+      .catch((cause: Error) => live && setError(`Could not load the variables (${cause.message}); the outline below lists them all.`));
+    return () => {
+      live = false;
+    };
+  }, [dataUrl]);
+
+  const all = rows ?? [];
   // Groups are computed over every variable, so filtering never moves a variable to another group.
-  const prefixOf = useMemo(() => {
-    const out = new Map<string, string>();
-    for (const group of prefixGroups(rows.map((row) => row.name))) for (const name of group.names) out.set(name, group.title);
-    return out;
-  }, [rows]);
-  const order = useMemo(() => {
-    const titles = mode === "prefix" ? rows.map((row) => prefixOf.get(row.name) ?? OTHER_GROUP) : rows.map((row) => row.owner ?? NO_OWNER);
-    const sizes = new Map<string, number>();
-    for (const title of titles) sizes.set(title, (sizes.get(title) ?? 0) + 1);
-    const last = mode === "prefix" ? OTHER_GROUP : NO_OWNER;
-    return [...sizes].sort((a, b) => Number(a[0] === last) - Number(b[0] === last) || b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([title]) => title);
-  }, [rows, mode, prefixOf]);
-  const groupOf = useCallback((row: EnvRow) => (mode === "prefix" ? (prefixOf.get(row.name) ?? OTHER_GROUP) : (row.owner ?? NO_OWNER)), [mode, prefixOf]);
+  const { groupOf, order } = useMemo(() => envGrouping(all, mode === "flat" ? "prefix" : mode), [all, mode]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return rows.filter(
+    return all.filter(
       (row) =>
         (filter === "all" || (filter === "required" ? row.required : row.phase === filter || row.phase === "both")) &&
-        (needle === "" || row.name.toLowerCase().includes(needle) || (row.description ?? "").toLowerCase().includes(needle) || row.readers.some((reader) => (reader.title ?? reader.label).toLowerCase().includes(needle))),
+        (needle === "" || row.name.toLowerCase().includes(needle) || (row.description ?? "").toLowerCase().includes(needle) || row.readers.some((reader) => reader.label.toLowerCase().includes(needle))),
     );
-  }, [rows, query, filter]);
+  }, [all, query, filter]);
   const groups = useMemo(() => {
     if (mode === "flat") return [];
     const byTitle = new Map<string, EnvRow[]>();
@@ -142,19 +135,19 @@ export default function EnvTable({ rows }: EnvTableProps) {
   const searching = query.trim() !== "";
   const openValue = searching ? groups.map((group) => group.title) : open;
 
-  // `#VARIABLE` links (search results, other pages) open the group holding the variable.
+  // `#VARIABLE` links (search results, other pages) open the group holding the variable once the rows are in.
+  const reveal = useCallback(() => {
+    const anchor = decodeURIComponent(window.location.hash.slice(1));
+    const row = rows?.find((candidate) => candidate.anchor === anchor);
+    if (!row) return;
+    setOpen((current) => (current.includes(groupOf(row)) ? current : [...current, groupOf(row)]));
+    requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView({ block: "center" })));
+  }, [rows, groupOf]);
   useEffect(() => {
-    const reveal = () => {
-      const anchor = decodeURIComponent(window.location.hash.slice(1));
-      const row = rows.find((candidate) => candidate.anchor === anchor);
-      if (!row) return;
-      setOpen((current) => (current.includes(groupOf(row)) ? current : [...current, groupOf(row)]));
-      requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView({ block: "center" })));
-    };
     reveal();
     window.addEventListener("hashchange", reveal);
     return () => window.removeEventListener("hashchange", reveal);
-  }, [rows, groupOf]);
+  }, [reveal]);
 
   const filters: Array<[Filter, string]> = [
     ["all", "All"],
@@ -173,7 +166,7 @@ export default function EnvTable({ rows }: EnvTableProps) {
             <TabsTab value="flat">Flat</TabsTab>
           </TabsList>
         </Tabs>
-        <SearchInput className="lg:w-64" value={query} onChange={setQuery} placeholder={`Search ${rows.length} variables`} label="Search variables" />
+        <SearchInput className="lg:w-64" value={query} onChange={setQuery} placeholder={`Search ${total} variables`} label="Search variables" />
         <ToggleGroup size="sm" variant="outline" value={[filter]} onValueChange={(value) => value.length > 0 && setFilter(value[0] as Filter)} aria-label="Filter variables">
           {filters.map(([value, label]) => (
             <ToggleGroupItem key={value} value={value} className="px-2.5 text-xs not-data-pressed:text-muted-foreground">
@@ -182,15 +175,20 @@ export default function EnvTable({ rows }: EnvTableProps) {
           ))}
         </ToggleGroup>
         <span className="px-1.5 text-muted-foreground text-xs tabular-nums lg:ms-auto">
-          {mode === "flat" ? `${filtered.length} shown` : `${filtered.length} in ${groups.length} group${groups.length === 1 ? "" : "s"}`}
+          {!rows ? (error ? "Outline" : "Loading…") : mode === "flat" ? `${filtered.length} shown` : `${filtered.length} in ${groups.length} group${groups.length === 1 ? "" : "s"}`}
         </span>
       </div>
       <FramePanel className="p-0">
-        {filtered.length === 0 ? (
+        {!rows ? (
+          <div aria-busy={!error}>
+            {error ? <p className="border-b px-4 py-3 text-muted-foreground text-sm">{error}</p> : null}
+            {children}
+          </div>
+        ) : filtered.length === 0 ? (
           <Empty className="py-10">
             <EmptyHeader>
               <EmptyTitle>No variable matches</EmptyTitle>
-              <EmptyDescription>Clear the search or filter to see all {rows.length} variables.</EmptyDescription>
+              <EmptyDescription>Clear the search or filter to see all {total} variables.</EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : mode === "flat" ? (
@@ -202,7 +200,7 @@ export default function EnvTable({ rows }: EnvTableProps) {
               const build = group.rows.filter((row) => row.phase !== "runtime").length;
               const owners = new Set(group.rows.map((row) => row.workspace).filter(Boolean));
               return (
-                <AccordionItem key={group.title} value={group.title}>
+                <AccordionItem key={group.title} value={group.title} className="cv-auto">
                   <AccordionTrigger className="items-center px-4 py-3 hover:bg-accent/48 hover:no-underline">
                     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                       <span className="font-medium font-mono text-[0.8125rem]">{group.title}</span>

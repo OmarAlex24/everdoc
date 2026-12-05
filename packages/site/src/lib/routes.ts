@@ -1,4 +1,5 @@
 import { REF_ENTITY_KINDS, type RefEntityKind } from "@everdoc/ir";
+import { channelDataFiles, channelDataPath } from "./channel-data.js";
 import { channelContext, comparePair, type ChannelContext } from "./context.js";
 import type { SiteData } from "./data.js";
 
@@ -104,7 +105,7 @@ export interface SitePlan {
   routes: SiteRoute[];
   /** Static data files copied next to the pages (snapshots, diffs, llms.txt, ...). */
   dataFiles: string[];
-  /** JSON generated per channel/compare pair for islands (search index, flows, changes). */
+  /** JSON generated per channel/compare pair for islands (search index, `<channel>/data/*.json`, changes). */
   jsonFiles: string[];
   /** Screenshot assets of visual walkthroughs (`assets/visuals/<channel>/<flow>/<file>`), copied from the visuals directory. */
   assetFiles: string[];
@@ -133,8 +134,8 @@ function computePlan(data: SiteData, base: string): SitePlan {
   for (const { name } of data.channels) {
     routes.push(...channelRoutes(channelContext(data, name, base)));
     dataFiles.push(`${name}/snapshot.json`, `${name}/llms-full.txt`);
-    jsonFiles.push(`${name}/search-index.json`, `${name}/flows.json`);
     const snapshot = data.channels.find((channel) => channel.name === name)?.snapshot;
+    jsonFiles.push(`${name}/search-index.json`, ...(snapshot ? channelDataFiles(snapshot).map((file) => channelDataPath(name, file)) : []));
     for (const flow of snapshot?.visualFlows ?? []) for (const step of flow.steps) for (const image of Object.values(step.images)) if (image) assetFiles.push(visualAssetPath(name, image.path));
   }
   for (const diff of data.diffs) {

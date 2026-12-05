@@ -12,8 +12,11 @@
 @source "../views";
 @source "../pages";
 @source "../lib";
+/* Protocol dots pick their color by name (`bg-p-${protocol}`), which the scanner cannot see. */
+@source inline("bg-p-{rpc,http,ipc,mcp,cli,event,spawn,route,import}");
 @import "@fontsource-variable/inter/wght.css";
 @import "@fontsource-variable/geist-mono/wght.css";
+@import "./components.css";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
@@ -217,6 +220,74 @@
  * Prose: guides and READMEs, following the coss docs typography.
  * ------------------------------------------------------------------------- */
 @layer components {
+  /* Flows explorer rows (40 in the page, hundreds once expanded): one class per part instead of long utility lists. */
+  .flow-row {
+    @apply flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-[color-mix(in_srgb,var(--background),var(--color-black)_2%)] dark:hover:bg-[color-mix(in_srgb,var(--background),var(--color-white)_2%)];
+  }
+  .flow-row-kind {
+    @apply flex shrink-0 sm:w-[5.5rem];
+  }
+  .flow-row-main {
+    @apply flex min-w-0 flex-1 items-center gap-2;
+  }
+  .flow-row-meta {
+    @apply flex shrink-0 items-center gap-2;
+  }
+  .flow-row-status {
+    @apply hidden w-16 justify-end sm:flex;
+  }
+  .protocol-dot {
+    @apply inline-block size-1.5 shrink-0 rounded-full;
+  }
+  .flow-rows > li {
+    @apply scroll-m-20;
+  }
+  .flow-row-arrow {
+    @apply transition-colors group-hover:text-foreground;
+  }
+  /* ChipLink: the inline utilities of an outline, xs button (`buttonVariants`) after tailwind-merge, plus the chip's own. */
+  .chip-link {
+    @apply sm:h-6 sm:text-xs not-dark:bg-clip-padding hover:bg-accent/50 dark:bg-input/32 dark:hover:bg-input/64 h-auto min-h-6 max-w-full font-normal;
+  }
+  /* Outline badge with a protocol dot (KindBadge), the most repeated badge of the reference. */
+  .kind-badge {
+    @apply gap-1.5 font-medium;
+  }
+  .flow-row-title {
+    @apply truncate font-medium text-sm;
+  }
+  .flow-row-text {
+    @apply flex min-w-0 flex-col gap-0.5 text-left;
+  }
+  .flow-row-label {
+    @apply truncate font-mono text-[11px] text-muted-foreground;
+  }
+  .flow-row-hops {
+    @apply hidden w-16 text-right text-muted-foreground text-xs tabular-nums sm:inline;
+  }
+  .flow-row-icon {
+    @apply size-4 shrink-0 text-muted-foreground/64;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  /* Environment outline (the page's HTML before the Env Explorer loads): bare names, styled by their list. */
+  .env-outline-names {
+    @apply mt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-muted-foreground text-xs;
+  }
+  .env-outline-names > span {
+    @apply scroll-m-24;
+  }
+  .env-outline-names > span:target {
+    @apply rounded-sm bg-accent text-foreground;
+  }
+  /* Long reference lists and accordions: off-screen sections skip layout and paint until scrolled near. */
+  .cv-auto {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 48px;
+  }
   .prose {
     @apply text-[0.9375rem] leading-7 text-foreground/88;
     overflow-wrap: break-word;

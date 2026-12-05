@@ -15,7 +15,8 @@ export const protocolColor = (protocol: Protocol): string => `var(--p-${protocol
 
 /** Colored protocol dot, the only place protocol hue appears in chrome. */
 export function ProtocolDot({ protocol, className }: { protocol: Protocol | undefined; className?: string }) {
-  return <span aria-hidden="true" className={cn("inline-block size-1.5 shrink-0 rounded-full", protocol ? "" : "bg-muted-foreground/48", className)} style={protocol ? { background: protocolColor(protocol) } : undefined} />;
+  // `bg-p-<protocol>` classes are generated from the `@source inline(...)` list in global.css.
+  return <span aria-hidden="true" className={cn("protocol-dot", protocol ? `bg-p-${protocol}` : "bg-muted-foreground/48", className)} />;
 }
 
 /** Outline badge with a protocol dot: entity kinds, trigger kinds, protocols. */
@@ -23,7 +24,7 @@ export function KindBadge({ kind, label, protocol, className }: { kind?: string;
   const resolved = protocol ?? (kind ? entityProtocol(kind) : undefined);
   const text = label ?? (kind ? (KIND_BADGES[kind as keyof typeof KIND_BADGES] ?? kind) : resolved ? PROTOCOL_LABELS[resolved] : "");
   return (
-    <Badge variant="outline" className={cn("gap-1.5 font-medium", className)}>
+    <Badge variant="outline" className={cn("kind-badge", className)}>
       <ProtocolDot protocol={resolved} />
       {text}
     </Badge>
@@ -46,7 +47,7 @@ export function DiffBadge({ mark, title, label, className }: { mark: DiffMark; t
 
 /** Monospace link to a file at the snapshot commit. */
 export function SourceLink({ link, className, icon = true }: { link: LinkRef; className?: string; icon?: boolean }) {
-  const classes = cn("inline-flex min-w-0 max-w-full items-center gap-1.5 font-mono text-xs text-muted-foreground", link.href && "transition-colors hover:text-foreground", className);
+  const classes = cn("ui-site", link.href && "transition-colors hover:text-foreground", className);
   const body = (
     <>
       {icon ? <FileCode2Icon aria-hidden="true" className="size-3.5 shrink-0 opacity-72" /> : null}
@@ -101,7 +102,7 @@ export function Ticks({ text }: { text: string }) {
     <>
       {parts.map((part, index) =>
         index % 2 === 1 ? (
-          <code key={index} className="rounded-sm bg-muted px-1 py-px font-mono text-[0.92em] text-foreground">
+          <code key={index} className="ui-site-2">
             {part}
           </code>
         ) : (
@@ -116,7 +117,7 @@ export function Ticks({ text }: { text: string }) {
 export function TextLink({ href, children, className, mono }: { href: string | undefined; children: ReactNode; className?: string; mono?: boolean }) {
   if (!href) return <span className={cn(mono && "font-mono", className)}>{children}</span>;
   return (
-    <a href={href} className={cn("font-medium text-foreground underline decoration-foreground/16 underline-offset-4 transition-colors hover:decoration-foreground/64", mono && "font-mono", className)}>
+    <a href={href} className={cn("ui-site-3 hover:decoration-foreground/64", mono && "font-mono", className)}>
       {children}
     </a>
   );
@@ -132,7 +133,7 @@ export function PageHeader({ crumbs = [], title, lede, mono, meta, actions, chil
   return (
     <header className="flex flex-col gap-3">
       {crumbs.length > 0 ? (
-        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-muted-foreground text-sm">
+        <nav aria-label="Breadcrumb" className="ui-site-4">
           {crumbs.map((crumb, index) => (
             <span key={`${crumb.label}-${index}`} className="inline-flex items-center gap-1">
               {index > 0 ? <ChevronRightIcon aria-hidden="true" className="size-3.5 opacity-64" /> : null}
@@ -149,12 +150,12 @@ export function PageHeader({ crumbs = [], title, lede, mono, meta, actions, chil
       ) : null}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 flex-col gap-2">
-          <h1 className={cn("scroll-m-20 font-bold font-heading text-3xl tracking-tight xl:text-4xl", mono && "break-all font-mono font-semibold text-2xl tracking-normal xl:text-3xl")}>{title}</h1>
+          <h1 className={cn("ui-site-5 xl:text-4xl", mono && "ui-site-6 xl:text-3xl")}>{title}</h1>
           {lede ? <p className="max-w-3xl text-muted-foreground text-pretty sm:text-lg">{lede}</p> : null}
         </div>
         {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
-      {meta ? <div className="flex flex-wrap items-center gap-2 pt-1 text-muted-foreground text-xs">{meta}</div> : null}
+      {meta ? <div className="ui-site-7">{meta}</div> : null}
       {children}
     </header>
   );
@@ -165,7 +166,7 @@ export function SectionHeader({ id, title, description, action, className }: { i
   return (
     <div className={cn("flex flex-wrap items-end justify-between gap-x-4 gap-y-1", className)}>
       <div className="flex min-w-0 flex-col gap-1">
-        <h2 id={id} className="scroll-m-20 font-heading font-semibold text-xl tracking-tight">
+        <h2 id={id} className="ui-site-8">
           {id ? (
             <a href={`#${id}`} className="hover:underline hover:underline-offset-4">
               {title}
@@ -216,7 +217,7 @@ export function StatGrid({ items, className, columns = "sm:grid-cols-3 lg:grid-c
                 {item.label}
               </span>
               <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <span className={cn("font-heading font-semibold text-2xl tabular-nums tracking-tight", item.tone === "error" && "text-destructive-foreground", item.tone === "warning" && "text-warning-foreground", item.tone === "success" && "text-success-foreground")}>{item.value}</span>
+                <span className={cn("ui-site-9", item.tone === "error" && "text-destructive-foreground", item.tone === "warning" && "text-warning-foreground", item.tone === "success" && "text-success-foreground")}>{item.value}</span>
                 {item.added ? (
                   <Badge variant="success" size="sm" className="tabular-nums">
                     +{item.added.toLocaleString("en-US")}
@@ -265,7 +266,8 @@ export function Facts({ items, className }: { items: Array<{ label: string; valu
 
 /** Chip-like outline link (workspace names, groups, members). */
 export function ChipLink({ href, children, mono = true, count }: { href?: string; children: ReactNode; mono?: boolean; count?: number }) {
-  const classes = cn(buttonVariants({ variant: "outline", size: "xs" }), "h-auto min-h-6 max-w-full font-normal", mono && "font-mono");
+  // `.chip-link` holds what tailwind-merge left of the outline/xs button utilities plus the chip's own (one class instead of ~200 characters per chip).
+  const classes = cn(buttonVariants({ variant: "outline", size: "xs" }).split(" ").filter((name) => name.startsWith("ui-")).join(" "), "chip-link", mono && "font-mono");
   const body = (
     <>
       <span className="truncate">{children}</span>

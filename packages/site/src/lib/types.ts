@@ -60,6 +60,31 @@ export interface MapEdge {
   diff?: "added" | "removed";
 }
 
+/** An edge as shipped in a view's data file: the entity and source lists load separately ({@link EdgeDetails}). */
+export type MapEdgeData = Omit<MapEdge, "entities" | "sources">;
+
+/** What an edge carries, from `/<channel>/data/edge-entities.json`. */
+export interface EdgeDetails {
+  entities: EntityRef[];
+  sources: LinkRef[];
+}
+
+/** `/<channel>/data/graph-<view>.json`. */
+export type MapViewData = Omit<MapView, "edges"> & { edges: MapEdgeData[] };
+
+/** Where an architecture map island loads a view from, with counts for its placeholder. */
+export interface MapSource {
+  id: string;
+  title: string;
+  /** Data file of the view (unused when `data` is inline). */
+  url: string;
+  nodes: number;
+  edges: number;
+  description?: string;
+  /** The view itself, edge entities included, for small per-page views (a workspace's modules). */
+  data?: MapView;
+}
+
 export interface MapView {
   id: string;
   title: string;
@@ -173,4 +198,18 @@ export interface SearchIndex {
   /** Prefix of every item `h` (e.g. `/stable/`); items store channel-relative links. */
   base: string;
   items: SearchItem[];
+}
+
+/**
+ * `/<channel>/search-index.json` on the wire: the same items, with repeated strings (type and kind,
+ * page paths, details) in a shared table and anchors that follow the default `<kind>-<name>` slug left out.
+ * Each row is `[type+kind, name, page path, anchor, detail]`: indexes into `s`; the anchor is `0` for the
+ * default slug, a string otherwise, `null` (or absent) when the link has no anchor.
+ */
+export interface PackedSearchIndex {
+  v: 2;
+  channel: string;
+  base: string;
+  s: string[];
+  i: Array<[number, string, number, (0 | string | null)?, number?]>;
 }

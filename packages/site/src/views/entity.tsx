@@ -16,6 +16,7 @@ import { entitySignature } from "../lib/flows.js";
 import { entityProtocol } from "../lib/protocol.js";
 import { shapeRefs } from "../lib/shape.js";
 import type { LinkRef } from "../lib/types.js";
+import { cn } from "../lib/utils.js";
 import { entityWiring } from "../lib/wiring.js";
 
 function shapesOf(entity: RefEntity): Array<{ label: string; shape: TypeShape }> {
@@ -108,7 +109,7 @@ function WiringStep({ index, title, count, children }: { index: number; title: s
 }
 
 /** One reference entry: kind, name, shapes, wiring, diff, and usages. */
-export function EntityCard({ ctx, entity, resolveRefs = true }: { ctx: ChannelContext; entity: RefEntity; resolveRefs?: boolean }) {
+export function EntityCard({ ctx, entity, resolveRefs = true, className }: { ctx: ChannelContext; entity: RefEntity; resolveRefs?: boolean; className?: string }) {
   const anchor = ctx.plan.entities.get(entity.id)?.anchor ?? entity.id;
   const protocol = entityProtocol(entity.kind);
   const change = ctx.changes.get(entity.id);
@@ -123,7 +124,7 @@ export function EntityCard({ ctx, entity, resolveRefs = true }: { ctx: ChannelCo
   const base = ctx.headDiff?.base.channel;
 
   return (
-    <Card id={anchor} className="scroll-m-20 rounded-xl before:rounded-[calc(var(--radius-xl)-1px)]">
+    <Card id={anchor} className={cn("scroll-m-20 rounded-xl before:rounded-[calc(var(--radius-xl)-1px)]", className)}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-5">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <KindBadge kind={entity.kind} />
@@ -389,7 +390,7 @@ export function EntityList({ ctx, groups, resolveRefs = true, collapsible = fals
     return (
       <div className="flex flex-col gap-3">
         {groups.map((group, index) => (
-          <details key={group.title} id={`group-${slug(group.title)}`} className="group/section scroll-m-20 rounded-2xl border bg-card not-dark:bg-clip-padding shadow-xs/5" open={index === 0}>
+          <details key={group.title} id={`group-${slug(group.title)}`} className="group/section cv-auto scroll-m-20 rounded-2xl border bg-card not-dark:bg-clip-padding shadow-xs/5" open={index === 0}>
             <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded-2xl px-4 py-3 transition-colors hover:bg-accent/48 group-open/section:rounded-b-none [&::-webkit-details-marker]:hidden">
               <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-open/section:rotate-90" />
               <span className="font-medium font-mono text-sm">{group.title}</span>
@@ -413,7 +414,7 @@ export function EntityList({ ctx, groups, resolveRefs = true, collapsible = fals
           {groups.length > 1 || group.note ? <SectionHeader id={`group-${slug(group.title)}`} title={<span className="font-mono text-lg">{group.title}</span>} description={group.note ?? `${group.entities.length} entries`} /> : null}
           <div className="flex flex-col gap-3">
             {group.entities.map((entity) => (
-              <EntityCard key={entity.id} ctx={ctx} entity={entity} resolveRefs={resolveRefs} />
+              <EntityCard key={entity.id} ctx={ctx} entity={entity} resolveRefs={resolveRefs} className="cv-auto" />
             ))}
           </div>
         </section>

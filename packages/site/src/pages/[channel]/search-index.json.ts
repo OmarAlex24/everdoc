@@ -1,4 +1,4 @@
-import { buildSearchIndex } from "../../lib/search.js";
+import { buildSearchIndex, packSearchIndex } from "../../lib/search.js";
 import { channelPaths, ctxFor } from "../../lib/page.js";
 
 export function getStaticPaths() {
@@ -6,5 +6,5 @@ export function getStaticPaths() {
 }
 
 export function GET({ params }: { params: { channel: string } }): Response {
-  return new Response(JSON.stringify(buildSearchIndex(ctxFor(params.channel))), { headers: { "content-type": "application/json" } });
+  return new Response(JSON.stringify(packSearchIndex(buildSearchIndex(ctxFor(params.channel)))), { headers: { "content-type": "application/json" } });
 }

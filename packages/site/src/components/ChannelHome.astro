@@ -1,18 +1,18 @@
 ---
 import ArchitectureMap from "../islands/ArchitectureMap.tsx";
+import { channelDataPath, mapSources } from "../lib/channel-data.js";
 import type { ChannelContext } from "../lib/context.js";
-import { buildMapView } from "../lib/graph.js";
 import { HomeBody, HomeHero } from "../views/home.tsx";
 import { InsightLinkCards, StartHereCard } from "../views/insights.tsx";
 import Layout from "./Layout.astro";
-import MapFallback from "./MapFallback.astro";
 
 interface Props {
   ctx: ChannelContext;
   md?: string;
 }
 const { ctx, md } = Astro.props;
-const system = buildMapView(ctx, "view:system");
+// The system map hydrates when it scrolls into view and only then fetches its data.
+const system = mapSources(ctx, ["system"])[0];
 ---
 
 <Layout title={ctx.data.manifest.title} channel={ctx.channel} sub="" {...(md ? { md } : {})} wide>
@@ -28,9 +28,7 @@ const system = buildMapView(ctx, "view:system");
     }
     {
       system ? (
-        <ArchitectureMap client:only="react" views={[system]} height={560} compact title="System architecture" description={system.description ?? "Workspaces and the protocol edges between them."} exploreHref={ctx.url("architecture")} {...(ctx.headDiff?.base.channel ? { deltaBase: ctx.headDiff.base.channel } : {})}>
-          <MapFallback slot="fallback" height={560} label={`Loading system map · ${system.nodes.length} nodes · ${system.edges.length} edges`} />
-        </ArchitectureMap>
+        <ArchitectureMap client:visible sources={[system]} edgesUrl={ctx.siteUrl(channelDataPath(ctx.channel, "edge-entities"))} height={560} compact title="System architecture" description={system.description ?? "Workspaces and the protocol edges between them."} exploreHref={ctx.url("architecture")} {...(ctx.headDiff?.base.channel ? { deltaBase: ctx.headDiff.base.channel } : {})} />
       ) : null
     }
     <HomeBody ctx={ctx} />

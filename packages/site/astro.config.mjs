@@ -15,5 +15,6 @@ export default defineConfig({
   build: { format: "file", inlineStylesheets: "never" },
   integrations: [react(), everdoc()],
   devToolbar: { enabled: false },
-  vite: { plugins: [tailwindcss()] },
+  // Page scripts ship as cached files instead of being inlined in each of the (often thousands of) pages.
+  vite: { plugins: [tailwindcss()], build: { assetsInlineLimit: 0 } },
 });

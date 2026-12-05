@@ -1,9 +1,35 @@
 import { rankFlows } from "@everdoc/llms";
 import type { ChannelContext } from "./context.js";
 import { REFERENCE_SECTIONS } from "./routes.js";
-import type { SearchIndex, SearchItem } from "./types.js";
+import { defaultSearchAnchor } from "./search-query.js";
+import type { PackedSearchIndex, SearchIndex, SearchItem } from "./types.js";
 
-export { parseQuery, searchItems, SEARCH_PREFIXES } from "./search-query.js";
+export { parseQuery, searchItems, unpackSearchIndex, defaultSearchAnchor, SEARCH_PREFIXES } from "./search-query.js";
+
+/** The wire format of a search index (lossless; {@link unpackSearchIndex} restores the items). */
+export function packSearchIndex(index: SearchIndex): PackedSearchIndex {
+  const strings: string[] = [];
+  const ids = new Map<string, number>();
+  const ref = (value: string) => {
+    let id = ids.get(value);
+    if (id === undefined) {
+      id = strings.length;
+      ids.set(value, id);
+      strings.push(value);
+    }
+    return id;
+  };
+  const rows = index.items.map((item): PackedSearchIndex["i"][number] => {
+    const at = item.h.indexOf("#");
+    const path = at < 0 ? item.h : item.h.slice(0, at);
+    const anchor = at < 0 ? null : item.h.slice(at + 1) === defaultSearchAnchor(item.k, item.n) ? 0 : item.h.slice(at + 1);
+    const row: PackedSearchIndex["i"][number] = [ref(`${item.t}:${item.k}`), item.n, ref(path)];
+    if (item.d !== undefined) row.push(anchor, ref(item.d));
+    else if (anchor !== null) row.push(anchor);
+    return row;
+  });
+  return { v: 2, channel: index.channel, base: index.base, s: strings, i: rows };
+}
 
 /** Compact search index of a channel: entities, workspaces, flows, docs, and section pages. */
 export function buildSearchIndex(ctx: ChannelContext): SearchIndex {

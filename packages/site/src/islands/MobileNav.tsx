@@ -1,5 +1,6 @@
 import { MenuIcon } from "lucide-react";
-import SidebarNav, { type NavGroup } from "../components/nav.js";
+import { useMemo } from "react";
+import SidebarNav, { unpackNav } from "../components/nav.js";
 import { Button } from "../components/ui/button.js";
 import { Sheet, SheetDescription, SheetHeader, SheetPanel, SheetPopup, SheetTitle, SheetTrigger } from "../components/ui/sheet.js";
 import ChannelSwitcher, { type ChannelSwitcherProps } from "./ChannelSwitcher.js";
@@ -7,13 +8,15 @@ import ChannelSwitcher, { type ChannelSwitcherProps } from "./ChannelSwitcher.js
 export interface MobileNavProps {
   title: string;
   subtitle: string;
-  groups: NavGroup[];
+  /** The sidebar groups, packed with `packNav`. */
+  nav: string;
   /** The header's channel switcher, repeated in the drawer where the header has no room for it. */
   switcher: ChannelSwitcherProps;
 }
 
 /** The sidebar in a coss Sheet drawer below the `lg` breakpoint. */
-export default function MobileNav({ title, subtitle, groups, switcher }: MobileNavProps) {
+export default function MobileNav({ title, subtitle, nav, switcher }: MobileNavProps) {
+  const groups = useMemo(() => unpackNav(nav), [nav]);
   return (
     <Sheet>
       <SheetTrigger render={<Button variant="ghost" size="icon" className="-ms-1.5 lg:hidden" aria-label="Open navigation" />}>

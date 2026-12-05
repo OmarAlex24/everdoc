@@ -53,11 +53,14 @@ import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group.js";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../components/ui/tooltip.js";
 import { layoutDiagram, visibleSelection, type Band, type DiagramBox, type DiagramBundle, type DiagramLane, type DiagramLayout } from "../lib/diagram.js";
 import { PROTOCOL_LABELS, PROTOCOLS, type Protocol } from "../lib/protocol.js";
-import type { MapEdge, MapNode, MapView } from "../lib/types.js";
+import type { EdgeDetails, MapEdgeData, MapNode, MapSource, MapViewData } from "../lib/types.js";
 import { cn } from "../lib/utils.js";
 
 export interface ArchitectureMapProps {
-  views: MapView[];
+  /** Views to offer (tabs), each loaded from its `graph-<view>.json` when first shown. */
+  sources: MapSource[];
+  /** `edge-entities.json`: what each edge carries, loaded the first time an edge is opened (not needed for inline views). */
+  edgesUrl?: string;
   height?: number;
   /** Overview mode: no minimap, page scroll is not captured. */
   compact?: boolean;
@@ -77,6 +80,21 @@ type BundleData = { bundle: DiagramBundle; state: State; showDelta: boolean; mar
 type BundleEdge = Edge<BundleData, "bundle">;
 
 const FIT = { padding: 0.06, maxZoom: 1 } as const;
+
+/** One request per data file per page, shared by every map island on it. */
+const requests = new Map<string, Promise<unknown>>();
+function loadJson<T>(url: string): Promise<T> {
+  let request = requests.get(url);
+  if (!request) {
+    request = fetch(url).then((response) => {
+      if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+      return response.json();
+    });
+    request.catch(() => requests.delete(url));
+    requests.set(url, request);
+  }
+  return request as Promise<T>;
+}
 
 /** Semantic icon from kind, role, runtime, and band (never from names). */
 function nodeIcon(node: MapNode, band: Band | undefined): ReactNode {
@@ -292,7 +310,8 @@ function ZoomControls() {
 
 type Selection = { type: "bundle" | "node"; id: string } | null;
 
-function EdgeEntities({ edge, labelOf, open }: { edge: MapEdge; labelOf: (id: string) => string; open: boolean }) {
+function EdgeEntities({ edge, details, labelOf, open }: { edge: MapEdgeData; details: EdgeDetails; labelOf: (id: string) => string; open: boolean }) {
+  const { entities, sources } = details;
   return (
     <section className="flex flex-col gap-2">
       <h4 className="flex min-w-0 flex-wrap items-center gap-x-1.5 font-medium text-xs">
@@ -301,9 +320,9 @@ function EdgeEntities({ edge, labelOf, open }: { edge: MapEdge; labelOf: (id: st
         <span className="truncate">{labelOf(edge.to)}</span>
         <span className="text-muted-foreground">· {edge.label ?? (edge.weight > 1 ? `${edge.weight} imports` : edge.kind)}</span>
       </h4>
-      {edge.entities.length > 0 ? (
+      {entities.length > 0 ? (
         <ul className="flex flex-col gap-1.5">
-          {edge.entities.map((entity) => (
+          {entities.map((entity) => (
             <li key={entity.id} className="flex min-w-0 items-center gap-2">
               <KindBadge kind={entity.kind} />
               {entity.href ? (
@@ -317,10 +336,10 @@ function EdgeEntities({ edge, labelOf, open }: { edge: MapEdge; labelOf: (id: st
           ))}
         </ul>
       ) : null}
-      {edge.entityTotal > edge.entities.length && edge.entities.length > 0 ? <p className="text-muted-foreground text-xs">+{edge.entityTotal - edge.entities.length} more</p> : null}
-      {edge.sources.length > 0 ? (
+      {edge.entityTotal > entities.length && entities.length > 0 ? <p className="text-muted-foreground text-xs">+{edge.entityTotal - entities.length} more</p> : null}
+      {sources.length > 0 ? (
         <ul className="flex flex-col gap-1">
-          {edge.sources.slice(0, edge.entities.length > 0 ? 3 : 8).map((source, index) => (
+          {sources.slice(0, entities.length > 0 ? 3 : 8).map((source, index) => (
             <li key={`${source.label}-${index}`} className="min-w-0">
               <SourceLink link={source} />
             </li>
@@ -331,7 +350,9 @@ function EdgeEntities({ edge, labelOf, open }: { edge: MapEdge; labelOf: (id: st
   );
 }
 
-function Inspector({ view, layout, selection, showDelta, onClose }: { view: MapView; layout: DiagramLayout; selection: Selection; showDelta: boolean; onClose: () => void }) {
+const NO_DETAILS: EdgeDetails = { entities: [], sources: [] };
+
+function Inspector({ view, layout, selection, showDelta, details, onClose }: { view: MapViewData; layout: DiagramLayout; selection: Selection; showDelta: boolean; details: Record<string, EdgeDetails> | "loading" | "error"; onClose: () => void }) {
   // Keep the last content while the panel slides out.
   const [shown, setShown] = useState<Selection>(selection);
   useEffect(() => {
@@ -340,7 +361,8 @@ function Inspector({ view, layout, selection, showDelta, onClose }: { view: MapV
   const open = selection !== null;
   const labelOf = (id: string) => view.nodes.find((node) => node.id === id)?.label ?? id;
   const bundle = shown?.type === "bundle" ? layout.bundles.find((candidate) => candidate.id === shown.id) : undefined;
-  const edges = bundle ? bundle.edges.map((id) => view.edges.find((edge) => edge.id === id)).filter((edge): edge is MapEdge => !!edge) : [];
+  const edges = bundle ? bundle.edges.map((id) => view.edges.find((edge) => edge.id === id)).filter((edge): edge is MapEdgeData => !!edge) : [];
+  const detailsOf = (id: string) => (typeof details === "object" ? (details[id] ?? NO_DETAILS) : NO_DETAILS);
   const node = shown?.type === "node" ? view.nodes.find((candidate) => candidate.id === shown.id) : undefined;
   const close = (
     <Button variant="ghost" size="icon-sm" className="-me-1.5 -mt-0.5" aria-label="Close" onClick={onClose} tabIndex={open ? 0 : -1}>
@@ -382,10 +404,12 @@ function Inspector({ view, layout, selection, showDelta, onClose }: { view: MapV
           </header>
           <ScrollArea className="min-h-0 flex-1">
             <div className="flex flex-col gap-5 px-4 py-3.5">
-              {edges.map((edge) => (
-                <EdgeEntities key={edge.id} edge={edge} labelOf={labelOf} open={open} />
-              ))}
-              {edges.every((edge) => edge.entities.length === 0 && edge.sources.length === 0) ? <p className="text-muted-foreground text-sm">No entities or source locations were recorded for this edge.</p> : null}
+              {details === "loading" ? <p className="text-muted-foreground text-sm">Loading what this edge carries…</p> : null}
+              {details === "error" ? <p className="text-muted-foreground text-sm">Could not load the edge details.</p> : null}
+              {typeof details === "object"
+                ? edges.map((edge) => <EdgeEntities key={edge.id} edge={edge} details={detailsOf(edge.id)} labelOf={labelOf} open={open} />)
+                : null}
+              {typeof details === "object" && edges.every((edge) => detailsOf(edge.id).entities.length === 0 && detailsOf(edge.id).sources.length === 0) ? <p className="text-muted-foreground text-sm">No entities or source locations were recorded for this edge.</p> : null}
             </div>
           </ScrollArea>
         </>
@@ -457,7 +481,7 @@ function spotlight(layout: DiagramLayout, focusNode: string | null, focusBundle:
   return { nodes, bundles };
 }
 
-function MapCanvas({ view, views, onView, height, compact, deltaBase, exploreHref, title, description }: { view: MapView; views: MapView[]; onView: (id: string) => void; height: number; compact: boolean; deltaBase?: string; exploreHref?: string; title?: string; description?: string }) {
+function MapCanvas({ view, views, edgesUrl, onView, height, compact, deltaBase, exploreHref, title, description }: { view: MapViewData; views: MapSource[]; edgesUrl: string | undefined; onView: (id: string) => void; height: number; compact: boolean; deltaBase?: string; exploreHref?: string; title?: string; description?: string }) {
   const present = useMemo(() => PROTOCOLS.filter((protocol) => view.edges.some((edge) => edge.protocol === protocol && edge.diff !== "removed")), [view]);
   // Process spawns usually outnumber every other edge; start with them folded when the view has protocol edges of other kinds.
   const [shownProtocols, setShownProtocols] = useState<Protocol[]>(() => present.filter((protocol) => !(protocol === "spawn" && present.some((other) => other !== "spawn" && other !== "import"))));
@@ -561,6 +585,26 @@ function MapCanvas({ view, views, onView, height, compact, deltaBase, exploreHre
 
   const close = useCallback(() => setSelection(null), []);
   const cards = layout.boxes.filter((box) => !box.container).length;
+  // What edges carry is fetched the first time one is opened, never with the map.
+  // An inline view (a workspace's modules) carries its edge entities itself.
+  const inline = useMemo(() => {
+    const edges = view.edges as Array<MapEdgeData & Partial<EdgeDetails>>;
+    return edges.some((edge) => edge.entities) ? Object.fromEntries(edges.map((edge) => [edge.id, { entities: edge.entities ?? [], sources: edge.sources ?? [] }])) : undefined;
+  }, [view]);
+  const [fetched, setDetails] = useState<Record<string, EdgeDetails> | "loading" | "error">(edgesUrl ? "loading" : "error");
+  const details = inline ?? fetched;
+  const wantDetails = selection?.type === "bundle";
+  useEffect(() => {
+    if (!wantDetails || inline || !edgesUrl || fetched !== "loading") return;
+    let live = true;
+    loadJson<Record<string, EdgeDetails>>(edgesUrl).then(
+      (data) => live && setDetails(data),
+      () => live && setDetails("error"),
+    );
+    return () => {
+      live = false;
+    };
+  }, [wantDetails, inline, fetched, edgesUrl]);
 
   return (
     <Frame>
@@ -656,7 +700,7 @@ function MapCanvas({ view, views, onView, height, compact, deltaBase, exploreHre
           ) : null}
           <Readout nodes={cards} edges={layout.bundles.length} {...(layout.scope ? { scope: layout.scope } : {})} />
         </ReactFlow>
-        <Inspector view={view} layout={layout} selection={selection} showDelta={showDelta} onClose={close} />
+        <Inspector view={view} layout={layout} selection={selection} showDelta={showDelta} details={details} onClose={close} />
       </FramePanel>
       {view.ubiquitous.length > 0 || view.reduced > 0 ? (
         <FrameFooter className="flex flex-wrap items-center gap-2 py-2.5 text-muted-foreground text-xs">
@@ -683,14 +727,46 @@ function MapCanvas({ view, views, onView, height, compact, deltaBase, exploreHre
   );
 }
 
-/** Interactive architecture diagram laid out by the semantic diagram engine (`lib/diagram.ts`). */
-export default function ArchitectureMap({ views, height = 560, compact = false, deltaBase, exploreHref, title, description }: ArchitectureMapProps) {
-  const [active, setActive] = useState(views[0]?.id ?? "");
-  const view = views.find((candidate) => candidate.id === active) ?? views[0];
-  if (!view) return <p className="rounded-xl border p-6 text-muted-foreground text-sm">No graph view in this snapshot.</p>;
+/** Placeholder with the map frame's footprint while a view's data loads. */
+function MapPlaceholder({ height, label }: { height: number; label: string }) {
+  return (
+    <div className="relative flex flex-col rounded-2xl bg-muted/72 p-1" aria-busy="true">
+      <div className="h-[3.25rem]" />
+      <div className="flex items-center justify-center rounded-xl border bg-background bg-clip-padding text-muted-foreground text-sm shadow-xs/5" style={{ height }}>
+        <span className="animate-pulse">{label}</span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Interactive architecture diagram laid out by the semantic diagram engine (`lib/diagram.ts`). The
+ * page ships only where each view lives: a view's nodes and edges load when it is first shown, and
+ * the entities an edge carries load when an edge is first opened.
+ */
+export default function ArchitectureMap({ sources, edgesUrl, height = 560, compact = false, deltaBase, exploreHref, title, description }: ArchitectureMapProps) {
+  const [active, setActive] = useState(sources[0]?.id ?? "");
+  const source = sources.find((candidate) => candidate.id === active) ?? sources[0];
+  const [views, setViews] = useState<Record<string, MapViewData>>({});
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!source || source.data || views[source.id]) return;
+    let live = true;
+    setError(null);
+    loadJson<MapViewData>(source.url).then(
+      (view) => live && setViews((current) => ({ ...current, [source.id]: view })),
+      (cause: Error) => live && setError(`Could not load the map (${cause.message}).`),
+    );
+    return () => {
+      live = false;
+    };
+  }, [source, views]);
+  if (!source) return <p className="rounded-xl border p-6 text-muted-foreground text-sm">No graph view in this snapshot.</p>;
+  const view = views[source.id] ?? source.data;
+  if (!view) return <MapPlaceholder height={height} label={error ?? `Loading ${title ? title.toLowerCase() : "map"} · ${source.nodes} nodes · ${source.edges} edges`} />;
   return (
     <ReactFlowProvider key={view.id}>
-      <MapCanvas view={view} views={views} onView={setActive} height={height} compact={compact} {...(deltaBase ? { deltaBase } : {})} {...(exploreHref ? { exploreHref } : {})} {...(title ? { title } : {})} {...(description ? { description } : {})} />
+      <MapCanvas view={view} views={sources} edgesUrl={edgesUrl} onView={setActive} height={height} compact={compact} {...(deltaBase ? { deltaBase } : {})} {...(exploreHref ? { exploreHref } : {})} {...(title ? { title } : {})} {...(description ? { description } : {})} />
     </ReactFlowProvider>
   );
 }

@@ -22,11 +22,11 @@ import {
 } from "../components/ui/command.js";
 import { Kbd, KbdGroup } from "../components/ui/kbd.js";
 import { entityProtocol } from "../lib/protocol.js";
-import { parseQuery, searchItems, SEARCH_PREFIXES } from "../lib/search-query.js";
-import type { SearchIndex, SearchItem } from "../lib/types.js";
+import { parseQuery, searchItems, SEARCH_PREFIXES, unpackSearchIndex } from "../lib/search-query.js";
+import type { PackedSearchIndex, SearchIndex, SearchItem } from "../lib/types.js";
 
 export interface CommandPaletteProps {
-  /** `/{channel}/search-index.json`. */
+  /** `/{channel}/search-index.json`, fetched the first time the palette opens (never on page load). */
   indexUrl: string;
   channelLabel: string;
   /** Other channels (and compare pages) to jump to, at the equivalent page. */
@@ -60,7 +60,7 @@ function badge(item: SearchItem) {
   return <Badge variant="outline">{item.t === "w" ? "Package" : item.t === "d" ? "Guide" : "Page"}</Badge>;
 }
 
-/** ⌘K / Ctrl+K command palette (coss Command) over the channel's prebuilt search index, with kind prefixes. */
+/** ⌘K / Ctrl+K command palette (coss Command) over the channel's prebuilt search index, with kind prefixes. The index loads on first open. */
 export default function CommandPalette({ indexUrl, channelLabel, switches }: CommandPaletteProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -73,7 +73,7 @@ export default function CommandPalette({ indexUrl, channelLabel, switches }: Com
     try {
       const response = await fetch(indexUrl);
       if (!response.ok) throw new Error(`${response.status}`);
-      setIndex((await response.json()) as SearchIndex);
+      setIndex(unpackSearchIndex((await response.json()) as PackedSearchIndex | SearchIndex));
       setError(null);
     } catch (cause) {
       setError(`Search index unavailable (${(cause as Error).message}).`);

@@ -1,0 +1,69 @@
+/**
+ * Page behaviour shared by every page (theme toggle, opening the llms.txt dialog, copy buttons on
+ * code blocks, and the "On this page" highlight), loaded as one cached module instead of being
+ * inlined in each page. The theme is still applied by an inline script in <head>, before paint.
+ */
+const root = document.documentElement;
+
+document.getElementById("everdoc-theme")?.addEventListener("click", () => {
+  const next = root.dataset["theme"] === "dark" ? "light" : "dark";
+  root.dataset["theme"] = next;
+  try {
+    localStorage.setItem("everdoc-theme", next);
+  } catch {
+    // Private mode: the choice lasts for this page only.
+  }
+});
+
+for (const button of document.querySelectorAll("[data-open-llms]")) {
+  button.addEventListener("click", () => window.dispatchEvent(new CustomEvent("everdoc:open-llms")));
+}
+
+// Copy buttons on rendered code blocks.
+const COPY_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+const CHECK_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+for (const block of document.querySelectorAll(".code-block")) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "code-copy";
+  button.setAttribute("aria-label", "Copy code");
+  button.innerHTML = COPY_ICON;
+  button.addEventListener("click", () => {
+    const text = block.querySelector("pre")?.innerText ?? "";
+    const done = () => {
+      button.innerHTML = CHECK_ICON;
+      button.setAttribute("data-copied", "");
+      setTimeout(() => {
+        button.innerHTML = COPY_ICON;
+        button.removeAttribute("data-copied");
+      }, 1400);
+    };
+    navigator.clipboard?.writeText(text).then(done, () => {});
+  });
+  block.appendChild(button);
+}
+
+// "On this page": highlight the section in view.
+const toc = document.getElementById("everdoc-toc");
+if (toc && "IntersectionObserver" in window) {
+  const fragment = (link: Element) => decodeURIComponent((link.getAttribute("href") ?? "").slice(1));
+  const links = [...toc.querySelectorAll<HTMLAnchorElement>("a")];
+  const targets = links.map((link) => (fragment(link) ? document.getElementById(fragment(link)) : null)).filter((target): target is HTMLElement => target !== null);
+  const visible = new Set<Element>();
+  const mark = () => {
+    const active = targets.find((target) => visible.has(target));
+    if (!active) return;
+    for (const link of links) link.dataset["active"] = String(fragment(link) === active.id);
+  };
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) visible.add(entry.target);
+        else visible.delete(entry.target);
+      }
+      mark();
+    },
+    { rootMargin: "-72px 0px -60% 0px" },
+  );
+  for (const target of targets) observer.observe(target);
+}
