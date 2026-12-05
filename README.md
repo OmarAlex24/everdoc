@@ -7,7 +7,12 @@
 
 Groundtruth (`grt`) statically analyzes a repository and regenerates its architecture documentation on every commit, tag, or nightly. No LLM sits in the loop: every box, arrow, flag, and type you see is traced back to a line of source with a permalink.
 
-**See it live:** [**T3 Code Atlas**](https://omaralex24.github.io/t3code-atlas/), a living atlas of [pingdotgg/t3code](https://github.com/pingdotgg/t3code) (`stable` vs `nightly`), generated from a [31-line config](https://github.com/OmarAlex24/t3code-atlas/blob/main/groundtruth.config.ts) and redeployed by a scheduled workflow whenever upstream tags a release.
+**See it live**, with both atlases redeployed by a scheduled workflow whenever upstream changes:
+
+| Showcase | Repository | Stack | Channels | Config |
+| --- | --- | --- | --- | --- |
+| [**T3 Code Atlas**](https://omaralex24.github.io/t3code-atlas/) | [pingdotgg/t3code](https://github.com/pingdotgg/t3code) | TypeScript/Effect monorepo | `stable` vs `nightly` | [34 lines](https://github.com/OmarAlex24/t3code-atlas/blob/main/groundtruth.config.ts) |
+| [**Klav Atlas**](https://omaralex24.github.io/klav-atlas/) | [OmarAlex24/klav](https://github.com/OmarAlex24/klav) | Rust + TypeScript + Swift polyglot monorepo | `stable` vs `main` | [38 lines](https://github.com/OmarAlex24/klav-atlas/blob/main/groundtruth.config.ts) |
 
 ```
 source code ──► extractors ──► facts ──► canonical IR snapshot ──► renderers
