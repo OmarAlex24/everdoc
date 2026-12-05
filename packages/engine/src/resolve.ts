@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { canonicalStringify, hashValue } from "@groundtruth/ir";
 import type { ResolvedChannel, ResolvedConfig } from "@groundtruth/sdk";
 import { commitDate, isGitRepo, localTags, remoteTags, resolveLocalRef, resolveRemoteRef, type RefInfo } from "./git.js";
+import { configureGitAuth } from "./repo.js";
 
 /** Where channel refs are resolved and trees are read from. */
 export type RepoSource =
@@ -71,6 +72,7 @@ export interface ResolveOptions {
   channels?: readonly string[];
   /** Working directory for `git ls-remote`. */
   cwd?: string;
+  log?: (message: string) => void;
 }
 
 /** Resolves every configured channel to an exact commit. */
@@ -78,8 +80,9 @@ export function resolveChannels(config: ResolvedConfig, options: ResolveOptions)
   const { source } = options;
   const cwd = options.cwd ?? process.cwd();
   if (source.kind === "local" && !isGitRepo(source.path)) {
-    throw new ChannelResolutionError(`--local-repo ${source.path} is not a git repository`);
+    throw new ChannelResolutionError(`${source.path} is not a git repository (--local-repo or repo.local)`);
   }
+  if (source.kind === "remote") configureGitAuth({ url: source.url, ...(config.repo.tokenEnv ? { tokenEnv: config.repo.tokenEnv } : {}) }, { cwd, ...(options.log ? { log: options.log } : {}) });
   const wanted = options.channels && options.channels.length > 0 ? new Set(options.channels) : undefined;
   const channels = config.channels.length > 0
     ? config.channels

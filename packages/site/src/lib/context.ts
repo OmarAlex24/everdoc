@@ -1,4 +1,4 @@
-import type { ChannelSummaries, DocPage, EntityChange, GraphEdge, GraphNode, Id, RefEntity, Snapshot, SnapshotDiff, SourceRef, Workspace } from "@groundtruth/ir";
+import { repoWebUrl, type ChannelSummaries, type DocPage, type EntityChange, type GraphEdge, type GraphNode, type Id, type RefEntity, type Snapshot, type SnapshotDiff, type SourceRef, type Workspace } from "@groundtruth/ir";
 import { comparePagePath, permalink, planPages, renderMarkdownPages, slug, type PagePlan } from "@groundtruth/llms";
 import type { SiteData } from "./data.js";
 
@@ -57,6 +57,10 @@ export interface ChannelContext {
   flowHref(id: Id): string;
   docHref(id: Id): string | undefined;
   permalink(source: SourceRef | undefined): string | undefined;
+  /** Browsable repository URL for commit/PR/tree links; undefined when links are stripped or unknown. */
+  repoUrl?: string;
+  /** `<repo>/tree/<commit>` of this channel, when {@link repoUrl} is known. */
+  treeUrl?: string;
   shortName(workspaceId: Id | undefined): string | undefined;
   /** The Markdown mirror of this channel (channel-relative `.md` path → content), rendered once. */
   markdown(): Record<string, string>;
@@ -128,6 +132,7 @@ export function channelContext(data: SiteData, channel: string, base = "/"): Cha
       return name ? url(`guides/${name}`) : undefined;
     },
     permalink: (source) => permalink(snapshot, source),
+    ...(repoWebUrl(snapshot.meta) ? { repoUrl: repoWebUrl(snapshot.meta) as string, treeUrl: `${repoWebUrl(snapshot.meta)}/tree/${snapshot.meta.commit}` } : {}),
     shortName: (id) => {
       const workspace = id ? workspaces.get(id) : undefined;
       return workspace ? workspace.name.replace(/^@[^/]+\//, "") : undefined;

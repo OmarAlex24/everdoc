@@ -2,26 +2,108 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 
 /**
+ * Git config injected through the environment (`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/
+ * `GIT_CONFIG_VALUE_n`, the environment form of `git -c`): never written to any `.git/config`,
+ * and never on a command line, where other users of the machine could read it with `ps`.
+ */
+const injectedConfig: Array<[key: string, value: string]> = [];
+/** Strings scrubbed from every git error message (tokens and their encoded forms). */
+const secrets = new Set<string>();
+
+/**
  * Environment for every git invocation: never take optional locks (so reads
  * never refresh the index of a source repository), never prompt, and ignore
- * user/system config that could change output formats.
+ * system config that could change output formats.
  */
-const GIT_ENV: NodeJS.ProcessEnv = {
-  ...process.env,
-  GIT_OPTIONAL_LOCKS: "0",
-  GIT_TERMINAL_PROMPT: "0",
-  GIT_CONFIG_NOSYSTEM: "1",
-  LC_ALL: "C",
-};
+function buildGitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", LC_ALL: "C" };
+  if (injectedConfig.length > 0) {
+    // Keep entries the caller's environment already injects; ours follow them.
+    const inherited = Number(process.env["GIT_CONFIG_COUNT"]) || 0;
+    injectedConfig.forEach(([key, value], index) => {
+      env[`GIT_CONFIG_KEY_${inherited + index}`] = key;
+      env[`GIT_CONFIG_VALUE_${inherited + index}`] = value;
+    });
+    env["GIT_CONFIG_COUNT"] = String(inherited + injectedConfig.length);
+  }
+  return env;
+}
+
+let GIT_ENV = buildGitEnv();
+
+/** The environment git runs with (including injected credentials), for callers that spawn git themselves. */
+export function gitEnv(): NodeJS.ProcessEnv {
+  return GIT_ENV;
+}
+
+const LOOPBACK = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+
+/**
+ * Sends `token` as an HTTP `Authorization` header on git requests to the host of `url` (and only
+ * that host), via `http.<scheme>://<host>/.extraheader`. The remote URL is never rewritten and the
+ * header is never written to disk. Tokens are refused over plain HTTP except to loopback hosts.
+ * Returns the URL prefix the header is scoped to.
+ */
+export function registerGitToken(url: string, token: string): string {
+  const parsed = new URL(url);
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && LOOPBACK.test(parsed.hostname))) {
+    throw new Error(`Refusing to send a git token over ${parsed.protocol.replace(/:$/, "")} to ${parsed.host}; use an https:// remote`);
+  }
+  const value = token.trim();
+  if (value === "") throw new Error("Empty git token");
+  const scope = `${parsed.protocol}//${parsed.host}/`;
+  // GitHub accepts any user name with a token, GitLab wants `oauth2`, Bitbucket `x-token-auth`;
+  // a `user:secret` value is used as is.
+  const user = value.includes(":") ? "" : /gitlab/i.test(parsed.hostname) ? "oauth2:" : /bitbucket/i.test(parsed.hostname) ? "x-token-auth:" : "x-access-token:";
+  const basic = Buffer.from(`${user}${value}`).toString("base64");
+  secrets.add(value);
+  secrets.add(basic);
+  for (const part of value.split(":")) if (part.length >= 8) secrets.add(part);
+  const key = `http.${scope}.extraheader`;
+  const existing = injectedConfig.findIndex(([name]) => name === key);
+  if (existing >= 0) injectedConfig.splice(existing, 1);
+  injectedConfig.push([key, `Authorization: Basic ${basic}`]);
+  GIT_ENV = buildGitEnv();
+  return scope;
+}
+
+/** Forgets every registered git token (tests and long-lived processes). */
+export function clearGitTokens(): void {
+  injectedConfig.length = 0;
+  secrets.clear();
+  GIT_ENV = buildGitEnv();
+}
+
+/**
+ * Scrubs credentials from text bound for logs or error messages: registered tokens (raw and
+ * base64), `Authorization` header values, and `user:password@` in URLs.
+ */
+export function redactSecrets(text: string): string {
+  let out = text;
+  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) out = out.split(secret).join("***");
+  return out
+    .replace(/(authorization:\s*)(basic|bearer|token)\s+[^\s"']+/gi, "$1$2 ***")
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1***@");
+}
+
+const AUTH_FAILURE = /Authentication failed|could not read (?:Username|Password)|terminal prompts disabled|HTTP Basic: Access denied|The requested URL returned error: 40[13]|Invalid username or password|Repository not found|Permission denied \(publickey/i;
 
 export class GitError extends Error {
-  constructor(
-    readonly args: readonly string[],
-    readonly stderr: string,
-    readonly status: number | null,
-  ) {
-    super(`git ${args.join(" ")} failed (${status ?? "signal"}): ${stderr.trim().split("\n").slice(-3).join(" | ")}`);
+  readonly args: readonly string[];
+  readonly stderr: string;
+  readonly status: number | null;
+
+  constructor(args: readonly string[], stderr: string, status: number | null) {
+    const safeArgs = args.map(redactSecrets);
+    const safeStderr = redactSecrets(stderr);
+    const hint = AUTH_FAILURE.test(safeStderr)
+      ? " (private repository? set repo.tokenEnv in the config, or GROUNDTRUTH_GIT_TOKEN, to the name of a variable holding an access token; SSH remotes use your SSH agent)"
+      : "";
+    super(`git ${safeArgs.join(" ")} failed (${status ?? "signal"}): ${safeStderr.trim().split("\n").slice(-3).join(" | ")}${hint}`);
     this.name = "GitError";
+    this.args = safeArgs;
+    this.stderr = safeStderr;
+    this.status = status;
   }
 }
 

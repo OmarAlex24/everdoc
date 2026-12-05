@@ -1,11 +1,43 @@
+import { remoteWebUrl } from "@groundtruth/ir";
 import { checkExtractor, type Extractor } from "./extractor.js";
 
-/** Repository to analyze. */
+/** Repository to analyze: a remote to fetch, a local clone to read, or both. */
 export interface RepoConfig {
-  /** HTTPS URL of the repository, e.g. `https://github.com/pingdotgg/t3code`. */
-  url: string;
-  /** Display name. Defaults to `owner/repo` derived from `url`. */
+  /**
+   * Git remote: an HTTPS URL (`https://github.com/pingdotgg/t3code`), an SSH remote
+   * (`git@github.com:org/repo.git`, `ssh://git@host/org/repo.git`), or GitHub `owner/repo` shorthand.
+   */
+  url?: string;
+  /**
+   * Local clone to read instead of fetching (`"."` = the repository holding the config). Relative
+   * paths resolve against the config file. Refs and blobs are read; the clone is never modified.
+   */
+  local?: string;
+  /** Browsable HTTPS URL for permalinks (GitHub Enterprise, self-hosted GitLab). Derived from `url` by default. */
+  webUrl?: string;
+  /**
+   * Environment variable holding an access token for a private HTTPS remote. Sent as an
+   * `Authorization` header for that host only, never written to disk or logs. Without it,
+   * `GROUNDTRUTH_GIT_TOKEN`, `GITHUB_TOKEN` (GitHub hosts), or `GITLAB_TOKEN` (GitLab hosts) is
+   * used when an anonymous fetch is refused.
+   */
+  tokenEnv?: string;
+  /** Display name. Defaults to `owner/repo` derived from the URL (or the clone's directory name). */
   name?: string;
+}
+
+/** What may be published from a private repository. Every setting is off by default. */
+export interface PrivacyConfig {
+  /** Omit external repo source permalinks from site, llms.txt, and snapshots. */
+  stripSourceLinks?: boolean;
+  /**
+   * Redact env var default values. `true` redacts all; `"secrets"` redacts likely secrets
+   * (KEY|SECRET|TOKEN|PASSWORD|PASS|PRIVATE|CREDENTIAL|DSN|WEBHOOK|AUTH, or vars read as secrets);
+   * string[] matches custom regexes against the variable name.
+   */
+  redactEnvDefaults?: boolean | "secrets" | string[];
+  /** Emit noindex meta tags and Disallow-all robots.txt in dist/. */
+  noindex?: boolean;
 }
 
 /** Generated site settings. */
@@ -118,7 +150,11 @@ export interface LlmConfig {
 
 /** The `groundtruth.config.ts` schema. */
 export interface GroundtruthConfig {
-  repo: RepoConfig;
+  /**
+   * The repository: `"owner/repo"` (GitHub), a remote URL (HTTPS or SSH), a local path (`"."` for
+   * the repository holding this config; relative paths start with `.` or `/`), or a {@link RepoConfig}.
+   */
+  repo: string | RepoConfig;
   site?: SiteConfig;
   /** Named channels, e.g. `{ stable: { tag: /^v\d+\.\d+\.\d+$/ }, nightly: { branch: "main" } }`. */
   channels?: Record<string, ChannelConfig>;
@@ -133,6 +169,53 @@ export interface GroundtruthConfig {
   flows?: FlowsConfig;
   extractors?: ExtractorsConfig;
   llm?: LlmConfig;
+  privacy?: PrivacyConfig;
+}
+
+/** {@link RepoConfig} with defaults applied. */
+export interface ResolvedRepoConfig {
+  /**
+   * Remote to fetch, without credentials. For a local clone it is the clone's `origin` remote once
+   * the engine has read it (empty when there is none).
+   */
+  url: string;
+  name: string;
+  /** Browsable HTTPS URL, only when it differs from `url` (SSH remotes, overrides, local clones). */
+  webUrl?: string;
+  /** Local clone to read instead of fetching `url` (absolute once loaded by the engine). */
+  local?: string;
+  tokenEnv?: string;
+}
+
+/** {@link PrivacyConfig} with string patterns compiled. */
+export interface ResolvedPrivacy {
+  stripSourceLinks: boolean;
+  redactEnvDefaults: false | "all" | "secrets" | RegExp[];
+  noindex: boolean;
+}
+
+/** Variable names `redactEnvDefaults: "secrets"` treats as secrets. */
+export const SECRET_ENV_NAME = /KEY|SECRET|TOKEN|PASSWORD|PASS|PRIVATE|CREDENTIAL|DSN|WEBHOOK|AUTH/i;
+
+/** True when the default value of env var `name` must be redacted under `privacy`. */
+export function shouldRedactEnvDefault(privacy: ResolvedPrivacy | undefined, name: string, secret = false): boolean {
+  const mode = privacy?.redactEnvDefaults ?? false;
+  if (mode === false) return false;
+  if (mode === "all") return true;
+  if (mode === "secrets") return secret || SECRET_ENV_NAME.test(name);
+  return mode.some((pattern) => pattern.test(name));
+}
+
+/** Browsable HTTPS URL of a resolved repository, or `undefined` when there is none. */
+export function resolvedRepoWebUrl(repo: ResolvedRepoConfig): string | undefined {
+  return repo.webUrl ?? remoteWebUrl(repo.url);
+}
+
+const GITHUB_SHORTHAND = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/;
+
+/** True for a local path spec: `.`, `..`, or a path starting with `./`, `../`, `/`, `~`, or `file://`. */
+function isLocalSpec(value: string): boolean {
+  return /^(?:\.{1,2}(?:[\\/]|$)|[\\/~]|[A-Za-z]:[\\/]|file:\/\/)/.test(value);
 }
 
 export type ResolvedChannel =
@@ -142,7 +225,7 @@ export type ResolvedChannel =
 
 /** A config with every default applied and every cross-reference checked. */
 export interface ResolvedConfig {
-  repo: Required<RepoConfig>;
+  repo: ResolvedRepoConfig;
   site: { title: string; description?: string; baseUrl?: string; outDir: string };
   /** Sorted by name. */
   channels: ResolvedChannel[];
@@ -156,6 +239,8 @@ export interface ResolvedConfig {
   flows: { pin: string[]; maxKeyFlows: number };
   extractors: { enable: string[]; disable: string[]; custom: Extractor[] };
   llm: LlmConfig;
+  /** Present only when the config has a `privacy` block. */
+  privacy?: ResolvedPrivacy;
 }
 
 export const DEFAULT_EXCLUDE: readonly string[] = [
@@ -204,16 +289,48 @@ export function resolveConfig(config: GroundtruthConfig): ResolvedConfig {
   const issue = (path: string, message: string) => issues.push({ path, message });
 
   // repo
-  const repoUrl = typeof config.repo?.url === "string" ? config.repo.url.trim().replace(/\/+$/, "").replace(/\.git$/, "") : "";
+  const spec: RepoConfig = typeof config.repo === "string" ? (isLocalSpec(config.repo.trim()) ? { local: config.repo.trim() } : { url: config.repo }) : (config.repo ?? {});
+  let repoUrl = "";
   let derivedName = "";
-  try {
-    const url = new URL(repoUrl);
-    if (url.protocol !== "https:" && url.protocol !== "http:") issue("repo.url", "must be an http(s) URL");
-    derivedName = url.pathname.replace(/^\/+/, "");
-    if (derivedName === "") issue("repo.url", "must include the repository path");
-  } catch {
-    issue("repo.url", `must be a valid URL, received ${JSON.stringify(config.repo?.url)}`);
+  let webUrl: string | undefined;
+  if (spec.url !== undefined || spec.local === undefined) {
+    const raw = typeof spec.url === "string" ? spec.url.trim() : "";
+    if (GITHUB_SHORTHAND.test(raw)) {
+      repoUrl = `https://github.com/${raw.replace(/\.git$/, "")}`;
+      derivedName = raw.replace(/\.git$/, "");
+    } else if (/^https?:\/\//i.test(raw) || !/^(?:[a-z][a-z0-9+.-]*:\/\/|[^@/:\s]+@[^:/\s]+:)/i.test(raw)) {
+      repoUrl = raw.replace(/\/+$/, "").replace(/\.git$/, "");
+      try {
+        const url = new URL(repoUrl);
+        if (url.protocol !== "https:" && url.protocol !== "http:") issue("repo.url", "must be an http(s) URL");
+        if (url.username || url.password) {
+          issue("repo.url", "must not embed credentials; set repo.tokenEnv to the name of an environment variable holding the token");
+        }
+        derivedName = url.pathname.replace(/^\/+/, "");
+        if (derivedName === "") issue("repo.url", "must include the repository path");
+      } catch {
+        issue("repo.url", `must be a valid URL, received ${JSON.stringify(spec.url)}`);
+      }
+    } else {
+      // SSH remote (`git@host:org/repo.git`, `ssh://git@host/org/repo.git`): fetched as is.
+      repoUrl = raw.replace(/\/+$/, "");
+      const web = remoteWebUrl(repoUrl);
+      if (!web || !/^(?:ssh|git|git\+ssh|ssh\+git):\/\/|^[^@/:\s]+@[^:/\s]+:/i.test(repoUrl)) {
+        issue("repo.url", "must be an http(s) URL");
+      } else {
+        webUrl = web;
+        derivedName = new URL(web).pathname.replace(/^\/+/, "");
+      }
+    }
   }
+  if (spec.local !== undefined && (typeof spec.local !== "string" || spec.local.trim() === "")) issue("repo.local", "must be a non-empty path");
+  if (spec.webUrl !== undefined) {
+    if (!/^https?:\/\/[^/]+\/.+/.test(spec.webUrl)) issue("repo.webUrl", "must be an http(s) URL with the repository path");
+    else webUrl = spec.webUrl.trim().replace(/\/+$/, "").replace(/\.git$/, "");
+  }
+  if (spec.tokenEnv !== undefined && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(spec.tokenEnv)) issue("repo.tokenEnv", "must be an environment variable name");
+  if (webUrl !== undefined && webUrl === repoUrl) webUrl = undefined;
+  if (!derivedName && webUrl) derivedName = new URL(webUrl).pathname.replace(/^\/+/, "");
 
   // channels
   const channels: ResolvedChannel[] = [];
@@ -296,12 +413,39 @@ export function resolveConfig(config: GroundtruthConfig): ResolvedConfig {
   const maxTokens = llm.budget?.maxTokensPerRun;
   if (maxTokens !== undefined && (!Number.isFinite(maxTokens) || maxTokens < 0)) issue("llm.budget.maxTokensPerRun", "must be a non-negative number");
 
+  // privacy
+  let privacy: ResolvedPrivacy | undefined;
+  if (config.privacy !== undefined) {
+    const redact = config.privacy.redactEnvDefaults ?? false;
+    let redactEnvDefaults: ResolvedPrivacy["redactEnvDefaults"] = false;
+    if (redact === true) redactEnvDefaults = "all";
+    else if (redact === "secrets") redactEnvDefaults = "secrets";
+    else if (Array.isArray(redact)) {
+      redactEnvDefaults = [];
+      redact.forEach((source, index) => {
+        try {
+          (redactEnvDefaults as RegExp[]).push(new RegExp(source, "i"));
+        } catch (error) {
+          issue(`privacy.redactEnvDefaults[${index}]`, `invalid regular expression: ${(error as Error).message}`);
+        }
+      });
+    } else if (redact !== false) issue("privacy.redactEnvDefaults", 'must be true, false, "secrets", or an array of regular expressions');
+    privacy = { stripSourceLinks: config.privacy.stripSourceLinks === true, redactEnvDefaults, noindex: config.privacy.noindex === true };
+  }
+
   if (issues.length > 0) throw new ConfigError(issues);
 
+  const name = spec.name ?? derivedName;
   return {
-    repo: { url: repoUrl, name: config.repo.name ?? derivedName },
+    repo: {
+      url: repoUrl,
+      name,
+      ...(webUrl !== undefined ? { webUrl } : {}),
+      ...(spec.local !== undefined ? { local: spec.local.trim() } : {}),
+      ...(spec.tokenEnv !== undefined ? { tokenEnv: spec.tokenEnv } : {}),
+    },
     site: {
-      title: config.site?.title ?? config.repo.name ?? derivedName,
+      title: config.site?.title ?? name,
       ...(config.site?.description ? { description: config.site.description } : {}),
       ...(config.site?.baseUrl ? { baseUrl: config.site.baseUrl.replace(/\/+$/, "") } : {}),
       outDir: config.site?.outDir ?? "dist",
@@ -320,5 +464,6 @@ export function resolveConfig(config: GroundtruthConfig): ResolvedConfig {
     flows: { pin: [...(config.flows?.pin ?? [])], maxKeyFlows },
     extractors: { enable, disable, custom: [...custom] },
     llm,
+    ...(privacy ? { privacy } : {}),
   };
 }

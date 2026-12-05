@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { canonicalStringify, type Snapshot } from "@groundtruth/ir";
-import type { Extractor } from "@groundtruth/sdk";
+import type { Extractor, ResolvedRepoConfig } from "@groundtruth/sdk";
 import { loadConfig } from "./config-loader.js";
 import { extractChannel, selectExtractors, type ExtractStats } from "./extract.js";
 import { resolveChannels, writeRefsLock, type RefsLock, type RepoSource } from "./resolve.js";
@@ -31,17 +31,21 @@ export interface RunExtractResult {
   channels: Array<{ channel: string; snapshotPath: string; snapshot: Snapshot; stats: ExtractStats; durationMs: number }>;
 }
 
-export function repoSource(configRepoUrl: string, localRepo: string | undefined): RepoSource {
-  return localRepo ? { kind: "local", path: resolve(localRepo) } : { kind: "remote", url: configRepoUrl };
+/** Where to read the repository: `--local-repo`, else the config's local clone (`repo.local`), else its remote. */
+export function repoSource(repo: Pick<ResolvedRepoConfig, "url" | "local">, localRepo?: string): RepoSource {
+  if (localRepo) return { kind: "local", path: resolve(localRepo) };
+  if (repo.local !== undefined) return { kind: "local", path: resolve(repo.local) };
+  if (repo.url === "") throw new Error("The config names no repository: set repo to a URL, \"owner/repo\", or a local path");
+  return { kind: "remote", url: repo.url };
 }
 
 /** Loads the config, resolves channels, and extracts one snapshot per channel. */
 export async function runExtract(options: RunExtractOptions): Promise<RunExtractResult> {
   const { config } = await loadConfig(options.configPath);
-  const source = repoSource(config.repo.url, options.localRepo);
+  const source = repoSource(config.repo, options.localRepo);
   const workDir = resolve(options.workDir ?? ".gt");
   mkdirSync(workDir, { recursive: true });
-  const lock = resolveChannels(config, { source, ...(options.channels ? { channels: options.channels } : {}), cwd: workDir });
+  const lock = resolveChannels(config, { source, ...(options.channels ? { channels: options.channels } : {}), cwd: workDir, ...(options.log ? { log: options.log } : {}) });
   const out = resolve(options.out);
   mkdirSync(out, { recursive: true });
   writeRefsLock(join(out, "refs.lock.json"), lock);

@@ -17,7 +17,7 @@ const diff = site.diffs.find((candidate) => comparePair(candidate) === pair);
 if (!diff) throw new Error(`Unknown compare pair ${pair}`);
 const head = channelContext(site, diff.head.channel as string, base());
 const baseCtx = channelContext(site, diff.base.channel as string, base());
-const repo = head.snapshot.meta.repo.url;
+const repo = head.repoUrl;
 const changes = compactChanges(site, diff, base());
 const initial = changes.filter((change) => change.severity === "breaking");
 const kinds = REF_ENTITY_KINDS.map((kind) => ({ kind, label: refEntityKindLabel(kind, 2), count: diff.entities.filter((change) => change.kind === kind).length })).filter((item) => item.count > 0);
@@ -35,8 +35,8 @@ const notes: ReleaseNote[] = diff.notes.map((note) => ({
     items: section.items.slice(0, MAX_NOTES).map((item) => ({
       text: item.text,
       breaking: item.severity === "breaking",
-      prs: item.prs.slice(0, 3).map((number) => ({ number, href: prUrl(repo, number) })),
-      ...(item.commits[0] ? { commit: { sha: item.commits[0], href: commitUrl(repo, item.commits[0]) } } : {}),
+      prs: item.prs.slice(0, 3).map((number) => ({ number, ...(repo ? { href: prUrl(repo, number) as string } : {}) })),
+      ...(item.commits[0] ? { commit: { sha: item.commits[0], ...(repo ? { href: commitUrl(repo, item.commits[0]) as string } : {}) } } : {}),
     })),
   })),
 }));

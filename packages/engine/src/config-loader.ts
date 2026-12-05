@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveConfig, type GroundtruthConfig, type ResolvedConfig } from "@groundtruth/sdk";
 import { createJiti } from "jiti";
+import { resolveLocalRepo } from "./repo.js";
 
 export const CONFIG_FILE_NAMES = [
   "groundtruth.config.ts",
@@ -46,7 +47,9 @@ export async function loadConfig(path: string): Promise<LoadedConfig> {
   if (!loaded || typeof loaded !== "object") {
     throw new Error(`Config ${absolute} must default-export defineConfig({...})`);
   }
-  return { path: absolute, raw: loaded, config: resolveConfig(loaded) };
+  const explicitName = typeof loaded.repo === "object" && loaded.repo !== null && typeof loaded.repo.name === "string";
+  const config = resolveLocalRepo(resolveConfig(loaded), dirname(absolute), { name: explicitName, title: typeof loaded.site?.title === "string" });
+  return { path: absolute, raw: loaded, config };
 }
 
 function groundtruthAliases(): Record<string, string> {

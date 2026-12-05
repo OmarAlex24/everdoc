@@ -2,7 +2,7 @@ import { isKeyFlow, rankFlows } from "@groundtruth/llms";
 import { ArrowRightIcon, BotIcon, GitCompareArrowsIcon, NetworkIcon, WorkflowIcon } from "lucide-react";
 import { CompletenessBadge } from "../components/completeness.js";
 import { AiSummary } from "../components/summary.js";
-import { DiffBadge, EvidenceLink, KindBadge, MoreLink, ProtocolDot, SectionHeader, StatGrid, Ticks, type StatItem } from "../components/site.js";
+import { DiffBadge, EvidenceLink, KindBadge, MoreLink, ProtocolDot, SectionHeader, StatGrid, Ticks, externalRender, type StatItem } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";
 import { buttonVariants } from "../components/ui/button.js";
 import { Card, CardAction, CardDescription, CardHeader, CardPanel, CardTitle } from "../components/ui/card.js";
@@ -60,7 +60,6 @@ export function HomeHero({ ctx }: { ctx: ChannelContext }) {
     { label: "Guides", value: snapshot.docs.length, href: ctx.url("guides"), added: ctx.headDiff?.docs.added.length ?? 0, removed: ctx.headDiff?.docs.removed.length ?? 0 },
   ];
   if (ctx.headDiff) stats.push({ label: `Breaking since ${otherLabel ?? ctx.headDiff.base.channel}`, value: breaking, href: `${ctx.base}compare/${comparePair(ctx.headDiff)}`, ...(breaking > 0 ? { tone: "error" as const } : {}) });
-  const commitHref = `${meta.repo.url.replace(/\.git$/, "")}/tree/${meta.commit}`;
 
   return (
     <section className="flex flex-col gap-8">
@@ -70,7 +69,7 @@ export function HomeHero({ ctx }: { ctx: ChannelContext }) {
             <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
             {ctx.label} channel
           </Badge>
-          <Badge variant="outline" size="lg" render={<a href={commitHref} target="_blank" rel="noopener" title={meta.commit} />} className="gap-1.5 font-mono text-muted-foreground">
+          <Badge variant="outline" size="lg" render={externalRender(ctx.treeUrl, meta.commit)} className="gap-1.5 font-mono text-muted-foreground">
             {meta.ref ? <span className="text-foreground">{meta.ref}</span> : null}
             {meta.commit.slice(0, 7)}
           </Badge>
@@ -113,7 +112,7 @@ export function HomeBody({ ctx }: { ctx: ChannelContext }) {
   const otherChannel = diff ? (ctx.headDiff ? diff.base.channel : diff.head.channel) : undefined;
   const otherLabel = ctx.data.channels.find((channel) => channel.name === otherChannel)?.label ?? otherChannel;
   const diffTitle = ctx.headDiff ? `Since ${otherLabel}` : ctx.baseDiff ? `Coming in ${otherLabel}` : undefined;
-  const repo = snapshot.meta.repo.url;
+  const repo = ctx.repoUrl;
   const top = diff ? topChanges(diff, 8) : [];
   const keyFlows = rankFlows(snapshot.flows).filter(isKeyFlow).slice(0, 8);
   const flowProtocol = (flowId: string) => {

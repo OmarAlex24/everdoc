@@ -1,5 +1,5 @@
 import type { CommitInfo, GitRangeCommit, History, Id, ReleaseInfo, RefEntity, Workspace } from "@groundtruth/ir";
-import type { ResolvedConfig } from "@groundtruth/sdk";
+import { resolvedRepoWebUrl, type ResolvedConfig } from "@groundtruth/sdk";
 import { spawn } from "node:child_process";
 import { git } from "./git.js";
 import { compareVersions, type ChannelLock } from "./resolve.js";
@@ -64,6 +64,7 @@ export function collectHistory(input: HistoryInput): History {
   const tags = listTagsWithDates(repoDir);
   const cutoff = Date.parse(input.committedAt);
   const releases: ReleaseInfo[] = [];
+  const web = input.config.privacy?.stripSourceLinks ? undefined : resolvedRepoWebUrl(input.config.repo);
   for (const channel of config.channels) {
     if (channel.kind !== "tag") continue;
     const matching = tags
@@ -75,7 +76,7 @@ export function collectHistory(input: HistoryInput): History {
       const previous = matching[index + 1];
       if (previous) release.previousTag = previous.name;
       if (tag.name.includes("-")) release.prerelease = true;
-      if (/^https?:\/\/(www\.)?github\.com\//.test(config.repo.url)) release.url = `${config.repo.url}/releases/tag/${encodeURIComponent(tag.name)}`;
+      if (web && /^https?:\/\/(www\.)?github\.com\//.test(web)) release.url = `${web}/releases/tag/${encodeURIComponent(tag.name)}`;
       releases.push(release);
     });
   }

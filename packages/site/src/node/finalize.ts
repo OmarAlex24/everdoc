@@ -13,12 +13,19 @@ export interface FinalizeOptions {
   base?: string;
   /** Prebundled Cloudflare worker (defaults to this package's `dist/worker.js`). */
   workerPath?: string;
+  /**
+   * Route every request through `_worker.js` (its `GROUNDTRUTH_PROTECT_ALL` bearer check) instead
+   * of only the MCP paths. Defaults to `GROUNDTRUTH_PROTECT_ALL=true` in the build environment.
+   */
+  protectAll?: boolean;
   log?: (message: string) => void;
 }
 
 export interface FinalizeResult {
   dataFiles: number;
   worker: boolean;
+  /** Set when a Disallow-all `robots.txt` was written (`privacy.noindex`). */
+  noindex?: true;
 }
 
 const WORKER_BASE = "/__GROUNDTRUTH_BASE__/";
@@ -31,7 +38,8 @@ function defaultWorkerPath(): string {
  * Completes an Astro build: copies the data files the site and MCP clients read
  * (`groundtruth.json`, `llms.txt`, `<channel>/snapshot.json`, `<channel>/llms-full.txt`,
  * `compare/<pair>/diff.json`; JSON minified), and writes the Cloudflare Pages
- * `_worker.js` + `_routes.json` (live `/mcp`) and `_headers` (Markdown content types).
+ * `_worker.js` + `_routes.json` (live `/mcp`) and `_headers` (Markdown content types), and a
+ * Disallow-all `robots.txt` when a snapshot was extracted with `privacy.noindex`.
  */
 export function finalizeSite(options: FinalizeOptions, data: SiteData = loadSiteData(options.dataDir)): FinalizeResult {
   const out = resolve(options.outDir);
@@ -59,16 +67,20 @@ export function finalizeSite(options: FinalizeOptions, data: SiteData = loadSite
   let worker = false;
   if (existsSync(workerPath)) {
     write("_worker.js", readFileSync(workerPath, "utf8").split(WORKER_BASE).join(base));
-    write("_routes.json", `${JSON.stringify({ version: 1, include: [`${base}mcp`, `${base}*/mcp`], exclude: [] }, null, 2)}\n`);
+    const protectAll = options.protectAll ?? process.env["GROUNDTRUTH_PROTECT_ALL"] === "true";
+    write("_routes.json", `${JSON.stringify({ version: 1, include: protectAll ? [`${base}*`] : [`${base}mcp`, `${base}*/mcp`], exclude: [] }, null, 2)}\n`);
     worker = true;
   } else {
     options.log?.(`groundtruth: ${workerPath} not found (build @groundtruth/site first); skipping the Cloudflare MCP worker`);
   }
+  const noindex = data.channels.some((channel) => channel.snapshot.meta.privacy?.noindex === true);
   write(
     "_headers",
-    [`${base}*.md`, "  Content-Type: text/markdown; charset=utf-8", `${base}llms.txt`, "  Content-Type: text/plain; charset=utf-8", `${base}*/llms-full.txt`, "  Content-Type: text/plain; charset=utf-8", `${base}*.json`, "  Access-Control-Allow-Origin: *", ""].join("\n"),
+    [...(noindex ? [`${base}*`, "  X-Robots-Tag: noindex, nofollow"] : []), `${base}*.md`, "  Content-Type: text/markdown; charset=utf-8", `${base}llms.txt`, "  Content-Type: text/plain; charset=utf-8", `${base}*/llms-full.txt`, "  Content-Type: text/plain; charset=utf-8", `${base}*.json`, "  Access-Control-Allow-Origin: *", ""].join("\n"),
   );
-  return { dataFiles, worker };
+  // robots.txt is only honored at the host root; with a non-root base it is still written for proxies that serve it.
+  if (noindex) write("robots.txt", "User-agent: *\nDisallow: /\n");
+  return { dataFiles, worker, ...(noindex ? { noindex: true as const } : {}) };
 }
 
 /** Fallback content for a data file missing from the data directory (e.g. `grt extract` without `--llms`). */

@@ -63,9 +63,30 @@ export function SourceLink({ link, className, icon = true }: { link: LinkRef; cl
 }
 
 /** Pull request or commit evidence as a small outline badge link. */
-export function EvidenceLink({ href, pr, sha, title }: { href: string; pr?: number; sha: string; title?: string }) {
+/**
+ * A link to the repository host (commit, PR, release) that opens in a new tab, or plain text when
+ * there is no URL (links stripped by `privacy.stripSourceLinks`, or no browsable remote).
+ */
+export function ExternalLink({ href, className, title, children }: { href: string | undefined; className?: string; title?: string; children: ReactNode }) {
+  return href ? (
+    <a href={href} className={className} title={title} target="_blank" rel="noopener">
+      {children}
+    </a>
+  ) : (
+    <span className={className} title={title}>
+      {children}
+    </span>
+  );
+}
+
+/** `render` prop for a Badge that links to the repository host when `href` is known. */
+export function externalRender(href: string | undefined, title?: string) {
+  return href ? <a href={href} target="_blank" rel="noopener" title={title} /> : undefined;
+}
+
+export function EvidenceLink({ href, pr, sha, title }: { href: string | undefined; pr?: number; sha: string; title?: string }) {
   return (
-    <Badge variant="outline" render={<a href={href} target="_blank" rel="noopener" title={title} />} className="gap-1 font-mono text-muted-foreground">
+    <Badge variant="outline" render={externalRender(href, title)} className="gap-1 font-mono text-muted-foreground">
       {pr !== undefined ? <GitPullRequestIcon /> : null}
       {pr !== undefined ? `#${pr}` : sha.slice(0, 7)}
     </Badge>

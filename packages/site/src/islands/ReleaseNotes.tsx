@@ -1,5 +1,5 @@
 import { Accordion, AccordionItem, AccordionPanel, AccordionTrigger } from "../components/ui/accordion.js";
-import { Ticks } from "../components/site.js";
+import { ExternalLink, Ticks } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";
 
 export interface ReleaseNote {
@@ -8,7 +8,7 @@ export interface ReleaseNote {
   sections: Array<{
     title: string;
     total: number;
-    items: Array<{ text: string; breaking: boolean; prs: Array<{ number: number; href: string }>; commit?: { sha: string; href: string } }>;
+    items: Array<{ text: string; breaking: boolean; prs: Array<{ number: number; href?: string }>; commit?: { sha: string; href?: string } }>;
   }>;
 }
 
@@ -48,14 +48,14 @@ export default function ReleaseNotes({ notes }: { notes: ReleaseNote[] }) {
                         )}
                         <span className="min-w-0 text-foreground/88"><Ticks text={item.text} /></span>
                         {item.prs.map((pr) => (
-                          <a key={pr.number} href={pr.href} target="_blank" rel="noopener" className="font-mono text-muted-foreground text-xs hover:text-foreground">
+                          <ExternalLink key={pr.number} href={pr.href} className="font-mono text-muted-foreground text-xs hover:text-foreground">
                             #{pr.number}
-                          </a>
+                          </ExternalLink>
                         ))}
                         {item.prs.length === 0 && item.commit ? (
-                          <a href={item.commit.href} target="_blank" rel="noopener" className="font-mono text-muted-foreground text-xs hover:text-foreground">
+                          <ExternalLink href={item.commit.href} className="font-mono text-muted-foreground text-xs hover:text-foreground">
                             {item.commit.sha.slice(0, 7)}
-                          </a>
+                          </ExternalLink>
                         ) : null}
                       </li>
                     ))}

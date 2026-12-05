@@ -77,10 +77,14 @@ export function createDirectoryDataSource(outDir: string): DataSource {
 }
 
 export interface RemoteDataSourceOptions {
-  /** Custom fetch (tests, auth headers). Defaults to the global `fetch`. */
+  /** Custom fetch (tests, service bindings). Defaults to the global `fetch`. */
   fetch?: typeof fetch;
   /** How long fetched JSON is reused, in milliseconds. Default 5 minutes. */
   ttlMs?: number;
+  /** Sent as `Authorization: Bearer <token>` on every request (a protected `grt serve` or Pages site). */
+  token?: string;
+  /** Extra headers sent on every request (e.g. Cloudflare Access service-token headers). */
+  headers?: Record<string, string>;
 }
 
 /**
@@ -91,13 +95,21 @@ export function createRemoteDataSource(baseUrl: string, options: RemoteDataSourc
   const base = baseUrl.replace(/\/+$/, "");
   const doFetch = options.fetch ?? fetch;
   const ttl = options.ttlMs ?? 5 * 60 * 1000;
+  const token = options.token?.trim();
+  const headers: Record<string, string> = { ...options.headers, accept: "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
   const cache = new Map<string, { at: number; value: Promise<unknown> }>();
   const getJson = <T>(path: string): Promise<T | undefined> => {
     const hit = cache.get(path);
     if (hit && Date.now() - hit.at < ttl) return hit.value as Promise<T | undefined>;
     const value = (async () => {
-      const response = await doFetch(`${base}/${path}`, { headers: { accept: "application/json" } });
+      const response = await doFetch(`${base}/${path}`, { headers });
       if (response.status === 404) return undefined;
+      if (response.status === 401 || response.status === 403) {
+        // Never echo the token: the message names only the URL and how to authenticate.
+        throw new Error(
+          `GET ${base}/${path} failed: ${response.status} ${response.status === 401 ? "Unauthorized" : "Forbidden"} (${token ? "the token was rejected" : "this site requires a token: pass --token-env <VAR>"})`,
+        );
+      }
       if (!response.ok) throw new Error(`GET ${base}/${path} failed: ${response.status} ${response.statusText}`);
       return (await response.json()) as T;
     })();

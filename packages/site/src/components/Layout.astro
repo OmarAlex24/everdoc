@@ -97,8 +97,9 @@ const groups: NavGroup[] = [
     ],
   },
 ];
-const githubUrl = repo.url.replace(/\.git$/, "");
-const commitHref = `${githubUrl}/tree/${meta.commit}`;
+const repoUrl = ctx.repoUrl;
+const commitHref = ctx.treeUrl;
+const noindex = site.channels.some((item) => item.snapshot.meta.privacy?.noindex === true);
 const serverName = repo.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "groundtruth";
 const iconButton = buttonVariants({ variant: "ghost", size: "icon" });
 ---
@@ -111,6 +112,7 @@ const iconButton = buttonVariants({ variant: "ghost", size: "icon" });
     <title>{pageTitle}</title>
     <meta name="description" content={metaDescription} />
     <meta name="generator" content="Groundtruth" />
+    {noindex ? <meta name="robots" content="noindex, nofollow" /> : null}
     <meta name="color-scheme" content="light dark" />
     {canonical ? <link rel="canonical" href={canonical} /> : null}
     {md ? <link rel="alternate" type="text/markdown" href={`${root}${md}`} title="Markdown" /> : null}
@@ -153,9 +155,11 @@ const iconButton = buttonVariants({ variant: "ghost", size: "icon" });
               <svg class="dark:hidden" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"></path></svg>
               <svg class="hidden dark:block" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
             </button>
-            <a class={`${iconButton} max-sm:hidden`} href={githubUrl} target="_blank" rel="noopener" aria-label={`${repo.name} repository`}>
+            {repoUrl ? (
+            <a class={`${iconButton} max-sm:hidden`} href={repoUrl} target="_blank" rel="noopener" aria-label={`${repo.name} repository`}>
               <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.5 15.6c.4 0 .5-.2.5-.4v-1.5c-2.2.5-2.7-1-2.7-1-.4-.9-.9-1.2-.9-1.2-.7-.5.1-.5.1-.5.8.1 1.2.8 1.2.8.7 1.3 1.9.9 2.3.7.1-.5.3-.9.5-1.1-1.8-.2-3.6-.9-3.6-4 0-.9.3-1.6.8-2.1-.1-.2-.4-1 .1-2.1 0 0 .7-.2 2.2.8a7.6 7.6 0 0 1 4 0c1.5-1 2.2-.8 2.2-.8.4 1.1.2 1.9.1 2.1.5.6.8 1.3.8 2.1 0 3.1-1.9 3.7-3.6 3.9.3.3.5.8.5 1.5v2.2c0 .2.1.5.6.4A8 8 0 0 0 8 .2Z"></path></svg>
             </a>
+            ) : null}
           </div>
         </div>
       </header>
@@ -178,7 +182,7 @@ const iconButton = buttonVariants({ variant: "ghost", size: "icon" });
                 <span class="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono">
                   <span>{ctx.label}{meta.ref ? ` ${meta.ref}` : ""}</span>
                   <span aria-hidden="true">·</span>
-                  <a class="hover:text-foreground" href={commitHref} target="_blank" rel="noopener">{meta.commit.slice(0, 12)}</a>
+                  {commitHref ? <a class="hover:text-foreground" href={commitHref} target="_blank" rel="noopener">{meta.commit.slice(0, 12)}</a> : <span>{meta.commit.slice(0, 12)}</span>}
                   {meta.committedAt ? <span aria-hidden="true">·</span> : null}
                   {meta.committedAt ? <span>{formatDate(meta.committedAt)}</span> : null}
                 </span>

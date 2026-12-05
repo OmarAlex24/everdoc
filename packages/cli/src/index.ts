@@ -1,9 +1,9 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { ENGINE_VERSION, findConfig, loadConfig, repoSource, resolveChannels, writeRefsLock } from "@groundtruth/engine";
 import { refEntityKindLabel, type SnapshotDiff } from "@groundtruth/ir";
-import { renderDiffMarkdown } from "@groundtruth/llms";
+import { diffLinkOptions, renderDiffMarkdown } from "@groundtruth/llms";
 import { createDirectoryDataSource, createRemoteDataSource, startStdioMcpServer } from "@groundtruth/mcp";
 import type { LlmConfig } from "@groundtruth/sdk";
 import { buildSite, fileBudget, loadSiteData, normalizeBase, planSite } from "@groundtruth/site";
@@ -11,12 +11,15 @@ import { DEFAULT_MODELS, resolveLlm, summarize, type ResolvedLlm } from "@ground
 import { doctorFile } from "./doctor.js";
 import { computeDiff, readSnapshot, writeJson, writeLlmsOutputs } from "./outputs.js";
 import { extractAll } from "./pipeline.js";
+import { evaluateGates, prCheckJson, prFindings, renderPrCheckMarkdown, runPrCheck } from "./pr-check.js";
 import { serveSite } from "./serve.js";
 
 export { doctor, doctorFile, type DoctorReport } from "./doctor.js";
 export { computeDiff, readOutputDir, writeLlmsOutputs } from "./outputs.js";
 export { extractAll, type ExtractAllOptions } from "./pipeline.js";
 export { serveSite, resolveStaticFile, type ServeOptions } from "./serve.js";
+export { runPrCheck, renderPrCheckMarkdown, prCheckJson, prFindings, evaluateGates, PR_CHECK_MARKER, MAX_COMMENT_CHARS, type PrCheckOptions, type PrCheckResult, type PrCheckGates, type GateResult } from "./pr-check.js";
+export { createTokenAuth, safeEqual, SESSION_COOKIE } from "./auth.js";
 
 const HELP = `grt ${ENGINE_VERSION} — Groundtruth: architecture docs compiled from code
 
@@ -25,10 +28,12 @@ Usage:
   grt extract [--config <file>] [--local-repo <dir>] [--channel <name>]... [--out <dir>] [--work-dir <dir>] [--no-cache] [--skip-diff] [--llms] [--site-url <url>]
   grt diff <base/snapshot.json> <head/snapshot.json> [--out diff.json] [--markdown diff.md] [--repo <dir>] [--config <file>] [--fetch-missing]
   grt llms --dir <outDir> [--site-url <url>] [--config <file>] [--title <text>]
-  grt mcp [--dir <outDir> | --remote <url>] [--channel <name>]
+  grt mcp [--dir <outDir> | --remote <url> [--token-env <VAR>]] [--channel <name>]
   grt build [--config <file>] [--local-repo <dir>] [--out <dir>] [--work-dir <dir>] [--data-dir <dir>] [--skip-extract] [--no-cache] [--base <path>] [--site-url <url>]
   grt summarize [--config <file>] [--data-dir <dir>] [--work-dir <dir>] [--dry-run]
-  grt serve [--dir <siteDir>] [--port <n>] [--host <addr>] [--base <path>]
+  grt serve [--dir <siteDir>] [--port <n>] [--host <addr>] [--base <path>] [--require-auth] [--token-env <VAR>]
+  grt pr-check [--base <ref>] [--head <ref>] [--config <file>] [--local-repo <dir>] [--work-dir <dir>] [--format markdown|json] [--out <file>]
+               [--fail-on-breaking] [--fail-on-layer-violation] [--fail-on-broken-docs] [--no-cache]
   grt doctor <snapshot.json>...
 
 Options:
@@ -50,6 +55,11 @@ Options:
   --skip-extract   build: render an existing --data-dir without extracting
   --base           build/serve: base path the site is served from (default /)
   --port, --host   serve: listen address (default 127.0.0.1:4321)
+  --require-auth   serve: require the token in $GROUNDTRUTH_TOKEN (Bearer header or browser sign-in); /healthz stays open
+  --token-env      serve: variable holding the access token (implies --require-auth); mcp --remote: token sent as Bearer
+  --base, --head   pr-check: refs to compare (default origin/main, else main; and HEAD)
+  --format         pr-check: markdown (PR comment, default) or json
+  --fail-on-*      pr-check: exit 2 when the PR adds breaking changes, layer violations, or broken doc links
   --dry-run        summarize: count slots, cache hits, and estimated tokens; no calls, no files
 
 Summaries (optional): with llm: { mode: "surgical" } and ANTHROPIC_API_KEY, OPENAI_API_KEY, or
@@ -63,6 +73,14 @@ interface Io {
 }
 
 const defaultIo: Io = { out: (text) => process.stdout.write(text + "\n"), err: (text) => process.stderr.write(text + "\n") };
+
+/** Reads an access token from an environment variable; errors name the variable, never a value. */
+function readTokenEnv(name: string): string {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`--token-env expects an environment variable name, received "${name}"`);
+  const token = (process.env[name] ?? "").trim();
+  if (token === "") throw new Error(`$${name} is not set; export it with the access token (generate one with: openssl rand -hex 32)`);
+  return token;
+}
 
 function configPath(value: string | undefined): string {
   const path = value ? resolve(value) : findConfig(process.cwd());
@@ -89,7 +107,7 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
           options: { config: { type: "string" }, "local-repo": { type: "string" }, out: { type: "string" }, "print-key": { type: "boolean" }, channel: { type: "string", multiple: true } },
         });
         const { config } = await loadConfig(configPath(values.config));
-        const lock = resolveChannels(config, { source: repoSource(config.repo.url, values["local-repo"]), ...(values.channel ? { channels: values.channel } : {}) });
+        const lock = resolveChannels(config, { source: repoSource(config.repo, values["local-repo"]), ...(values.channel ? { channels: values.channel } : {}), log: (message: string) => io.err(message) });
         if (values["print-key"]) {
           io.out(lock.key);
         } else {
@@ -150,7 +168,7 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         const config = configFile ? (await loadConfig(configFile)).config : undefined;
         const diff = computeDiff(base, head, { ...(values.repo ? { repo: resolve(values.repo) } : {}), ...(config ? { config } : {}), fetchMissing: values["fetch-missing"] === true, ...(values.quiet ? {} : { log: (message: string) => io.err(message) }) });
         if (values.out) writeJson(resolve(values.out), diff);
-        if (values.markdown) writeFileSync(resolve(values.markdown), renderDiffMarkdown(diff, { repoUrl: head.meta.repo.url }) + "\n");
+        if (values.markdown) writeFileSync(resolve(values.markdown), renderDiffMarkdown(diff, diffLinkOptions(head)) + "\n");
         for (const line of describeDiff(diff)) io.out(line);
         return 0;
       }
@@ -164,9 +182,11 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         return 0;
       }
       case "mcp": {
-        const { values } = parseArgs({ args: [...rest], options: { dir: { type: "string" }, remote: { type: "string" }, channel: { type: "string" } } });
+        const { values } = parseArgs({ args: [...rest], options: { dir: { type: "string" }, remote: { type: "string" }, channel: { type: "string" }, "token-env": { type: "string" } } });
         if (values.dir && values.remote) throw new Error("pass either --dir or --remote, not both");
-        const source = values.remote ? createRemoteDataSource(values.remote) : createDirectoryDataSource(resolve(values.dir ?? ".gt/out"));
+        if (values["token-env"] && !values.remote) throw new Error("--token-env applies to --remote");
+        const token = values["token-env"] ? readTokenEnv(values["token-env"]) : undefined;
+        const source = values.remote ? createRemoteDataSource(values.remote, token ? { token } : {}) : createDirectoryDataSource(resolve(values.dir ?? ".gt/out"));
         const channels = await source.channels();
         if (channels.length === 0) throw new Error(`No snapshots found in ${source.origin}`);
         await startStdioMcpServer(source, values.channel ? { defaultChannel: values.channel } : {});
@@ -239,15 +259,21 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         return ok ? 0 : 1;
       }
       case "serve": {
-        const { values } = parseArgs({ args: [...rest], options: { dir: { type: "string" }, port: { type: "string" }, host: { type: "string" }, base: { type: "string" }, quiet: { type: "boolean" } } });
+        const { values } = parseArgs({
+          args: [...rest],
+          options: { dir: { type: "string" }, port: { type: "string" }, host: { type: "string" }, base: { type: "string" }, quiet: { type: "boolean" }, "require-auth": { type: "boolean" }, "token-env": { type: "string" } },
+        });
         const dir = resolve(values.dir ?? "dist");
         const port = Number(values.port ?? 4321);
         if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`Invalid --port ${values.port}`);
-        const server = await serveSite({ dir, port, ...(values.host ? { host: values.host } : {}), ...(values.base ? { base: values.base } : {}), ...(values.quiet ? {} : { log: (line: string) => io.err(line) }) });
+        const tokenEnv = values["token-env"] ?? (values["require-auth"] ? "GROUNDTRUTH_TOKEN" : undefined);
+        const token = tokenEnv ? readTokenEnv(tokenEnv) : undefined;
+        if (token && token.length < 16) io.err(`grt serve: warning: $${tokenEnv} is short (${token.length} characters); use a random token, e.g. openssl rand -hex 32`);
+        const server = await serveSite({ dir, port, ...(values.host ? { host: values.host } : {}), ...(values.base ? { base: values.base } : {}), ...(token ? { token } : {}), ...(values.quiet ? {} : { log: (line: string) => io.err(line) }) });
         const address = server.address();
         const where = typeof address === "object" && address ? `http://${address.address}:${address.port}` : String(address);
         const base = normalizeBase(values.base);
-        io.out(`grt serve: ${dir} at ${where}${base} (MCP at ${where}${base}mcp)`);
+        io.out(`grt serve: ${dir} at ${where}${base} (MCP at ${where}${base}mcp)${token ? `; auth: Bearer token from $${tokenEnv}, browser sign-in at ${where}${base}_auth/login` : ""}`);
         const stop = () => {
           server.close();
           server.closeAllConnections();
@@ -256,6 +282,49 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         process.once("SIGINT", stop);
         process.once("SIGTERM", stop);
         return 0;
+      }
+      case "pr-check": {
+        const { values } = parseArgs({
+          args: [...rest],
+          options: {
+            base: { type: "string" },
+            head: { type: "string" },
+            config: { type: "string" },
+            "local-repo": { type: "string" },
+            "work-dir": { type: "string" },
+            format: { type: "string" },
+            out: { type: "string" },
+            "fail-on-breaking": { type: "boolean" },
+            "fail-on-layer-violation": { type: "boolean" },
+            "fail-on-broken-docs": { type: "boolean" },
+            "no-cache": { type: "boolean" },
+            quiet: { type: "boolean" },
+          },
+        });
+        const format = values.format ?? "markdown";
+        if (format !== "markdown" && format !== "json") throw new Error(`--format must be markdown or json, received "${format}"`);
+        const result = await runPrCheck({
+          ...(values.config ? { configPath: values.config } : {}),
+          localRepo: values["local-repo"] ?? ".",
+          ...(values.base ? { base: values.base } : {}),
+          ...(values.head ? { head: values.head } : {}),
+          ...(values["work-dir"] ? { workDir: values["work-dir"] } : {}),
+          cache: !values["no-cache"],
+          ...(values.quiet ? {} : { log: (message: string) => io.err(message) }),
+        });
+        const gates = { breaking: values["fail-on-breaking"] === true, layerViolation: values["fail-on-layer-violation"] === true, brokenDocs: values["fail-on-broken-docs"] === true };
+        const report = format === "json" ? `${JSON.stringify(prCheckJson(result, gates), null, 2)}\n` : renderPrCheckMarkdown(result, gates);
+        if (values.out) {
+          const file = resolve(values.out);
+          mkdirSync(dirname(file), { recursive: true });
+          writeFileSync(file, report);
+          io.err(`grt pr-check: report → ${file}`);
+        } else {
+          io.out(report.trimEnd());
+        }
+        const tripped = evaluateGates(prFindings(result), gates).filter((gate) => gate.tripped);
+        for (const gate of tripped) io.err(`grt pr-check: ${gate.flag}: ${gate.count} found`);
+        return tripped.length > 0 ? 2 : 0;
       }
       case "doctor": {
         const files = rest.filter((arg) => !arg.startsWith("-"));

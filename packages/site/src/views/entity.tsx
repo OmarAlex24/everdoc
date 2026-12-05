@@ -113,7 +113,7 @@ export function EntityCard({ ctx, entity, resolveRefs = true }: { ctx: ChannelCo
   const protocol = entityProtocol(entity.kind);
   const change = ctx.changes.get(entity.id);
   const mark = change ? changeMark(change) : undefined;
-  const repo = ctx.snapshot.meta.repo.url;
+  const repo = ctx.repoUrl;
   const shapes = shapesOf(entity);
   const refs = shapeRefs(ctx, shapes.map((item) => item.shape), resolveRefs ? 1 : 0, resolveRefs ? 24 : 0);
   const wire = protocol && entity.kind !== "route" ? entityWiring(ctx, entity) : undefined;

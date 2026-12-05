@@ -26,6 +26,8 @@ import {
   type FactInput,
   type FileLanguage,
   type ResolvedConfig,
+  resolvedRepoWebUrl,
+  shouldRedactEnvDefault,
 } from "@groundtruth/sdk";
 import picomatch from "picomatch";
 import { classifyRole, classifyRuntimes, type WorkspaceEvidence } from "./classify.js";
@@ -45,6 +47,9 @@ import { SUMMARY_VERSION, summaryValidFor, type ModuleSummary } from "./summary.
 import { defaultExclusion, excludedDirectory, makeFileFilter, materialize, MAX_FILE_BYTES } from "./tree.js";
 import type { TreeEntry } from "./git.js";
 import { ENGINE_VERSION, GENERATOR_NAME } from "./version.js";
+
+/** Replacement for redacted values (`privacy.redactEnvDefaults`). */
+export const REDACTED = "[redacted]";
 
 const JS_FILE = /\.(?:[cm]?[jt]sx?)$/;
 const TEXT_FILE = /\.(?:[cm]?[jt]sx?|json|jsonc|ya?ml|toml|md|mdx|html|txt|graphql|gql|prisma)$|(^|\/)\.env(\.[\w.-]+)?$|(^|\/)(Dockerfile|Procfile)$/;
@@ -555,7 +560,25 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
     });
   }
 
-  // 14. Assemble the snapshot.
+  // 14. Privacy: redact env defaults before anything is written or rendered.
+  let redactedEnvDefaults = 0;
+  for (const entity of sortedEntities) {
+    if (entity.kind !== "env-var" || entity.default === undefined || entity.default === REDACTED) continue;
+    if (!shouldRedactEnvDefault(config.privacy, entity.name, entity.secret === true)) continue;
+    entity.default = REDACTED;
+    redactedEnvDefaults++;
+  }
+  const stripSourceLinks = config.privacy?.stripSourceLinks === true;
+  const privacy: NonNullable<Snapshot["meta"]["privacy"]> = {
+    ...(stripSourceLinks ? { stripSourceLinks: true } : {}),
+    ...(config.privacy?.noindex ? { noindex: true } : {}),
+    ...(redactedEnvDefaults > 0 ? { redactedEnvDefaults } : {}),
+  };
+  // A private repository's URL is not published when links are stripped; a repository without a
+  // browsable remote is identified by name.
+  const repoUrl = (stripSourceLinks ? undefined : resolvedRepoWebUrl(config.repo)) ?? (config.repo.name || "repository");
+
+  // 15. Assemble the snapshot.
   const allNodes = [...nodesById.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const allEdges = [...edgesById.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const allFlows = [...flows, ...extraFlows];
@@ -563,7 +586,8 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
     schemaVersion: SCHEMA_VERSION,
     contentHash: "",
     meta: {
-      repo: { url: config.repo.url, name: config.repo.name },
+      repo: { url: repoUrl, name: config.repo.name || "repository" },
+      ...(Object.keys(privacy).length > 0 ? { privacy } : {}),
       commit: lock.commit,
       ref: lock.ref,
       channel: lock.name,

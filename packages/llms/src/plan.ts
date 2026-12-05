@@ -1,4 +1,4 @@
-import { formatPermalink, refEntityKindLabel, type Flow, type Id, type RefEntity, type RefEntityKind, type Snapshot, type SourceRef, type Workspace } from "@groundtruth/ir";
+import { formatPermalink, refEntityKindLabel, repoWebUrl, type Flow, type Id, type RefEntity, type RefEntityKind, type Snapshot, type SourceRef, type Workspace } from "@groundtruth/ir";
 
 /** URL-safe slug: lowercase ASCII letters, digits, `_`, and `-`. */
 export function slug(text: string): string {
@@ -208,11 +208,15 @@ export function relLink(from: string, to: string): string {
   return [...Array<string>(fromParts.length - common).fill(".."), ...toParts.slice(common)].join("/");
 }
 
-/** Permalink to a source location at the snapshot's commit (undefined without a commit). */
+/**
+ * Permalink to a source location at the snapshot's commit; undefined without a commit, without a
+ * browsable repository URL, or when `privacy.stripSourceLinks` is set.
+ */
 export function permalink(snapshot: Snapshot, source: SourceRef | undefined): string | undefined {
-  if (!source || !snapshot.meta.commit) return undefined;
+  const repo = repoWebUrl(snapshot.meta);
+  if (!source || !snapshot.meta.commit || !repo) return undefined;
   try {
-    return formatPermalink(snapshot.meta.repo.url, snapshot.meta.commit, source);
+    return formatPermalink(repo, snapshot.meta.commit, source);
   } catch {
     return undefined;
   }

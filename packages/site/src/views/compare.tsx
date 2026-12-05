@@ -1,6 +1,6 @@
 import type { SnapshotDiff } from "@groundtruth/ir";
 import { ArrowRightIcon, FileTextIcon, FileWarningIcon, GitCommitHorizontalIcon, TriangleAlertIcon } from "lucide-react";
-import { DiffBadge, MoreLink, PageHeader, SectionHeader, StatGrid, TextLink } from "../components/site.js";
+import { DiffBadge, MoreLink, PageHeader, SectionHeader, StatGrid, TextLink, externalRender } from "../components/site.js";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert.js";
 import { AiSummary } from "../components/summary.js";
 import { Badge } from "../components/ui/badge.js";
@@ -23,7 +23,7 @@ const nodeLabelOf = (head: ChannelContext, base: ChannelContext) => (id: string)
 
 /** Compare header, summary strip, and introduced layer violations. */
 export function CompareSummary({ diff, head, base, md, pair }: CompareProps) {
-  const repo = head.snapshot.meta.repo.url;
+  const repo = head.repoUrl;
   const ops = diff.summary.entities;
   const nodeLabel = nodeLabelOf(head, base);
   const introduced = diff.graph.layerViolations.filter((violation) => violation.status === "introduced");
@@ -47,12 +47,12 @@ export function CompareSummary({ diff, head, base, md, pair }: CompareProps) {
         }
         meta={
           <>
-            <Badge variant="outline" render={<a href={commitUrl(repo, diff.base.commit)} target="_blank" rel="noopener" />} className="gap-1.5 font-mono">
+            <Badge variant="outline" render={externalRender(commitUrl(repo, diff.base.commit))} className="gap-1.5 font-mono">
               <span className="font-sans text-muted-foreground">{diff.base.channel}</span>
               {diff.base.ref ?? diff.base.commit.slice(0, 12)}
             </Badge>
             <ArrowRightIcon aria-hidden="true" className="size-3.5" />
-            <Badge variant="outline" render={<a href={commitUrl(repo, diff.head.commit)} target="_blank" rel="noopener" />} className="gap-1.5 font-mono">
+            <Badge variant="outline" render={externalRender(commitUrl(repo, diff.head.commit))} className="gap-1.5 font-mono">
               <span className="font-sans text-muted-foreground">{diff.head.channel}</span>
               {diff.head.ref ?? diff.head.commit.slice(0, 12)}
             </Badge>

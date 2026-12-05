@@ -148,7 +148,7 @@ export interface CompactChange {
   subsystem?: string;
   href?: string;
   source?: LinkRef;
-  evidence: Array<{ sha: string; subject: string; pr?: number; href: string }>;
+  evidence: Array<{ sha: string; subject: string; pr?: number; href?: string }>;
 }
 
 export interface ShapeBlock {

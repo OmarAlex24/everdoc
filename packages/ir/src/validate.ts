@@ -625,6 +625,7 @@ const historyV = object<History>({
 
 const metaV = object<SnapshotMeta>({
   repo: object<SnapshotMeta["repo"]>({ url: nonEmpty, name: nonEmpty }),
+  privacy: opt(object<NonNullable<SnapshotMeta["privacy"]>>({ stripSourceLinks: opt(bool), noindex: opt(bool), redactedEnvDefaults: opt(int(0)) })),
   commit: nonEmpty,
   ref: opt(nonEmpty),
   channel: opt(nonEmpty),

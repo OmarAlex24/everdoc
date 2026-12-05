@@ -1,4 +1,4 @@
-import { REF_ENTITY_KINDS, refEntityKindLabel, type CommitEvidence, type EntityChange, type NoteItem, type SnapshotDiff } from "@groundtruth/ir";
+import { REF_ENTITY_KINDS, refEntityKindLabel, repoWebUrl, type CommitEvidence, type EntityChange, type NoteItem, type Snapshot, type SnapshotDiff } from "@groundtruth/ir";
 import { capitalize, code, shortSha, table } from "./plan.js";
 
 export interface DiffMarkdownOptions {
@@ -8,6 +8,12 @@ export interface DiffMarkdownOptions {
   maxNoteItems?: number;
   /** Notable entity changes rendered before truncation. Default 150. */
   maxNotable?: number;
+}
+
+/** Link options for a diff rendered next to `snapshot`: no repository links when they are stripped or unknown. */
+export function diffLinkOptions(snapshot: Pick<Snapshot, "meta"> | undefined): DiffMarkdownOptions {
+  const repoUrl = snapshot ? repoWebUrl(snapshot.meta) : undefined;
+  return repoUrl ? { repoUrl } : {};
 }
 
 /** Human- and LLM-readable Markdown for a {@link SnapshotDiff} (`compare/<a>...<b>.md`). */

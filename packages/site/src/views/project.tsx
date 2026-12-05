@@ -1,6 +1,6 @@
 import { REF_ENTITY_KINDS, refEntityKindLabel, type Snapshot } from "@groundtruth/ir";
 import { ArrowUpRightIcon, ChevronRightIcon, TagIcon } from "lucide-react";
-import { EvidenceLink, Meter, ProtocolDot, SectionHeader, SourceLink, StatGrid, TextLink } from "../components/site.js";
+import { EvidenceLink, ExternalLink, Meter, ProtocolDot, SectionHeader, SourceLink, StatGrid, TextLink } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";
 import { Card, CardDescription, CardHeader, CardPanel, CardTitle } from "../components/ui/card.js";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty.js";
@@ -19,7 +19,7 @@ const TYPE_VARIANT: Record<string, "success" | "info" | "warning" | "secondary">
 /** `/changes`: structural diffs, releases, and commits by subsystem. */
 export function ChangesView({ ctx }: { ctx: ChannelContext }) {
   const history = ctx.snapshot.history;
-  const repo = ctx.snapshot.meta.repo.url;
+  const repo = ctx.repoUrl;
   const diffs = ctx.data.diffs.filter((diff) => diff.base.channel === ctx.channel || diff.head.channel === ctx.channel);
   const bySubsystem = new Map<string, Commit[]>();
   for (const commit of history?.commits ?? []) {
@@ -67,9 +67,9 @@ export function ChangesView({ ctx }: { ctx: ChannelContext }) {
                     {release.prerelease ? <Badge variant="secondary">prerelease</Badge> : null}
                     <span className="text-muted-foreground text-xs">{formatDate(release.date)}</span>
                     <span className="ms-auto flex items-center gap-2 font-mono text-muted-foreground text-xs">
-                      <a href={commitUrl(repo, release.commit)} className="hover:text-foreground" target="_blank" rel="noopener">
+                      <ExternalLink href={commitUrl(repo, release.commit)} className="hover:text-foreground">
                         {release.commit.slice(0, 12)}
-                      </a>
+                      </ExternalLink>
                       {release.previousTag ? <span>after {release.previousTag}</span> : null}
                     </span>
                   </li>
@@ -101,9 +101,9 @@ export function ChangesView({ ctx }: { ctx: ChannelContext }) {
                       {commit.breaking ? <Badge variant="error">breaking</Badge> : null}
                       <span className="min-w-0 flex-1 truncate">{commit.subject}</span>
                       {commit.pr !== undefined ? <EvidenceLink href={prUrl(repo, commit.pr)} pr={commit.pr} sha={commit.sha} title={commit.subject} /> : null}
-                      <a className="font-mono text-muted-foreground text-xs hover:text-foreground" href={commitUrl(repo, commit.sha)} target="_blank" rel="noopener">
+                      <ExternalLink className="font-mono text-muted-foreground text-xs hover:text-foreground" href={commitUrl(repo, commit.sha)}>
                         {commit.sha.slice(0, 7)}
-                      </a>
+                      </ExternalLink>
                     </li>
                   ))}
                   {commits.length > 60 ? <li className="px-4 py-2 text-muted-foreground text-xs">+{commits.length - 60} more</li> : null}

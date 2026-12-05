@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { changedEntityPaths, diffSnapshots } from "@groundtruth/diff";
 import { collectGitRangeCommits } from "@groundtruth/engine";
 import { canonicalStringify, type Snapshot, type SnapshotDiff } from "@groundtruth/ir";
-import { buildSiteManifest, comparePagePath, renderDiffMarkdown, renderLlmsFullTxt, renderLlmsTxt, renderMarkdownPages, SITE_MANIFEST_FILE, type LlmsChannel, type LlmsTxtContext } from "@groundtruth/llms";
+import { buildSiteManifest, comparePagePath, diffLinkOptions, renderDiffMarkdown, renderLlmsFullTxt, renderLlmsTxt, renderMarkdownPages, SITE_MANIFEST_FILE, type LlmsChannel, type LlmsTxtContext } from "@groundtruth/llms";
 import type { ResolvedConfig } from "@groundtruth/sdk";
 
 const CHANNEL = /^[a-z][a-z0-9-]*$/;
@@ -105,7 +105,8 @@ export function writeLlmsOutputs(outDir: string, options: WriteLlmsOptions = {})
     const label = config?.channels.find((channel) => channel.name === name)?.label;
     return { name, snapshot: channels.get(name) as Snapshot, ...(label && label !== name ? { label } : {}) };
   });
-  const first = llmsChannels[0]?.snapshot.meta.repo;
+  const firstSnapshot = llmsChannels[0]?.snapshot;
+  const first = firstSnapshot?.meta.repo;
   const siteUrl = options.siteUrl ?? config?.site.baseUrl;
   const description = options.description ?? config?.site.description;
   const ctx: LlmsTxtContext = { title: options.title ?? config?.site.title ?? first?.name ?? "Groundtruth", channels: llmsChannels, diffs, ...(siteUrl ? { siteUrl } : {}), ...(options.base ? { basePath: options.base } : {}), ...(description ? { description } : {}) };
@@ -136,7 +137,7 @@ export function writeLlmsOutputs(outDir: string, options: WriteLlmsOptions = {})
     }
     result.bytes.pages[name] = bytes;
   }
-  for (const diff of diffs) write(join(outDir, comparePagePath(diff)), renderDiffMarkdown(diff, first ? { repoUrl: first.url } : {}));
+  for (const diff of diffs) write(join(outDir, comparePagePath(diff)), renderDiffMarkdown(diff, diffLinkOptions(firstSnapshot)));
   result.files = files;
   options.log?.(`llms: ${files} files (llms.txt ${result.bytes.llmsTxt} B; ${Object.entries(result.bytes.full).map(([name, size]) => `${name}/llms-full.txt ${size} B`).join(", ")})`);
   return result;

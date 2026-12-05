@@ -29,11 +29,14 @@ export function isGitHub(url: string): boolean {
   return /^https?:\/\/(www\.)?github\.com\//.test(url);
 }
 
-export function commitUrl(repo: string, sha: string): string {
-  return `${repoBase(repo)}/commit/${sha}`;
+/** Commit page on the repository host; undefined without a browsable repository URL. */
+export function commitUrl(repo: string | undefined, sha: string): string | undefined {
+  return repo ? `${repoBase(repo)}/commit/${sha}` : undefined;
 }
 
-export function prUrl(repo: string, pr: number): string {
+/** Pull/merge request page on the repository host; undefined without a browsable repository URL. */
+export function prUrl(repo: string | undefined, pr: number): string | undefined {
+  if (!repo) return undefined;
   return isGitHub(repo) ? `${repoBase(repo)}/pull/${pr}` : `${repoBase(repo)}/merge_requests/${pr}`;
 }
 
@@ -50,7 +53,7 @@ function text(value: unknown): string | undefined {
 export function compactChanges(data: SiteData, diff: SnapshotDiff, base = "/"): CompactChange[] {
   const head = diff.head.channel && data.channels.some((channel) => channel.name === diff.head.channel) ? channelContext(data, diff.head.channel, base) : undefined;
   const baseCtx = diff.base.channel && data.channels.some((channel) => channel.name === diff.base.channel) ? channelContext(data, diff.base.channel, base) : undefined;
-  const repo = (head ?? baseCtx)?.snapshot.meta.repo.url ?? "";
+  const repo = (head ?? baseCtx)?.repoUrl;
   return diff.entities.map((change) => {
     const ctx = change.op === "removed" ? baseCtx : head;
     const href = ctx?.entityHref(change.op === "removed" ? (change.previousId ?? change.id) : change.id);
@@ -74,7 +77,7 @@ export function compactChanges(data: SiteData, diff: SnapshotDiff, base = "/"): 
       ...(change.subsystem ? { subsystem: change.subsystem } : {}),
       ...(href ? { href } : {}),
       ...(source ? { source } : {}),
-      evidence: change.evidence.slice(0, 4).map((item) => ({ sha: item.sha, subject: item.subject, ...(item.pr !== undefined ? { pr: item.pr } : {}), href: item.pr !== undefined && repo ? prUrl(repo, item.pr) : commitUrl(repo, item.sha) })),
+      evidence: change.evidence.slice(0, 4).map((item) => ({ sha: item.sha, subject: item.subject, ...(item.pr !== undefined ? { pr: item.pr } : {}), ...(repo ? { href: (item.pr !== undefined ? prUrl(repo, item.pr) : commitUrl(repo, item.sha)) as string } : {}) })),
     };
   });
 }

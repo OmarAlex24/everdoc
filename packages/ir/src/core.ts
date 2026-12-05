@@ -132,10 +132,22 @@ export function formatPermalink(repoUrl: string, commit: string, ref: SourceRef)
 }
 
 function normalizeRepoUrl(repoUrl: string): string {
-  let url = repoUrl.trim();
-  const ssh = /^(?:ssh:\/\/)?git@([^:/]+)[:/](.+)$/.exec(url);
-  if (ssh) {
-    url = `https://${ssh[1]}/${ssh[2]}`;
-  }
-  return url.replace(/\/+$/, "").replace(/\.git$/, "");
+  return remoteWebUrl(repoUrl) ?? repoUrl.trim().replace(/\/+$/, "").replace(/\.git$/, "");
+}
+
+/**
+ * Browsable HTTPS base of a git remote, or `undefined` when it has none (a bare name or a local path).
+ *
+ * - `https://[user[:token]@]host/org/repo[.git]` → `https://host/org/repo` (credentials are dropped)
+ * - `git@host:org/repo.git`, `ssh://git@host[:port]/org/repo.git`, `git://host/org/repo` → `https://host/org/repo`
+ */
+export function remoteWebUrl(remote: string): string | undefined {
+  const url = remote.trim().replace(/\/+$/, "").replace(/\.git$/, "").replace(/\/+$/, "");
+  const http = /^(https?):\/\/(?:[^@/]*@)?([^/]+)(\/.*)?$/i.exec(url);
+  if (http) return http[3] && http[3] !== "/" ? `${(http[1] as string).toLowerCase()}://${http[2]}${http[3]}` : undefined;
+  const scheme = /^(?:ssh|git|git\+ssh|ssh\+git):\/\/(?:[^@/]*@)?([^/:]+)(?::\d+)?\/(.+)$/i.exec(url);
+  if (scheme) return `https://${scheme[1]}/${scheme[2]}`;
+  const scp = /^(?:([^@/:\s]+)@)?([^@/:\s]+):(?!\/\/)\/?([^\s]+)$/.exec(url);
+  if (scp && (scp[1] !== undefined || (scp[2] as string).includes("."))) return `https://${scp[2]}/${scp[3]}`;
+  return undefined;
 }
