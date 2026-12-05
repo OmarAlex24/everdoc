@@ -108,8 +108,11 @@ export function renderOgSvg(data: SiteData, options: OgCardOptions = {}): string
   const lines = wrap(title, size, right - left, 2);
   const titleTop = lines.length === 1 ? 300 : 268;
   lines.forEach((line, index) => parts.push(`<text x="${left}" y="${titleTop + index * Math.round(size * 1.08)}" font-family="${SANS}" font-size="${size}" font-weight="650" letter-spacing="${-size * 0.025}" fill="#fafafa">${escapeXml(line)}</text>`));
-  const subtitle = repoName && repoName !== title ? `Architecture, flows, and reference for ${repoName}, compiled from source` : "Architecture, flows, and reference, compiled from source";
-  parts.push(`<text x="${left}" y="${titleTop + (lines.length - 1) * Math.round(size * 1.08) + 58}" font-family="${SANS}" font-size="26" fill="#a1a1aa">${escapeXml(wrap(subtitle, 26, right - left, 1)[0] ?? "")}</text>`);
+  // The longest complete subtitle that fits on one line (never cut mid-sentence).
+  const subject = repoName && repoName !== title ? ` for ${repoName}` : "";
+  const subtitles = [`Architecture, flows, and reference${subject}, compiled from source`, `Architecture, flows, and reference${subject}`, "Architecture, flows, and reference, compiled from source"];
+  const subtitle = subtitles.find((text) => emWidth(text) * 26 <= right - left) ?? (wrap(subtitles[1] as string, 26, right - left, 1)[0] as string);
+  parts.push(`<text x="${left}" y="${titleTop + (lines.length - 1) * Math.round(size * 1.08) + 58}" font-family="${SANS}" font-size="26" fill="#a1a1aa">${escapeXml(subtitle)}</text>`);
 
   // Divider, stats, and the footer mark.
   parts.push(`<rect x="${left}" y="452" width="${right - left}" height="1" fill="#ffffff" fill-opacity="0.08"/>`);

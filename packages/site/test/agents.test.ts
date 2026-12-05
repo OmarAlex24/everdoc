@@ -85,6 +85,12 @@ describe("social card", () => {
     expect(svg.indexOf(">stable<")).toBeLessThan(svg.indexOf(">nightly<"));
   });
 
+  it("keeps the subtitle a complete sentence, dropping the tail when the repository name is long", () => {
+    const svg = renderOgSvg(data("Everdoc"));
+    expect(svg).toContain(`>Architecture, flows, and reference for ${stable.meta.repo.name}`);
+    expect(svg).not.toMatch(/compiled from…/);
+  });
+
   it("wraps long titles to two lines and ellipsizes the rest", () => {
     const svg = renderOgSvg(data("An extremely long architecture atlas title that keeps going well past two lines of the card"));
     const lines = [...svg.matchAll(/font-size="68" font-weight="650"[^>]*>([^<]+)</g)].map((match) => match[1]);
