@@ -191,4 +191,10 @@ describe("page plan limits", () => {
     expect(pages["flows.md"]).toContain('<a id="f0"></a>');
     expect(pages["flows.md"]).toContain("[Flow 0](#f0)");
   });
+
+  it("ranks pinned flows ahead of higher-scoring discovered key flows", () => {
+    const flow = (name: string, score: number, extra: { pinned?: boolean; tags?: string[] }) => ({ id: makeEntityId("flow", name), title: name, trigger: { kind: "rpc", label: name }, steps: [], pinned: false, score, ...extra });
+    const flows = [flow("hot", 900, { tags: ["key"] }), flow("plain", 500, {}), flow("pinned", 3, { pinned: true, tags: ["key"] })];
+    expect(rankFlows(flows).map((item) => item.title)).toEqual(["pinned", "hot", "plain"]);
+  });
 });

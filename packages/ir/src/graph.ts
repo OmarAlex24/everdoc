@@ -150,7 +150,7 @@ export function isKeyFlow(flow: Flow): boolean {
   return flow.pinned || (flow.tags?.includes("key") ?? false);
 }
 
-/** Flows in display order: key flows first, then by score, step count, and ID. */
+/** Flows in display order: pinned flows, then key flows, then by score, step count, and ID. */
 export function rankFlows(flows: readonly Flow[]): Flow[] {
-  return [...flows].sort((a, b) => Number(isKeyFlow(b)) - Number(isKeyFlow(a)) || (b.score ?? 0) - (a.score ?? 0) || b.steps.length - a.steps.length || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return [...flows].sort((a, b) => Number(b.pinned) - Number(a.pinned) || Number(isKeyFlow(b)) - Number(isKeyFlow(a)) || (b.score ?? 0) - (a.score ?? 0) || b.steps.length - a.steps.length || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
