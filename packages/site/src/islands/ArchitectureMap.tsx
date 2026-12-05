@@ -1,15 +1,12 @@
 import {
   Background,
   BackgroundVariant,
-  BaseEdge,
   EdgeLabelRenderer,
   Handle,
-  MarkerType,
   MiniMap,
   Position,
   ReactFlow,
   ReactFlowProvider,
-  useInternalNode,
   useReactFlow,
   useViewport,
   type Edge,
@@ -18,8 +15,31 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
-import { ArrowUpRightIcon, BoxesIcon, MaximizeIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AppWindowIcon,
+  ArrowLeftRightIcon,
+  ArrowUpRightIcon,
+  BookOpenIcon,
+  BoxesIcon,
+  CloudIcon,
+  FileCode2Icon,
+  FileJson2Icon,
+  FlaskConicalIcon,
+  FolderIcon,
+  GlobeIcon,
+  MaximizeIcon,
+  MinusIcon,
+  MonitorIcon,
+  PackageIcon,
+  PlugIcon,
+  PlusIcon,
+  ServerIcon,
+  SmartphoneIcon,
+  SquareTerminalIcon,
+  WrenchIcon,
+  XIcon,
+} from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { DiffBadge, KindBadge, ProtocolDot, SourceLink, protocolColor } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";
 import { Button, buttonVariants } from "../components/ui/button.js";
@@ -29,6 +49,7 @@ import { Switch } from "../components/ui/switch.js";
 import { Tabs, TabsList, TabsTab } from "../components/ui/tabs.js";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group.js";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../components/ui/tooltip.js";
+import { layoutDiagram, visibleSelection, type Band, type DiagramBox, type DiagramBundle, type DiagramLane, type DiagramLayout } from "../lib/diagram.js";
 import { PROTOCOL_LABELS, PROTOCOLS, type Protocol } from "../lib/protocol.js";
 import type { MapEdge, MapNode, MapView } from "../lib/types.js";
 import { cn } from "../lib/utils.js";
@@ -46,165 +67,200 @@ export interface ArchitectureMapProps {
   description?: string;
 }
 
-type BoxData = MapNode & { state: "normal" | "dim" | "active"; showDelta: boolean } & Record<string, unknown>;
-type BoxNode = Node<BoxData, "box">;
-type ProtoData = MapEdge & { state: "normal" | "dim" | "active"; offset: number; showDelta: boolean; hovered: boolean } & Record<string, unknown>;
-type ProtoEdge = Edge<ProtoData, "proto">;
+type State = "normal" | "dim" | "active";
+type CardData = { box: DiagramBox; node: MapNode; state: State; showDelta: boolean } & Record<string, unknown>;
+type LaneData = { lane: DiagramLane } & Record<string, unknown>;
+type DiagramNode = Node<CardData, "card"> | Node<CardData, "container"> | Node<LaneData, "lane"> | Node<Record<string, never>, "bounds">;
+type BundleData = { bundle: DiagramBundle; state: State; showDelta: boolean; markers: string; onSelect: (id: string) => void; onHover: (id: string | null) => void } & Record<string, unknown>;
+type BundleEdge = Edge<BundleData, "bundle">;
 
-/**
- * Removes empty bands left in the precomputed layout once filtered nodes are folded: every gap
- * between occupied x (or y) intervals wider than `maxGap` shrinks to `maxGap`. Order, alignment,
- * and nesting are preserved (a monotonic shift per interval), so it is not a re-layout.
- */
-function compressAxis(intervals: Array<[number, number]>, maxGap: number): (value: number) => number {
-  const sorted = [...intervals].sort((a, b) => a[0] - b[0]);
-  const merged: Array<[number, number, number]> = [];
-  let shift = 0;
-  for (const [start, end] of sorted) {
-    const last = merged[merged.length - 1];
-    if (last && start <= last[1]) {
-      last[1] = Math.max(last[1], end);
-      continue;
-    }
-    if (last && start - last[1] > maxGap) shift += start - last[1] - maxGap;
-    merged.push([start, end, shift]);
-  }
-  return (value) => {
-    let applied = 0;
-    for (const [start, , offset] of merged) {
-      if (value >= start) applied = offset;
-      else break;
-    }
-    return value - applied;
-  };
+const FIT = { padding: 0.06, maxZoom: 1 } as const;
+
+/** Semantic icon from kind, role, runtime, and band (never from names). */
+function nodeIcon(node: MapNode, band: Band | undefined): ReactNode {
+  if (node.kind === "external") return band === "entry" ? <GlobeIcon /> : <SquareTerminalIcon />;
+  if (node.kind === "family") return <BoxesIcon />;
+  if (node.kind === "module") return node.role ? <FileCode2Icon /> : <FolderIcon />;
+  const runtime = node.runtime ?? "";
+  if (runtime === "react-native" || node.role === "mobile") return <SmartphoneIcon />;
+  if (runtime.startsWith("electron") || node.role === "desktop") return <MonitorIcon />;
+  if (runtime === "edge" || runtime === "worker") return <CloudIcon />;
+  if (band === "core" || node.role === "server") return <ServerIcon />;
+  if (runtime === "browser" || node.role === "web" || node.role === "client") return <AppWindowIcon />;
+  if (node.role === "cli" || node.role === "tooling") return node.role === "cli" ? <SquareTerminalIcon /> : <WrenchIcon />;
+  if (node.role === "contracts") return <FileJson2Icon />;
+  if (node.role === "adapter") return <PlugIcon />;
+  if (node.role === "docs") return <BookOpenIcon />;
+  if (node.role === "test") return <FlaskConicalIcon />;
+  return <PackageIcon />;
 }
 
-function strokeWidth(weight: number): number {
-  return Math.min(2.6, 1 + Math.log10(Math.max(1, weight)) * 0.7);
+function DeltaBadges({ node }: { node: MapNode }) {
+  const delta = node.delta;
+  if (!delta) return null;
+  return (
+    <span className="absolute -top-2.5 right-2 flex gap-0.5" title={`${delta.added} added · ${delta.modified} changed · ${delta.removed} removed${delta.breaking ? ` · ${delta.breaking} breaking` : ""}`}>
+      {delta.breaking ? <Badge variant="error" size="sm" className="bg-card">!{delta.breaking}</Badge> : null}
+      {delta.added ? <Badge variant="success" size="sm" className="bg-card">+{delta.added}</Badge> : null}
+      {delta.modified ? <Badge variant="warning" size="sm" className="bg-card">~{delta.modified}</Badge> : null}
+      {delta.removed ? <Badge variant="secondary" size="sm" className="bg-card">−{delta.removed}</Badge> : null}
+    </span>
+  );
 }
 
-function BoxNodeView({ data }: NodeProps<BoxNode>) {
-  const meta = data.kind === "external" ? "external process" : data.kind === "family" ? `${data.members?.length ?? 0} packages` : [data.role, data.runtime].filter(Boolean).join(" · ");
-  const delta = data.showDelta && data.delta ? data.delta : undefined;
-  const link = !!(data.href || data.members);
-  const flag = data.showDelta && data.diff ? data.diff : undefined;
-  if (data.container) {
-    return (
-      <div
-        title={data.label}
-        className={cn(
-          "relative size-full rounded-2xl border border-dashed border-foreground/12 bg-muted/48 transition-opacity duration-150",
-          data.state === "dim" && "opacity-40",
-          data.state === "active" && "border-ring/64 bg-muted/72",
-          link && "cursor-pointer",
-          flag === "added" && "border-success/48",
-          flag === "removed" && "border-muted-foreground/40 opacity-60",
-        )}
-      >
-        <Handle type="target" position={Position.Left} isConnectable={false} />
-        <div className="absolute top-2 left-3 flex max-w-[calc(100%-1.5rem)] items-center gap-1.5">
-          <span className="truncate font-medium text-[11px] text-muted-foreground uppercase tracking-wider">{data.label}</span>
-          {meta ? <span className="truncate text-[11px] text-muted-foreground/64">{meta}</span> : null}
-        </div>
-        <Handle type="source" position={Position.Right} isConnectable={false} />
-      </div>
-    );
-  }
+function CardView({ data }: NodeProps<Node<CardData, "card">>) {
+  const { box, node, state, showDelta } = data;
+  const flag = showDelta ? node.diff : undefined;
+  const changed = showDelta && !!node.delta;
+  const link = !!(node.href || node.members);
+  const child = !!box.parent;
   return (
     <div
-      title={data.label}
+      title={node.label}
       className={cn(
-        "relative flex size-full flex-col justify-center gap-0.5 rounded-xl border bg-card px-3 text-card-foreground shadow-xs/5 transition-[opacity,box-shadow,border-color] duration-150",
-        data.kind === "external" && "border-dashed bg-background",
-        data.kind === "family" && "shadow-[0_3px_0_-1px_var(--card),0_3px_0_0_var(--border),0_6px_0_-2px_var(--card),0_6px_0_-1px_var(--border)]",
-        link && "cursor-pointer hover:border-ring/64 hover:shadow-sm/5",
-        data.state === "dim" && "opacity-30",
-        data.state === "active" && "border-ring ring-2 ring-ring/24",
-        flag === "added" && "border-success/64 ring-2 ring-success/16",
-        flag === "removed" && "border-dashed opacity-60",
+        "relative flex size-full items-center gap-2.5 rounded-xl border bg-card text-card-foreground shadow-xs/5 transition-[opacity,box-shadow,border-color] duration-150 not-dark:bg-clip-padding",
+        child ? "gap-2 px-2.5" : "px-3",
+        node.kind === "external" && "border-dashed bg-background shadow-none",
+        link && "cursor-pointer hover:border-ring/56 hover:shadow-sm/5",
+        state === "dim" && "opacity-[0.18]",
+        state === "active" && "border-ring/72 shadow-md/5 ring-2 ring-ring/16",
+        changed && "ring-2 ring-warning/32",
+        flag === "added" && "border-success/64 ring-2 ring-success/24",
+        flag === "removed" && "border-dashed opacity-56",
       )}
     >
       <Handle type="target" position={Position.Left} isConnectable={false} />
-      <div className="truncate font-medium text-[13px] leading-tight">{data.label}</div>
-      {meta ? <div className="truncate text-[11px] text-muted-foreground leading-tight">{meta}</div> : null}
+      <span className={cn("flex shrink-0 items-center justify-center rounded-lg border bg-muted/72 text-muted-foreground dark:bg-muted/48", child ? "size-6 [&_svg]:size-3.5" : "size-8 [&_svg]:size-4")}>{nodeIcon(node, box.band)}</span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className={cn("truncate font-semibold leading-tight", child ? "text-xs" : "text-[13px]")}>{box.label}</span>
+        {box.meta ? <span className="truncate text-[11px] text-muted-foreground leading-tight">{box.meta}</span> : null}
+      </span>
       {flag ? <DiffBadge mark={flag} className="absolute -top-2 -left-2" /> : null}
-      {delta ? (
-        <span className="absolute -top-2.5 right-2 flex gap-0.5" title={`${delta.added} added · ${delta.modified} changed · ${delta.removed} removed${delta.breaking ? ` · ${delta.breaking} breaking` : ""}`}>
-          {delta.breaking ? <Badge variant="error" size="sm" className="bg-card">!{delta.breaking}</Badge> : null}
-          {delta.added ? <Badge variant="success" size="sm" className="bg-card">+{delta.added}</Badge> : null}
-          {delta.modified ? <Badge variant="warning" size="sm" className="bg-card">~{delta.modified}</Badge> : null}
-          {delta.removed ? <Badge variant="secondary" size="sm" className="bg-card">−{delta.removed}</Badge> : null}
-        </span>
-      ) : null}
+      {showDelta ? <DeltaBadges node={node} /> : null}
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </div>
   );
 }
 
-/** Point where the segment from the box center towards (tx, ty) leaves the box. */
-function borderPoint(cx: number, cy: number, w: number, h: number, tx: number, ty: number): [number, number] {
-  const dx = tx - cx;
-  const dy = ty - cy;
-  if (dx === 0 && dy === 0) return [cx, cy];
-  const sx = dx === 0 ? Infinity : w / 2 / Math.abs(dx);
-  const sy = dy === 0 ? Infinity : h / 2 / Math.abs(dy);
-  const s = Math.min(sx, sy);
-  return [cx + dx * s, cy + dy * s];
+function ContainerView({ data }: NodeProps<Node<CardData, "container">>) {
+  const { box, node, state, showDelta } = data;
+  const flag = showDelta ? node.diff : undefined;
+  const link = !!(node.href || node.members);
+  return (
+    <div
+      title={node.label}
+      className={cn(
+        "relative flex size-full flex-col rounded-2xl border bg-muted/56 shadow-xs/5 transition-[opacity,border-color] duration-150 dark:bg-muted/32",
+        node.kind === "family" && "border-dashed",
+        link && "cursor-pointer hover:border-ring/48",
+        state === "dim" && "opacity-[0.18]",
+        state === "active" && "border-ring/56",
+        showDelta && node.delta && "ring-2 ring-warning/24",
+        flag === "added" && "border-success/56",
+        flag === "removed" && "opacity-56",
+      )}
+    >
+      <Handle type="target" position={Position.Left} isConnectable={false} />
+      <div className="flex h-9 shrink-0 items-center gap-2 rounded-t-2xl border-b bg-card/72 px-3 dark:bg-card/48">
+        <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-3.5">{nodeIcon(node, box.band)}</span>
+        <span className="truncate font-semibold text-xs">{box.label}</span>
+        {box.meta ? <span className="ms-auto shrink-0 truncate text-[11px] text-muted-foreground">{box.meta}</span> : null}
+      </div>
+      {showDelta ? <DeltaBadges node={node} /> : null}
+      <Handle type="source" position={Position.Right} isConnectable={false} />
+    </div>
+  );
 }
 
-function ProtoEdgeView({ id, source, target, data, markerEnd }: EdgeProps<ProtoEdge>) {
-  const from = useInternalNode(source);
-  const to = useInternalNode(target);
-  if (!from || !to || !data) return null;
-  const fw = from.measured.width ?? from.width ?? 100;
-  const fh = from.measured.height ?? from.height ?? 40;
-  const tw = to.measured.width ?? to.width ?? 100;
-  const th = to.measured.height ?? to.height ?? 40;
-  const fcx = from.internals.positionAbsolute.x + fw / 2;
-  const fcy = from.internals.positionAbsolute.y + fh / 2;
-  const tcx = to.internals.positionAbsolute.x + tw / 2;
-  const tcy = to.internals.positionAbsolute.y + th / 2;
-  const [sx, sy] = borderPoint(fcx, fcy, fw + 6, fh + 6, tcx, tcy);
-  const [ex, ey] = borderPoint(tcx, tcy, tw + 8, th + 8, fcx, fcy);
-  const mx = (sx + ex) / 2;
-  const my = (sy + ey) / 2;
-  const len = Math.hypot(ex - sx, ey - sy) || 1;
-  const bend = data.offset + Math.min(24, len * 0.07);
-  const cx = mx + (-(ey - sy) / len) * bend;
-  const cy = my + ((ex - sx) / len) * bend;
-  const path = `M ${sx},${sy} Q ${cx},${cy} ${ex},${ey}`;
-  const lx = 0.25 * sx + 0.5 * cx + 0.25 * ex;
-  const ly = 0.25 * sy + 0.5 * cy + 0.25 * ey;
-  const removed = data.showDelta && data.diff === "removed";
-  const added = data.showDelta && data.diff === "added";
-  const stroke = removed ? "var(--d-removed)" : protocolColor(data.protocol);
-  const width = strokeWidth(data.weight) + (data.state === "active" ? 0.9 : 0);
-  const opacity = data.state === "dim" ? 0.08 : data.state === "active" ? 1 : data.protocol === "import" ? 0.4 : 0.62;
+function LaneView({ data }: NodeProps<Node<LaneData, "lane">>) {
+  return (
+    <div className="pointer-events-none size-full rounded-2xl bg-muted/40 dark:bg-muted/20">
+      <div className="px-4 pt-3.5 font-medium text-muted-foreground text-xs">{data.lane.label}</div>
+    </div>
+  );
+}
+
+function strokeWidth(total: number): number {
+  return Math.min(3, 1.2 + Math.log10(Math.max(1, total)) * 0.6);
+}
+
+function BundleView({ id, data }: EdgeProps<BundleEdge>) {
+  if (!data) return null;
+  const { bundle, state, showDelta, markers } = data;
+  const removed = showDelta && bundle.diff === "removed";
+  const added = showDelta && bundle.diff === "added";
+  const stroke = removed ? "var(--d-removed)" : protocolColor(bundle.protocol);
+  const marker = `url(#${markers}-${removed ? "removed" : bundle.protocol})`;
+  const opacity = state === "dim" ? 0.12 : state === "active" ? 1 : bundle.protocol === "import" ? 0.5 : 0.78;
+  const showPill = bundle.protocol !== "import" || state === "active" || added;
   return (
     <>
-      <BaseEdge id={id} path={path} {...(markerEnd ? { markerEnd } : {})} interactionWidth={16} style={{ stroke, strokeWidth: width, opacity, strokeDasharray: removed ? "5 4" : data.kind === "spawns" ? "2 3" : undefined }} />
-      {(data.hovered || data.state === "active" || added) && data.state !== "dim" ? (
+      <g style={{ opacity }} className="transition-opacity duration-150">
+        <path
+          id={id}
+          d={bundle.path}
+          fill="none"
+          style={{ stroke, strokeWidth: strokeWidth(bundle.total) + (state === "active" ? 0.6 : 0), strokeDasharray: removed ? "5 4" : bundle.kinds.every((kind) => kind === "spawns") ? "3 3" : undefined, strokeLinecap: "round" }}
+          {...(bundle.forward > 0 ? { markerEnd: marker } : {})}
+          {...(bundle.backward > 0 ? { markerStart: marker } : {})}
+        />
+      </g>
+      <path d={bundle.path} fill="none" stroke="transparent" strokeWidth={16} className="react-flow__edge-interaction" />
+      {showPill ? (
         <EdgeLabelRenderer>
-          <div className="nodrag nopan pointer-events-none absolute flex items-center gap-1.5 whitespace-nowrap rounded-md border bg-popover px-1.5 py-0.5 font-medium text-[11px] text-popover-foreground shadow-xs/5" style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}>
-            {added ? <DiffBadge mark="added" /> : removed ? <DiffBadge mark="removed" /> : null}
-            <ProtocolDot protocol={data.protocol} />
-            <span>{PROTOCOL_LABELS[data.protocol]}</span>
-            {data.label ? <span className="text-muted-foreground">{data.label}</span> : null}
-          </div>
+          <button
+            type="button"
+            className={cn(
+              "nodrag nopan pointer-events-auto absolute flex h-5 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border bg-popover px-2 font-medium text-[11px] text-popover-foreground tabular-nums shadow-xs/5 transition-[opacity,border-color] duration-150 hover:border-ring/56",
+              state === "dim" && "opacity-[0.18]",
+              state === "active" && "border-ring/56",
+              removed && "border-dashed text-muted-foreground",
+            )}
+            style={{ width: bundle.pill.w, transform: `translate(-50%, -50%) translate(${bundle.pill.x}px, ${bundle.pill.y}px)` }}
+            aria-label={`${PROTOCOL_LABELS[bundle.protocol]} edge, ${bundle.total} ${bundle.bidirectional ? "both ways" : ""}`}
+            onClick={() => data.onSelect(bundle.id)}
+            onMouseEnter={() => data.onHover(bundle.id)}
+            onMouseLeave={() => data.onHover(null)}
+          >
+            {added ? <span className="font-mono text-success">+</span> : null}
+            <ProtocolDot protocol={bundle.protocol} />
+            <span>{bundle.pill.text}</span>
+            {bundle.bidirectional ? <ArrowLeftRightIcon className="size-3 text-muted-foreground" aria-label="both directions" /> : null}
+          </button>
         </EdgeLabelRenderer>
       ) : null}
     </>
   );
 }
 
-const nodeTypes = { box: BoxNodeView };
-const edgeTypes = { proto: ProtoEdgeView };
+/** Invisible box over the whole drawing, so fitting the view includes arcs and pills. */
+function BoundsView() {
+  return null;
+}
 
-function Readout({ nodes, edges }: { nodes: number; edges: number }) {
+const nodeTypes = { card: CardView, container: ContainerView, lane: LaneView, bounds: BoundsView };
+const edgeTypes = { bundle: BundleView };
+
+/** Arrowheads per protocol; `auto-start-reverse` lets one marker serve both ends. */
+function Markers({ prefix }: { prefix: string }) {
+  return (
+    <svg aria-hidden="true" className="pointer-events-none absolute size-0">
+      <defs>
+        {[...PROTOCOLS, "removed" as const].map((key) => (
+          <marker key={key} id={`${prefix}-${key}`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+            <path d="M 0 0.5 L 9.5 5 L 0 9.5 z" style={{ fill: key === "removed" ? "var(--d-removed)" : protocolColor(key) }} />
+          </marker>
+        ))}
+      </defs>
+    </svg>
+  );
+}
+
+function Readout({ nodes, edges, scope }: { nodes: number; edges: number; scope?: string }) {
   const { zoom } = useViewport();
   return (
-    <Badge variant="outline" className="pointer-events-none absolute bottom-3 left-3 z-10 bg-background font-mono text-muted-foreground tabular-nums">
-      {nodes} nodes · {edges} edges · {zoom.toFixed(2)}×
+    <Badge variant="outline" className="pointer-events-none absolute bottom-3 left-3 z-10 bg-background font-normal text-muted-foreground tabular-nums">
+      {nodes} nodes · {edges} edges · {zoom.toFixed(2)}×{scope ? ` · ${scope}/ omitted` : ""}
     </Badge>
   );
 }
@@ -214,7 +270,7 @@ function ZoomControls() {
   const controls = [
     { label: "Zoom out", icon: <MinusIcon />, run: () => void zoomOut({ duration: 200 }) },
     { label: "Zoom in", icon: <PlusIcon />, run: () => void zoomIn({ duration: 200 }) },
-    { label: "Fit to view", icon: <MaximizeIcon />, run: () => void fitView({ padding: 0.1, duration: 250 }) },
+    { label: "Fit to view", icon: <MaximizeIcon />, run: () => void fitView({ ...FIT, duration: 250 }) },
   ];
   return (
     <TooltipProvider delay={300}>
@@ -230,9 +286,48 @@ function ZoomControls() {
   );
 }
 
-type Selection = { type: "edge" | "node"; id: string } | null;
+type Selection = { type: "bundle" | "node"; id: string } | null;
 
-function Inspector({ view, selection, showDelta, onClose }: { view: MapView; selection: Selection; showDelta: boolean; onClose: () => void }) {
+function EdgeEntities({ edge, labelOf, open }: { edge: MapEdge; labelOf: (id: string) => string; open: boolean }) {
+  return (
+    <section className="flex flex-col gap-2">
+      <h4 className="flex min-w-0 flex-wrap items-center gap-x-1.5 font-medium text-xs">
+        <span className="truncate">{labelOf(edge.from)}</span>
+        <span className="text-muted-foreground">→</span>
+        <span className="truncate">{labelOf(edge.to)}</span>
+        <span className="text-muted-foreground">· {edge.label ?? (edge.weight > 1 ? `${edge.weight} imports` : edge.kind)}</span>
+      </h4>
+      {edge.entities.length > 0 ? (
+        <ul className="flex flex-col gap-1.5">
+          {edge.entities.map((entity) => (
+            <li key={entity.id} className="flex min-w-0 items-center gap-2">
+              <KindBadge kind={entity.kind} />
+              {entity.href ? (
+                <a className="min-w-0 truncate font-mono text-[0.8125rem] hover:underline hover:underline-offset-4" href={entity.href} tabIndex={open ? 0 : -1}>
+                  {entity.name}
+                </a>
+              ) : (
+                <span className="min-w-0 truncate font-mono text-[0.8125rem]">{entity.name}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {edge.entityTotal > edge.entities.length && edge.entities.length > 0 ? <p className="text-muted-foreground text-xs">+{edge.entityTotal - edge.entities.length} more</p> : null}
+      {edge.sources.length > 0 ? (
+        <ul className="flex flex-col gap-1">
+          {edge.sources.slice(0, edge.entities.length > 0 ? 3 : 8).map((source, index) => (
+            <li key={`${source.label}-${index}`} className="min-w-0">
+              <SourceLink link={source} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+function Inspector({ view, layout, selection, showDelta, onClose }: { view: MapView; layout: DiagramLayout; selection: Selection; showDelta: boolean; onClose: () => void }) {
   // Keep the last content while the panel slides out.
   const [shown, setShown] = useState<Selection>(selection);
   useEffect(() => {
@@ -240,72 +335,53 @@ function Inspector({ view, selection, showDelta, onClose }: { view: MapView; sel
   }, [selection]);
   const open = selection !== null;
   const labelOf = (id: string) => view.nodes.find((node) => node.id === id)?.label ?? id;
-  const edge = shown?.type === "edge" ? view.edges.find((candidate) => candidate.id === shown.id) : undefined;
+  const bundle = shown?.type === "bundle" ? layout.bundles.find((candidate) => candidate.id === shown.id) : undefined;
+  const edges = bundle ? bundle.edges.map((id) => view.edges.find((edge) => edge.id === id)).filter((edge): edge is MapEdge => !!edge) : [];
   const node = shown?.type === "node" ? view.nodes.find((candidate) => candidate.id === shown.id) : undefined;
+  const close = (
+    <Button variant="ghost" size="icon-sm" className="-me-1.5 -mt-0.5" aria-label="Close" onClick={onClose} tabIndex={open ? 0 : -1}>
+      <XIcon />
+    </Button>
+  );
   return (
     <aside
       data-open={open}
       aria-hidden={!open}
-      aria-label={edge ? "Edge details" : "Package family"}
-      className="absolute inset-y-2 right-2 z-20 flex w-[min(22rem,calc(100%-1rem))] flex-col rounded-xl border bg-popover not-dark:bg-clip-padding text-popover-foreground shadow-lg/5 transition-[translate,opacity] duration-200 ease-out data-[open=false]:pointer-events-none data-[open=false]:translate-x-6 data-[open=false]:opacity-0 max-sm:inset-x-2 max-sm:top-auto max-sm:h-[65%] max-sm:w-auto"
+      aria-label={bundle ? "Edge details" : "Package family"}
+      className="absolute inset-y-2 right-2 z-20 flex w-[min(24rem,calc(100%-1rem))] flex-col rounded-xl border bg-popover not-dark:bg-clip-padding text-popover-foreground shadow-lg/5 transition-[translate,opacity] duration-200 ease-out data-[open=false]:pointer-events-none data-[open=false]:translate-x-6 data-[open=false]:opacity-0 max-sm:inset-x-2 max-sm:top-auto max-sm:h-[65%] max-sm:w-auto"
     >
-      {edge ? (
+      {bundle ? (
         <>
           <header className="flex items-start gap-3 border-b px-4 py-3">
             <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-              <div className="flex items-center gap-1.5">
-                <KindBadge protocol={edge.protocol} label={PROTOCOL_LABELS[edge.protocol]} />
-                {edge.diff && showDelta ? <DiffBadge mark={edge.diff} label /> : null}
-                <span className="text-muted-foreground text-xs">
-                  {edge.kind}
-                  {edge.label ? ` · ${edge.label}` : edge.weight > 1 ? ` · ${edge.weight} imports` : ""}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <KindBadge protocol={bundle.protocol} label={PROTOCOL_LABELS[bundle.protocol]} />
+                {bundle.bidirectional ? (
+                  <Badge variant="outline" className="gap-1">
+                    <ArrowLeftRightIcon />
+                    both ways
+                  </Badge>
+                ) : null}
+                {bundle.diff && showDelta ? <DiffBadge mark={bundle.diff} label /> : null}
+                <span className="text-muted-foreground text-xs tabular-nums">
+                  {bundle.total.toLocaleString("en-US")} {bundle.protocol === "import" ? "imports" : "carried"}
+                  {edges.length > 1 ? ` · ${edges.length} edges` : ""}
                 </span>
               </div>
               <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 font-medium text-sm">
-                <span className="truncate">{labelOf(edge.from)}</span>
-                <span className="text-muted-foreground">→</span>
-                <span className="truncate">{labelOf(edge.to)}</span>
+                <span className="truncate">{labelOf(bundle.from)}</span>
+                <span className="text-muted-foreground">{bundle.bidirectional ? "⇄" : bundle.forward > 0 ? "→" : "←"}</span>
+                <span className="truncate">{labelOf(bundle.to)}</span>
               </div>
             </div>
-            <Button variant="ghost" size="icon-sm" className="-me-1.5 -mt-0.5" aria-label="Close" onClick={onClose} tabIndex={open ? 0 : -1}>
-              <XIcon />
-            </Button>
+            {close}
           </header>
           <ScrollArea className="min-h-0 flex-1">
             <div className="flex flex-col gap-5 px-4 py-3.5">
-              {edge.entities.length > 0 ? (
-                <section className="flex flex-col gap-2">
-                  <h4 className="font-medium text-muted-foreground text-xs">Carried across this edge · {edge.entityTotal}</h4>
-                  <ul className="flex flex-col gap-1.5">
-                    {edge.entities.map((entity) => (
-                      <li key={entity.id} className="flex min-w-0 items-center gap-2">
-                        <KindBadge kind={entity.kind} />
-                        {entity.href ? (
-                          <a className="min-w-0 truncate font-mono text-[0.8125rem] hover:underline hover:underline-offset-4" href={entity.href} tabIndex={open ? 0 : -1}>
-                            {entity.name}
-                          </a>
-                        ) : (
-                          <span className="min-w-0 truncate font-mono text-[0.8125rem]">{entity.name}</span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                  {edge.entityTotal > edge.entities.length ? <p className="text-muted-foreground text-xs">+{edge.entityTotal - edge.entities.length} more</p> : null}
-                </section>
-              ) : null}
-              {edge.sources.length > 0 ? (
-                <section className="flex flex-col gap-2">
-                  <h4 className="font-medium text-muted-foreground text-xs">Evidence</h4>
-                  <ul className="flex flex-col gap-1.5">
-                    {edge.sources.map((source, index) => (
-                      <li key={`${source.label}-${index}`} className="min-w-0">
-                        <SourceLink link={source} />
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ) : null}
-              {edge.entities.length === 0 && edge.sources.length === 0 ? <p className="text-muted-foreground text-sm">No entities or source locations were recorded for this edge.</p> : null}
+              {edges.map((edge) => (
+                <EdgeEntities key={edge.id} edge={edge} labelOf={labelOf} open={open} />
+              ))}
+              {edges.every((edge) => edge.entities.length === 0 && edge.sources.length === 0) ? <p className="text-muted-foreground text-sm">No entities or source locations were recorded for this edge.</p> : null}
             </div>
           </ScrollArea>
         </>
@@ -320,9 +396,7 @@ function Inspector({ view, selection, showDelta, onClose }: { view: MapView; sel
               <span className="truncate font-medium font-mono text-sm">{node.label}</span>
               <span className="text-muted-foreground text-xs">{[node.role, node.group].filter(Boolean).join(" · ")}</span>
             </div>
-            <Button variant="ghost" size="icon-sm" className="-me-1.5 -mt-0.5" aria-label="Close" onClick={onClose} tabIndex={open ? 0 : -1}>
-              <XIcon />
-            </Button>
+            {close}
           </header>
           <ScrollArea className="min-h-0 flex-1">
             <div className="flex flex-col gap-2 px-4 py-3.5">
@@ -348,113 +422,141 @@ function Inspector({ view, selection, showDelta, onClose }: { view: MapView; sel
   );
 }
 
+/** Nodes and bundles to keep lit around a focused node or bundle; `null` when nothing is focused. */
+function spotlight(layout: DiagramLayout, focusNode: string | null, focusBundle: string | null): { nodes: Set<string>; bundles: Set<string> } | null {
+  const boxes = new Map(layout.boxes.map((box) => [box.id, box]));
+  const nodes = new Set<string>();
+  const bundles = new Set<string>();
+  const lightBundle = (bundle: DiagramBundle) => {
+    bundles.add(bundle.id);
+    for (const id of [bundle.from, bundle.to, ...bundle.members]) nodes.add(id);
+  };
+  if (focusBundle) {
+    const bundle = layout.bundles.find((candidate) => candidate.id === focusBundle);
+    if (bundle) lightBundle(bundle);
+  } else if (focusNode && boxes.has(focusNode)) {
+    const box = boxes.get(focusNode) as DiagramBox;
+    nodes.add(focusNode);
+    for (const bundle of layout.bundles) {
+      const touches = bundle.members.includes(focusNode) || (box.container && (bundle.from === focusNode || bundle.to === focusNode));
+      if (touches) lightBundle(bundle);
+    }
+    if (box.container) for (const child of layout.boxes) if (child.parent === focusNode) nodes.add(child.id);
+  } else {
+    return null;
+  }
+  // Parents of lit children stay lit (their frame), and lit containers light their own frame only.
+  for (const id of [...nodes]) {
+    const parent = boxes.get(id)?.parent;
+    if (parent) nodes.add(parent);
+  }
+  return { nodes, bundles };
+}
+
 function MapCanvas({ view, views, onView, height, compact, deltaBase, exploreHref, title, description }: { view: MapView; views: MapView[]; onView: (id: string) => void; height: number; compact: boolean; deltaBase?: string; exploreHref?: string; title?: string; description?: string }) {
   const present = useMemo(() => PROTOCOLS.filter((protocol) => view.edges.some((edge) => edge.protocol === protocol && edge.diff !== "removed")), [view]);
   // Process spawns usually outnumber every other edge; start with them folded when the view has protocol edges of other kinds.
   const [shownProtocols, setShownProtocols] = useState<Protocol[]>(() => present.filter((protocol) => !(protocol === "spawn" && present.some((other) => other !== "spawn" && other !== "import"))));
-  const hidden = useMemo(() => new Set(present.filter((protocol) => !shownProtocols.includes(protocol))), [present, shownProtocols]);
   const [selection, setSelection] = useState<Selection>(null);
   const [hoverNode, setHoverNode] = useState<string | null>(null);
-  const [hoverEdge, setHoverEdge] = useState<string | null>(null);
+  const [hoverBundle, setHoverBundle] = useState<string | null>(null);
   const hasDelta = view.nodes.some((node) => node.diff || node.delta) || view.edges.some((edge) => edge.diff);
   const [showDelta, setShowDelta] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const [aspect, setAspect] = useState(2.2);
+  useEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    const update = () => {
+      const next = Math.round((element.clientWidth / Math.max(1, element.clientHeight)) * 10) / 10;
+      if (Number.isFinite(next) && next > 0) setAspect(next);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
-  const visibleEdges = useMemo(() => view.edges.filter((edge) => !hidden.has(edge.protocol) && (showDelta || edge.diff !== "removed")), [view, hidden, showDelta]);
-  // Nodes whose every edge is filtered out are folded too (nodes without edges always stay).
-  const visibleNodes = useMemo(() => {
-    const linked = new Set<string>();
-    for (const edge of view.edges) linked.add(edge.from).add(edge.to);
-    const shown = new Set<string>();
-    for (const edge of visibleEdges) shown.add(edge.from).add(edge.to);
-    const leaves = view.nodes.filter((node) => !node.container && (showDelta || node.diff !== "removed") && (shown.has(node.id) || !linked.has(node.id)));
-    const parents = new Set(leaves.map((node) => node.parent).filter((id): id is string => !!id));
-    return view.nodes.filter((node) => (node.container ? parents.has(node.id) || shown.has(node.id) : leaves.includes(node)));
-  }, [view, visibleEdges, showDelta]);
+  const layout = useMemo(() => {
+    const hidden = new Set(present.filter((protocol) => !shownProtocols.includes(protocol)));
+    return layoutDiagram(view, { ...visibleSelection(view, hidden, showDelta), aspect });
+  }, [view, present, shownProtocols, showDelta, aspect]);
+
   const { fitView } = useReactFlow();
-  const visibleKey = visibleNodes.map((node) => node.id).join("|");
+  const layoutKey = `${layout.width}x${layout.height}:${layout.boxes.length}`;
   const firstFit = useRef(true);
   useEffect(() => {
     if (firstFit.current) {
       firstFit.current = false;
       return;
     }
-    const frame = requestAnimationFrame(() => void fitView({ padding: 0.1, duration: 250 }));
+    const frame = requestAnimationFrame(() => void fitView({ ...FIT, duration: 250 }));
     return () => cancelAnimationFrame(frame);
-  }, [visibleKey, fitView]);
-  const focus = selection?.type === "node" ? selection.id : hoverNode;
-  const focusEdge = selection?.type === "edge" ? selection.id : null;
-  const connected = useMemo(() => {
-    if (!focus) return null;
-    const ids = new Set<string>([focus]);
-    for (const edge of visibleEdges) if (edge.from === focus || edge.to === focus) ids.add(edge.from).add(edge.to);
-    return ids;
-  }, [focus, visibleEdges]);
+  }, [layoutKey, fitView]);
 
-  const nodes: BoxNode[] = useMemo(() => {
-    const containers = visibleNodes.filter((node) => node.container).map((node) => node.id);
-    // Containers keep the precomputed size of every member; shrink them to the members still
-    // shown (innermost first) so folded nodes leave no empty boxes behind.
-    const rects = new Map(visibleNodes.map((node) => [node.id, { x: node.x, y: node.y, w: node.w, h: node.h }]));
-    for (const container of visibleNodes.filter((node) => node.container).sort((a, b) => a.w * a.h - b.w * b.h)) {
-      const members = visibleNodes.filter((node) => node.parent === container.id).map((node) => rects.get(node.id)).filter((rect) => !!rect);
-      if (members.length === 0) continue;
-      const left = Math.min(...members.map((rect) => rect.x)) - 16;
-      const top = Math.min(...members.map((rect) => rect.y)) - 34;
-      const right = Math.max(...members.map((rect) => rect.x + rect.w)) + 16;
-      const bottom = Math.max(...members.map((rect) => rect.y + rect.h)) + 16;
-      rects.set(container.id, { x: left, y: top, w: Math.max(right - left, 160), h: bottom - top });
-    }
-    const rectOf = (node: MapNode) => rects.get(node.id) ?? { x: node.x, y: node.y, w: node.w, h: node.h };
-    const mapX = compressAxis(visibleNodes.map((node) => [rectOf(node).x, rectOf(node).x + rectOf(node).w]), 64);
-    const mapY = compressAxis(visibleNodes.map((node) => [rectOf(node).y, rectOf(node).y + rectOf(node).h]), 48);
-    return visibleNodes.map((node) => {
-      const rect = rectOf(node);
-      const state: BoxData["state"] = connected ? (connected.has(node.id) ? "active" : "dim") : focusEdge ? (visibleEdges.some((edge) => edge.id === focusEdge && (edge.from === node.id || edge.to === node.id)) ? "active" : "dim") : "normal";
-      return {
-        id: node.id,
-        type: "box" as const,
-        position: { x: mapX(rect.x), y: mapY(rect.y) },
-        width: rect.w,
-        height: rect.h,
-        data: { ...node, state, showDelta },
+  const focusNode = selection?.type === "node" ? selection.id : hoverNode;
+  const focusBundle = selection?.type === "bundle" ? selection.id : hoverBundle;
+  const lit = useMemo(() => spotlight(layout, focusNode, focusBundle), [layout, focusNode, focusBundle]);
+  const markers = `gt-arrow-${useId().replace(/:/g, "")}`;
+  const select = useCallback((id: string) => setSelection({ type: "bundle", id }), []);
+
+  const nodes: DiagramNode[] = useMemo(() => {
+    const byId = new Map(view.nodes.map((node) => [node.id, node]));
+    const out: DiagramNode[] = [
+      { id: "diagram:bounds", type: "bounds" as const, position: { x: 0, y: 0 }, width: layout.width, height: layout.height, data: {}, draggable: false, connectable: false, selectable: false, focusable: false, zIndex: 0, style: { width: layout.width, height: layout.height, pointerEvents: "none" as const } },
+    ];
+    out.push(...layout.lanes.map((lane) => ({
+      id: `lane:${lane.band}`,
+      type: "lane" as const,
+      position: { x: lane.x, y: lane.y },
+      width: lane.w,
+      height: lane.h,
+      data: { lane },
+      draggable: false,
+      connectable: false,
+      selectable: false,
+      focusable: false,
+      zIndex: 0,
+      style: { width: lane.w, height: lane.h, pointerEvents: "none" as const },
+    })));
+    for (const box of layout.boxes) {
+      const node = byId.get(box.id);
+      if (!node) continue;
+      const state: State = lit ? (lit.nodes.has(box.id) ? "active" : "dim") : "normal";
+      out.push({
+        id: box.id,
+        type: box.container ? ("container" as const) : ("card" as const),
+        position: { x: box.x, y: box.y },
+        width: box.w,
+        height: box.h,
+        data: { box, node, state: box.container && state === "active" && focusNode !== box.id ? "normal" : state, showDelta },
         draggable: false,
         connectable: false,
         selectable: false,
-        zIndex: node.container ? 0 : containers.length > 0 ? 2 : 1,
-        style: { width: rect.w, height: rect.h },
-      };
-    });
-  }, [visibleNodes, connected, focusEdge, visibleEdges, showDelta]);
-
-  const edges: ProtoEdge[] = useMemo(() => {
-    const pairs = new Map<string, string[]>();
-    for (const edge of visibleEdges) {
-      const key = [edge.from, edge.to].sort().join("\u0000");
-      const list = pairs.get(key) ?? [];
-      list.push(edge.id);
-      pairs.set(key, list);
+        zIndex: box.container ? 1 : 4,
+        style: { width: box.w, height: box.h },
+      });
     }
-    return visibleEdges.map((edge) => {
-      const list = pairs.get([edge.from, edge.to].sort().join("\u0000")) ?? [edge.id];
-      const index = list.indexOf(edge.id);
-      const offset = (index - (list.length - 1) / 2) * 16 * (edge.from < edge.to ? 1 : -1);
-      const state: ProtoData["state"] = focusEdge ? (focusEdge === edge.id ? "active" : "dim") : connected ? (edge.from === focus || edge.to === focus ? "active" : "dim") : "normal";
-      const stroke = showDelta && edge.diff === "removed" ? "var(--d-removed)" : protocolColor(edge.protocol);
-      return {
-        id: edge.id,
-        source: edge.from,
-        target: edge.to,
-        type: "proto" as const,
-        data: { ...edge, state, offset, showDelta, hovered: hoverEdge === edge.id },
-        markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 12, height: 12 },
-        zIndex: state === "active" ? 3 : 1,
+    return out;
+  }, [view, layout, lit, showDelta, focusNode]);
+
+  const edges: BundleEdge[] = useMemo(
+    () =>
+      layout.bundles.map((bundle) => ({
+        id: bundle.id,
+        source: bundle.from,
+        target: bundle.to,
+        type: "bundle" as const,
+        data: { bundle, state: lit ? (lit.bundles.has(bundle.id) ? "active" : "dim") : "normal", showDelta, markers, onSelect: select, onHover: setHoverBundle },
+        zIndex: 2,
         selectable: false,
         focusable: true,
-      };
-    });
-  }, [visibleEdges, focusEdge, connected, focus, hoverEdge, showDelta]);
+      })),
+    [layout, lit, showDelta, markers, select],
+  );
 
   const close = useCallback(() => setSelection(null), []);
+  const cards = layout.boxes.filter((box) => !box.container).length;
 
   return (
     <Frame>
@@ -504,14 +606,15 @@ function MapCanvas({ view, views, onView, height, compact, deltaBase, exploreHre
           <ZoomControls />
         </div>
       </div>
-      <FramePanel className="relative overflow-hidden p-0" style={{ height }}>
-        <ReactFlow<BoxNode, ProtoEdge>
+      <FramePanel ref={panel} className="gt-diagram relative overflow-hidden p-0" style={{ height }}>
+        <Markers prefix={markers} />
+        <ReactFlow<DiagramNode, BundleEdge>
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           fitView
-          fitViewOptions={{ padding: 0.1 }}
+          fitViewOptions={FIT}
           minZoom={0.15}
           maxZoom={2.5}
           nodesDraggable={false}
@@ -521,21 +624,35 @@ function MapCanvas({ view, views, onView, height, compact, deltaBase, exploreHre
           preventScrolling={!compact}
           proOptions={{ hideAttribution: true }}
           onNodeClick={(_, node) => {
-            if (node.data.members) setSelection({ type: "node", id: node.id });
-            else if (node.data.href) window.location.assign(node.data.href);
+            if (node.type === "lane" || node.type === "bounds") return;
+            const data = node.data as CardData;
+            if (data.node.members) setSelection({ type: "node", id: node.id });
+            else if (data.node.href) window.location.assign(data.node.href);
           }}
-          onNodeMouseEnter={(_, node) => setHoverNode(node.id)}
+          onNodeMouseEnter={(_, node) => node.type !== "lane" && node.type !== "bounds" && setHoverNode(node.id)}
           onNodeMouseLeave={() => setHoverNode(null)}
-          onEdgeClick={(_, edge) => setSelection({ type: "edge", id: edge.id })}
-          onEdgeMouseEnter={(_, edge) => setHoverEdge(edge.id)}
-          onEdgeMouseLeave={() => setHoverEdge(null)}
+          onEdgeClick={(_, edge) => setSelection({ type: "bundle", id: edge.id })}
+          onEdgeMouseEnter={(_, edge) => setHoverBundle(edge.id)}
+          onEdgeMouseLeave={() => setHoverBundle(null)}
           onPaneClick={() => setSelection(null)}
         >
           <Background variant={BackgroundVariant.Dots} gap={18} size={1.1} color="var(--grid-dot)" />
-          {!compact ? <MiniMap position="bottom-right" pannable zoomable nodeBorderRadius={6} nodeStrokeWidth={1} nodeColor={(node) => (node.data.container ? "transparent" : "var(--muted-foreground)")} nodeStrokeColor="var(--border)" maskColor="transparent" style={{ width: 160, height: 104 }} /> : null}
-          <Readout nodes={nodes.filter((node) => !node.data.container).length} edges={edges.length} />
+          {!compact ? (
+            <MiniMap
+              position="bottom-right"
+              pannable
+              zoomable
+              nodeBorderRadius={6}
+              nodeStrokeWidth={1}
+              nodeColor={(node) => (node.type === "lane" || node.type === "bounds" ? "transparent" : node.type === "container" ? "var(--muted)" : "var(--muted-foreground)")}
+              nodeStrokeColor={(node) => (node.type === "lane" || node.type === "bounds" ? "transparent" : "var(--border)")}
+              maskColor="transparent"
+              style={{ width: 160, height: 104 }}
+            />
+          ) : null}
+          <Readout nodes={cards} edges={layout.bundles.length} {...(layout.scope ? { scope: layout.scope } : {})} />
         </ReactFlow>
-        <Inspector view={view} selection={selection} showDelta={showDelta} onClose={close} />
+        <Inspector view={view} layout={layout} selection={selection} showDelta={showDelta} onClose={close} />
       </FramePanel>
       {view.ubiquitous.length > 0 || view.reduced > 0 ? (
         <FrameFooter className="flex flex-wrap items-center gap-2 py-2.5 text-muted-foreground text-xs">
@@ -562,7 +679,7 @@ function MapCanvas({ view, views, onView, height, compact, deltaBase, exploreHre
   );
 }
 
-/** Interactive architecture map over precomputed ELK coordinates (no runtime layout). */
+/** Interactive architecture diagram laid out by the semantic diagram engine (`lib/diagram.ts`). */
 export default function ArchitectureMap({ views, height = 560, compact = false, deltaBase, exploreHref, title, description }: ArchitectureMapProps) {
   const [active, setActive] = useState(views[0]?.id ?? "");
   const view = views.find((candidate) => candidate.id === active) ?? views[0];

@@ -150,7 +150,6 @@ export function CoverageView({ ctx }: { ctx: ChannelContext }) {
   }
   const sorted = [...diagnostics].sort((a, b) => b[1].count - a[1].count);
   const views = snapshot.graph.views.length;
-  const laidOut = snapshot.graph.views.filter((view) => (view.layout?.length ?? 0) > 0).length;
   const meta = snapshot.meta;
 
   return (
@@ -161,7 +160,7 @@ export function CoverageView({ ctx }: { ctx: ChannelContext }) {
           { label: "Entities", value: snapshot.entities.length.toLocaleString("en-US") },
           { label: "Flows resolved end to end", value: pct(complete, snapshot.flows.length) },
           { label: "Docs fresh", value: pct(status["fresh"] ?? 0, snapshot.docs.length) },
-          { label: "Graph views laid out", value: `${laidOut}/${views}` },
+          { label: "Graph views", value: views },
           { label: "Diagnostics", value: snapshot.diagnostics.length },
           ...(meta.durationMs !== undefined ? [{ label: "Extraction time", value: `${(meta.durationMs / 1000).toFixed(1)}s` }] : []),
         ]}

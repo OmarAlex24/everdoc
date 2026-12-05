@@ -10,7 +10,8 @@ const { channel } = Astro.params as { channel: string };
 const ctx = ctxFor(channel);
 const md = routeFor(`${channel}/reference/processes`)?.md;
 const list = ctx.snapshot.entities.filter((entity) => entity.kind === "external-process");
-const groups = groupBy(list, (entity) => ctx.shortName(entity.workspace) ?? "repository");
+// Largest owners first: the busiest spawners are what readers look for.
+const groups = groupBy(list, (entity) => ctx.shortName(entity.workspace) ?? "repository").sort((a, b) => b.entities.length - a.entities.length || (a.title < b.title ? -1 : 1));
 ---
 
-<KindPage ctx={ctx} sub="reference/processes" title="Processes" crumb="Processes" kinds={["external-process"]} groups={groups} lede={`${list.length} entries. External programs spawned by the code, grouped by workspace.`} {...(md ? { md } : {})} />
+<KindPage ctx={ctx} sub="reference/processes" title="Processes" crumb="Processes" kinds={["external-process"]} groups={groups} collapsible lede={`${list.length} external programs spawned by the code, in ${groups.length} workspaces. Expand a workspace to see each command, its arguments, and where it is spawned.`} {...(md ? { md } : {})} />

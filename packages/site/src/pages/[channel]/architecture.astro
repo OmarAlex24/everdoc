@@ -24,7 +24,7 @@ const views = ["view:system", "view:workspaces", "view:packages"].map((id) => bu
       <ArchitectureMap client:only="react" views={views} height={640} {...(ctx.headDiff?.base.channel ? { deltaBase: ctx.headDiff.base.channel } : {})}>
         <MapFallback slot="fallback" height={640} label="Loading map…" />
       </ArchitectureMap>
-      <p class="px-1 text-muted-foreground text-xs">Click an edge to see what it carries; click a workspace to open it. Coordinates come from the snapshot's precomputed layout.</p>
+      <p class="px-1 text-muted-foreground text-xs">Hover a node or edge to spotlight its connections; click an edge to see what it carries, a workspace to open it, a family to list its packages.</p>
     </div>
     <ArchitectureDetails ctx={ctx} />
   </div>

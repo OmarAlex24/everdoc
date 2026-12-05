@@ -1,5 +1,6 @@
 import { isKeyFlow, rankFlows } from "@groundtruth/llms";
 import { ArrowRightIcon, BotIcon, GitCompareArrowsIcon, NetworkIcon, WorkflowIcon } from "lucide-react";
+import { CompletenessBadge } from "../components/completeness.js";
 import { DiffBadge, EvidenceLink, KindBadge, MoreLink, ProtocolDot, SectionHeader, StatGrid, Ticks, type StatItem } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";
 import { buttonVariants } from "../components/ui/button.js";
@@ -184,7 +185,6 @@ export function HomeBody({ ctx }: { ctx: ChannelContext }) {
               <ul className={cn("-mx-2 grid", !(diff && diffTitle) && "sm:grid-cols-2 sm:gap-x-4")}>
                 {keyFlows.map((flow) => {
                   const protocol = flowProtocol(flow.id);
-                  const resolved = flow.completeness === "complete";
                   return (
                     <li key={flow.id}>
                       <a href={ctx.flowHref(flow.id)} className="group flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-accent">
@@ -198,9 +198,7 @@ export function HomeBody({ ctx }: { ctx: ChannelContext }) {
                             {flow.trigger.kind} · {flow.steps.length} steps
                           </span>
                         </span>
-                        <Badge variant={resolved ? "success" : "warning"} size="sm">
-                          {resolved ? "resolved" : (flow.completeness ?? "partial")}
-                        </Badge>
+                        <CompletenessBadge completeness={flow.completeness} size="sm" />
                         <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" aria-hidden="true" />
                       </a>
                     </li>

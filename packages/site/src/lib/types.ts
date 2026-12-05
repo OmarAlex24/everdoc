@@ -31,14 +31,12 @@ export interface MapNode {
   role?: string;
   runtime?: string;
   group?: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  /** True when other nodes of the view are laid out inside this one. */
+  /** True when other nodes of the view are drawn inside this one. */
   container: boolean;
-  /** Containing node in this view's layout. */
+  /** Containing node in this view (e.g. the family a package was collapsed into). */
   parent?: string;
+  /** Distinct entities this node handles over its busiest inbound protocol, e.g. 282 RPCs. */
+  serves?: { protocol: Protocol; count: number };
   href?: string;
   /** Members of a collapsed package family. */
   members?: LinkRef[];

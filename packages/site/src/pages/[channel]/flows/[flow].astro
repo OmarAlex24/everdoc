@@ -1,6 +1,7 @@
 ---
 import { rankFlows } from "@groundtruth/llms";
 import Layout from "../../../components/Layout.astro";
+import { CompletenessLegend } from "../../../components/completeness.tsx";
 import FlowSequenceViewer from "../../../islands/FlowSequenceViewer.tsx";
 import { buildSequence } from "../../../lib/flows.js";
 import { ctxFor, paramPaths, routeFor } from "../../../lib/page.js";
@@ -24,7 +25,10 @@ const next = index >= 0 && index < ranked.length - 1 ? ranked[index + 1] : undef
 <Layout title={flow.title} channel={channel} sub={`flows/${slugParam}`} {...(md ? { md } : {})} wide>
   <div class="flex flex-col gap-10">
     <FlowHeader ctx={ctx} flow={flow} model={model} rank={index + 1} md={md} />
-    <FlowSequenceViewer client:load flow={model} globalKeys />
+    <div class="flex flex-col gap-4">
+      <FlowSequenceViewer client:load flow={model} globalKeys />
+      <CompletenessLegend />
+    </div>
     <FlowSteps ctx={ctx} model={model} prev={prev} next={next} />
   </div>
 </Layout>

@@ -24,6 +24,56 @@ export function groupBy(entities: readonly RefEntity[], key: (entity: RefEntity)
     });
 }
 
+export const OTHER_GROUP = "Other";
+
+export interface NameGroup {
+  /** `A_B_*`, `A_*`, or {@link OTHER_GROUP}. */
+  title: string;
+  names: string[];
+}
+
+/**
+ * Groups names (e.g. environment variables) by their longest meaningful shared prefix:
+ * `A_B_*` when at least three names start with `A_B_`, else `A_*` when at least two of the
+ * remaining names start with `A_`, else {@link OTHER_GROUP}. Largest groups first, `Other` last.
+ */
+export function prefixGroups(names: readonly string[], separator = "_"): NameGroup[] {
+  const unique = [...new Set(names)].sort();
+  const segments = (name: string) => (name.startsWith(separator) ? [] : name.split(separator));
+  const prefix = (name: string, depth: number) => {
+    const parts = segments(name);
+    // A prefix must leave at least one segment after it (`A_B` alone is not in `A_B_*`).
+    return parts.length > depth && parts.slice(0, depth).every(Boolean) ? `${parts.slice(0, depth).join(separator)}${separator}*` : undefined;
+  };
+  const count = (list: readonly string[], depth: number) => {
+    const counts = new Map<string, number>();
+    for (const name of list) {
+      const key = prefix(name, depth);
+      if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  };
+  const groups = new Map<string, string[]>();
+  const add = (title: string, name: string) => groups.set(title, [...(groups.get(title) ?? []), name]);
+  const two = count(unique, 2);
+  const rest = unique.filter((name) => {
+    const key = prefix(name, 2);
+    if (key && (two.get(key) ?? 0) >= 3) {
+      add(key, name);
+      return false;
+    }
+    return true;
+  });
+  const one = count(rest, 1);
+  for (const name of rest) {
+    const key = prefix(name, 1);
+    add(key && (one.get(key) ?? 0) >= 2 ? key : OTHER_GROUP, name);
+  }
+  return [...groups]
+    .map(([title, list]) => ({ title, names: list }))
+    .sort((a, b) => Number(a.title === OTHER_GROUP) - Number(b.title === OTHER_GROUP) || b.names.length - a.names.length || (a.title < b.title ? -1 : 1));
+}
+
 /** Namespace of a channel-like name: the part before the first `:`, `/`, or `.` (else `general`). */
 export function channelNamespace(name: string): string {
   const match = /^([^:/.]+)[:/.]/.exec(name);

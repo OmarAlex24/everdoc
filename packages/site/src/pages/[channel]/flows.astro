@@ -1,5 +1,6 @@
 ---
 import Layout from "../../components/Layout.astro";
+import { CompletenessLegend } from "../../components/completeness.tsx";
 import FlowExplorer from "../../islands/FlowExplorer.tsx";
 import { flowList } from "../../lib/flows.js";
 import { channelPaths, ctxFor, routeFor } from "../../lib/page.js";
@@ -22,9 +23,10 @@ const pct = flows.length ? Math.round((complete / flows.length) * 100) : 0;
       ctx={ctx}
       crumbs={[{ label: "Flows" }]}
       title="Flows"
-      lede={`${flows.length} execution paths traced from their trigger through every statically resolvable hop. ${complete} (${pct}%) resolve end to end; the rest stop at a dynamic dispatch. Key flows come first, then by score; the top ${ctx.plan.flowPages.size} have a step-through page and the rest open inline.`}
+      lede={`${flows.length} execution paths traced from their trigger through every statically resolvable hop. ${complete} (${pct}%) are complete; the rest are partial, stopping at a dynamic runtime boundary. Key flows come first, then by score; the top ${ctx.plan.flowPages.size} have a step-through page and the rest open inline.`}
       md={md}
     />
+    <CompletenessLegend complete={complete} total={flows.length} />
     <FlowExplorer client:load flows={flows} dataUrl={ctx.url("flows.json")} />
   </div>
 </Layout>

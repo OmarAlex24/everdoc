@@ -427,6 +427,11 @@
     opacity 150ms,
     stroke-width 150ms;
 }
+/* Diagram layering: lanes (0) < containers (1) < edges (2) < cards (4) < pills (5). Pills are
+ * placed clear of cards; ones revealed on hover in tight spots stay readable on top. */
+.gt-diagram .react-flow__edgelabel-renderer {
+  z-index: 5;
+}
 
 /* ---------------------------------------------------------------------------
  * Sequence diagrams (SVG), drawn on coss surface variables.

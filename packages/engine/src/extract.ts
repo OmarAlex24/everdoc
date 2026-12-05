@@ -35,7 +35,6 @@ import { traceFlows, type FlowLink } from "./flows.js";
 import { commitDate } from "./git.js";
 import { buildGraph, type FileImport, type ResolvedLink } from "./graph.js";
 import { collectHistory, lastModified } from "./history.js";
-import { layoutView } from "./layout.js";
 import { compileSinkPattern } from "@groundtruth/sdk";
 import { ModuleResolver, type WorkspacePackage } from "./modules.js";
 import { Program } from "./program.js";
@@ -493,13 +492,11 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   const flows = traceFlows({ config, entities: sortedEntities, links: resolvedLinks, graph, program, workspaceOf: workspaceOfPath, nodeRuntime });
   time("flows");
 
-  // Layout every view (after flows so that external nodes exist).
+  // Every node and edge, external ones included (views are laid out by renderers, not here).
   const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
   for (const node of extraNodes) if (!nodesById.has(node.id)) nodesById.set(node.id, node);
   const edgesById = new Map(graph.edges.map((edge) => [edge.id, edge]));
   for (const edge of extraEdges) if (!edgesById.has(edge.id) && nodesById.has(edge.from) && nodesById.has(edge.to)) edgesById.set(edge.id, edge);
-  for (const view of graph.views) view.layout = await layoutView(view, nodesById, edgesById);
-  time("layout");
 
   // 11. Docs.
   const docPages = new Map<string, string>();

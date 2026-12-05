@@ -36,7 +36,6 @@
   "dependencies": {
     "@groundtruth/ir": "workspace:^",
     "@groundtruth/sdk": "workspace:^",
-    "elkjs": "^0.12.2",
     "jiti": "^2.7.0",
     "oxc-parser": "^0.161.0",
     "oxc-resolver": "^11.25.0",

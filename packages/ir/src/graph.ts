@@ -58,7 +58,11 @@ export interface GraphEdge {
   sources?: SourceRef[];
 }
 
-/** Precomputed layout rectangle for a node in a {@link GraphView}. */
+/**
+ * Layout rectangle for a node in a {@link GraphView}.
+ * @deprecated No longer written by the engine (renderers lay views out themselves, e.g. the site's
+ * diagram engine); kept so snapshots from earlier versions stay valid under `schemaVersion: 1`.
+ */
 export interface LayoutBox {
   node: Id;
   x: number;
@@ -84,6 +88,7 @@ export interface GraphView {
   description?: string;
   nodes: Id[];
   edges: Id[];
+  /** @deprecated See {@link LayoutBox}. */
   layout?: LayoutBox[];
   hidden?: GraphViewHidden;
 }

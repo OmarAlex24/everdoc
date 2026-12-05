@@ -12,6 +12,7 @@ import TypeShapeTree from "../islands/TypeShapeTree.js";
 import type { ChannelContext } from "../lib/context.js";
 import { changeMark, commitUrl, prUrl } from "../lib/diff.js";
 import type { EntityGroup } from "../lib/grouping.js";
+import { entitySignature } from "../lib/flows.js";
 import { entityProtocol } from "../lib/protocol.js";
 import { shapeRefs } from "../lib/shape.js";
 import type { LinkRef } from "../lib/types.js";
@@ -325,7 +326,55 @@ export function EntityCard({ ctx, entity, resolveRefs = true }: { ctx: ChannelCo
 }
 
 /** Grouped reference entries with group headings. */
-export function EntityList({ ctx, groups, resolveRefs = true }: { ctx: ChannelContext; groups: EntityGroup[]; resolveRefs?: boolean }) {
+/** Compact, one-line-per-entity table (collapsible groups): name, signature, definition, usages. */
+function EntityRows({ ctx, entities }: { ctx: ChannelContext; entities: RefEntity[] }) {
+  const base = ctx.headDiff?.base.channel;
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead className="ps-4">Name</TableHead>
+          <TableHead>Signature</TableHead>
+          <TableHead>Defined at</TableHead>
+          <TableHead className="pe-4 text-right">Usages</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {entities.map((entity) => {
+          const anchor = ctx.plan.entities.get(entity.id)?.anchor ?? entity.id;
+          const change = ctx.changes.get(entity.id);
+          const mark = change ? changeMark(change) : undefined;
+          const permalink = ctx.permalink(entity.source);
+          const signature = entitySignature(entity);
+          return (
+            <TableRow key={entity.id} id={anchor} className="scroll-m-24 align-top">
+              <TableCell className="ps-4 align-top">
+                <span className="flex items-center gap-1.5">
+                  {mark ? <DiffBadge mark={mark} title={`${mark} since ${base ?? "base"}${change?.reasons[0] ? `: ${change.reasons[0]}` : ""}`} /> : null}
+                  <a href={`#${anchor}`} className="font-medium font-mono text-[0.8125rem] hover:underline hover:underline-offset-4">
+                    {entity.name}
+                  </a>
+                </span>
+              </TableCell>
+              <TableCell className="max-w-[28rem] whitespace-normal align-top">{signature && signature !== entity.name ? <code className="line-clamp-2 break-all font-mono text-muted-foreground text-xs" title={signature}>{signature}</code> : <span className="text-muted-foreground">—</span>}</TableCell>
+              <TableCell className="align-top">
+                <SourceLink link={{ label: `${entity.source.path.split("/").slice(-2).join("/")}${entity.source.line !== undefined ? `:${entity.source.line}` : ""}`, ...(permalink ? { href: permalink } : {}) }} className="max-w-64" />
+              </TableCell>
+              <TableCell className="pe-4 text-right align-top text-muted-foreground text-xs tabular-nums">{1 + (entity.usages?.length ?? 0)}</TableCell>
+            </TableRow>
+          );
+        })}
+      </TableBody>
+    </Table>
+  );
+}
+
+/**
+ * Grouped entity cards. `collapsible` folds each group into a `<details>` section (first one open)
+ * with its count and compact one-line rows, so long lists read as an outline; fragment links still
+ * open the right section.
+ */
+export function EntityList({ ctx, groups, resolveRefs = true, collapsible = false }: { ctx: ChannelContext; groups: EntityGroup[]; resolveRefs?: boolean; collapsible?: boolean }) {
   if (groups.every((group) => group.entities.length === 0)) {
     return (
       <Empty className="rounded-xl border border-dashed">
@@ -334,6 +383,27 @@ export function EntityList({ ctx, groups, resolveRefs = true }: { ctx: ChannelCo
           <EmptyDescription>Nothing of this kind was found in this snapshot.</EmptyDescription>
         </EmptyHeader>
       </Empty>
+    );
+  }
+  if (collapsible && groups.length > 1) {
+    return (
+      <div className="flex flex-col gap-3">
+        {groups.map((group, index) => (
+          <details key={group.title} id={`group-${slug(group.title)}`} className="group/section scroll-m-20 rounded-2xl border bg-card not-dark:bg-clip-padding shadow-xs/5" open={index === 0}>
+            <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded-2xl px-4 py-3 transition-colors hover:bg-accent/48 group-open/section:rounded-b-none [&::-webkit-details-marker]:hidden">
+              <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-open/section:rotate-90" />
+              <span className="font-medium font-mono text-sm">{group.title}</span>
+              <Badge variant="secondary" className="tabular-nums">
+                {group.entities.length}
+              </Badge>
+              <span className="min-w-0 truncate text-muted-foreground text-xs">{group.note ?? group.entities.slice(0, 6).map((entity) => entity.name).join(", ") + (group.entities.length > 6 ? ", …" : "")}</span>
+            </summary>
+            <div className="border-t">
+              <EntityRows ctx={ctx} entities={group.entities} />
+            </div>
+          </details>
+        ))}
+      </div>
     );
   }
   return (

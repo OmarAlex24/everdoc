@@ -1,5 +1,6 @@
 import { ArrowRightIcon, ChevronDownIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { CompletenessBadge, COMPLETENESS_HELP } from "../components/completeness.js";
 import { DiffBadge, KindBadge, ProtocolDot } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";
 import { Button } from "../components/ui/button.js";
@@ -95,10 +96,10 @@ export default function FlowExplorer({ flows, dataUrl, pageSize = 80 }: FlowExpl
           <ToggleGroupItem value="all" className="px-2.5 text-xs not-data-pressed:text-muted-foreground">
             Any
           </ToggleGroupItem>
-          <ToggleGroupItem value="complete" className="px-2.5 text-xs not-data-pressed:text-muted-foreground" title={`${complete} flows resolved end to end`}>
-            Resolved
+          <ToggleGroupItem value="complete" className="px-2.5 text-xs not-data-pressed:text-muted-foreground" title={`${complete} flows. ${COMPLETENESS_HELP.complete}`}>
+            Complete
           </ToggleGroupItem>
-          <ToggleGroupItem value="partial" className="px-2.5 text-xs not-data-pressed:text-muted-foreground">
+          <ToggleGroupItem value="partial" className="px-2.5 text-xs not-data-pressed:text-muted-foreground" title={`${flows.length - complete} flows. ${COMPLETENESS_HELP.partial}`}>
             Partial
           </ToggleGroupItem>
         </ToggleGroup>
@@ -117,7 +118,6 @@ export default function FlowExplorer({ flows, dataUrl, pageSize = 80 }: FlowExpl
             <ol className="divide-y">
               {filtered.slice(0, limit).map((flow) => {
                 const isOpen = open === flow.slug;
-                const resolved = flow.completeness === "complete";
                 const title = (
                   <span className="flex min-w-0 flex-col gap-0.5 text-left">
                     <span className="truncate font-medium text-sm">{flow.title}</span>
@@ -145,9 +145,9 @@ export default function FlowExplorer({ flows, dataUrl, pageSize = 80 }: FlowExpl
                         <span className="hidden w-16 text-right text-muted-foreground text-xs tabular-nums sm:inline">
                           {flow.steps} {flow.steps === 1 ? "hop" : "hops"}
                         </span>
-                        <Badge variant={resolved ? "success" : "warning"} className="hidden w-16 sm:inline-flex">
-                          {resolved ? "resolved" : (flow.completeness ?? "unknown")}
-                        </Badge>
+                        <span className="hidden w-16 justify-end sm:flex">
+                          <CompletenessBadge completeness={flow.completeness} tooltip />
+                        </span>
                         {flow.href ? <ArrowRightIcon aria-hidden="true" className="size-4 text-muted-foreground/64 transition-colors group-hover:text-foreground" /> : <ChevronDownIcon aria-hidden="true" className={cn("size-4 text-muted-foreground/64 transition-transform", isOpen && "rotate-180")} />}
                       </span>
                     </div>

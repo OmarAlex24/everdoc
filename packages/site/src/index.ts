@@ -18,6 +18,8 @@ export { planSite, channelRoutes, fileBudget, REFERENCE_SECTIONS, type SitePlan,
 export { buildSearchIndex } from "./lib/search.js";
 export { searchItems, parseQuery, SEARCH_PREFIXES } from "./lib/search-query.js";
 export { buildMapView, findView } from "./lib/graph.js";
+export { prefixGroups, groupBy, OTHER_GROUP, type NameGroup, type EntityGroup } from "./lib/grouping.js";
+export { layoutDiagram, visibleSelection, classifyBands, longestPathLayers, placeInOrder, dominantScope, displayLabel, BAND_LABELS, GEOMETRY, type Band, type DiagramLayout, type DiagramBox, type DiagramBundle, type DiagramLane, type DiagramOptions } from "./lib/diagram.js";
 export { buildSequence, flowList, entitySignature } from "./lib/flows.js";
 export { compactChanges, changeMark, topChanges } from "./lib/diff.js";
 export { unionDiscriminant, shapeRefs } from "./lib/shape.js";

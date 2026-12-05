@@ -1,6 +1,6 @@
 import { makeEntityId, type GraphEdge, type GraphNode, type GraphView, type Id, type Snapshot, type SourceRef } from "@groundtruth/ir";
 import type { ChannelContext } from "./context.js";
-import { edgeProtocol } from "./protocol.js";
+import { edgeProtocol, type Protocol } from "./protocol.js";
 import type { EntityRef, LinkRef, MapEdge, MapNode, MapView, NodeDelta } from "./types.js";
 
 /** Entities listed per edge in the map inspector (the total is always shown). */
@@ -31,15 +31,14 @@ export function workspaceDeltas(ctx: ChannelContext): Map<Id, NodeDelta> {
 }
 
 /**
- * The serializable model of a graph view for the `ArchitectureMap` island: nodes at their
- * precomputed ELK coordinates, protocol-classified edges with the entities they carry, and,
- * when the channel is the head of a diff, removed nodes/edges from the base view as ghosts.
+ * The serializable model of a graph view for the `ArchitectureMap` island: nodes with their
+ * nesting, protocol-classified edges with the entities they carry, and, when the channel is the
+ * head of a diff, removed nodes/edges from the base view as ghosts. Geometry is computed in the
+ * island by the diagram engine (`lib/diagram.ts`), not read from the snapshot.
  */
 export function buildMapView(ctx: ChannelContext, viewId: string): MapView | undefined {
   const view = findView(ctx.snapshot, viewId);
   if (!view) return undefined;
-  const layout = new Map((view.layout ?? []).map((box) => [box.node, box]));
-  const containers = new Set((view.layout ?? []).map((box) => box.parent).filter((id): id is string => !!id));
   const diff = ctx.headDiff;
   const nodesAdded = new Set(diff?.graph.nodesAdded ?? []);
   const edgesAdded = new Set(diff?.graph.edgesAdded ?? []);
@@ -47,12 +46,12 @@ export function buildMapView(ctx: ChannelContext, viewId: string): MapView | und
   const entityCounts = new Map<Id, number>();
   for (const entity of ctx.snapshot.entities) if (entity.workspace) entityCounts.set(entity.workspace, (entityCounts.get(entity.workspace) ?? 0) + 1);
 
+  const inView = new Set(view.nodes);
   const nodes: MapNode[] = [];
   for (const id of view.nodes) {
     const node = ctx.nodes.get(id);
-    const box = layout.get(id);
-    if (!node || !box) continue;
-    nodes.push(mapNode(ctx, node, box, containers.has(id), {
+    if (!node) continue;
+    nodes.push(mapNode(ctx, node, inView, {
       ...(nodesAdded.has(id) ? { diff: "added" as const } : {}),
       delta: deltaOf(ctx, node, deltas),
       entityCount: node.kind === "workspace" ? entityCounts.get(node.id) : undefined,
@@ -65,6 +64,7 @@ export function buildMapView(ctx: ChannelContext, viewId: string): MapView | und
     if (!edge || !present.has(edge.from) || !present.has(edge.to)) continue;
     edges.push(mapEdge(ctx, edge, edgesAdded.has(id) ? "added" : undefined));
   }
+  addServes(ctx, nodes, view.edges);
 
   // Ghosts: what the base channel had in the same view and this channel lost.
   const base = ctx.headDiffBase;
@@ -72,13 +72,12 @@ export function buildMapView(ctx: ChannelContext, viewId: string): MapView | und
   if (diff && base && baseView) {
     const baseNodes = new Map(base.graph.nodes.map((node) => [node.id, node]));
     const baseEdges = new Map(base.graph.edges.map((edge) => [edge.id, edge]));
-    const baseLayout = new Map((baseView.layout ?? []).map((box) => [box.node, box]));
     const removedNodes = new Set(diff.graph.nodesRemoved);
+    const baseInView = new Set(baseView.nodes);
     for (const id of baseView.nodes) {
       const node = baseNodes.get(id);
-      const box = baseLayout.get(id);
-      if (!node || !box || !removedNodes.has(id) || present.has(id)) continue;
-      nodes.push({ ...mapNode(ctx, node, box, false, {}), diff: "removed" });
+      if (!node || !removedNodes.has(id) || present.has(id)) continue;
+      nodes.push({ ...mapNode(ctx, node, baseInView, {}), diff: "removed" });
       present.add(id);
     }
     const removedEdges = new Set(diff.graph.edgesRemoved);
@@ -88,6 +87,8 @@ export function buildMapView(ctx: ChannelContext, viewId: string): MapView | und
       edges.push(mapEdge(ctx, edge, "removed"));
     }
   }
+  const parents = new Set(nodes.map((node) => node.parent).filter((id): id is string => !!id));
+  for (const node of nodes) node.container = parents.has(node.id);
 
   return {
     id: view.id,
@@ -98,6 +99,25 @@ export function buildMapView(ctx: ChannelContext, viewId: string): MapView | und
     ubiquitous: (view.hidden?.ubiquitous ?? []).map((id) => nodeLink(ctx, id)),
     reduced: view.hidden?.reduced?.length ?? 0,
   };
+}
+
+/** Per node: distinct entities handled over its busiest inbound protocol (imports excluded). */
+function addServes(ctx: ChannelContext, nodes: MapNode[], edgeIds: readonly Id[]): void {
+  const handled = new Map<Id, Map<Protocol, Set<Id>>>();
+  for (const id of edgeIds) {
+    const edge = ctx.edges.get(id);
+    const protocol = edgeProtocol(edge?.kind);
+    if (!edge || protocol === "import" || protocol === "spawn") continue;
+    const byProtocol = handled.get(edge.to) ?? new Map<Protocol, Set<Id>>();
+    const set = byProtocol.get(protocol) ?? new Set<Id>();
+    for (const entity of edge.entities ?? (edge.via ? [edge.via] : [])) set.add(entity);
+    byProtocol.set(protocol, set);
+    handled.set(edge.to, byProtocol);
+  }
+  for (const node of nodes) {
+    const busiest = [...(handled.get(node.id) ?? [])].sort((a, b) => b[1].size - a[1].size || (a[0] < b[0] ? -1 : 1))[0];
+    if (busiest && busiest[1].size > 0) node.serves = { protocol: busiest[0], count: busiest[1].size };
+  }
 }
 
 /** Workspace deltas; a collapsed family sums its members. */
@@ -116,9 +136,9 @@ function deltaOf(ctx: ChannelContext, node: GraphNode, deltas: Map<Id, NodeDelta
   return sum;
 }
 
-function mapNode(ctx: ChannelContext, node: GraphNode, box: { x: number; y: number; width: number; height: number; parent?: string }, container: boolean, extra: Partial<MapNode>): MapNode {
-  const out: MapNode = { id: node.id, label: node.label, kind: node.kind, x: box.x, y: box.y, w: box.width, h: box.height, container };
-  if (box.parent) out.parent = box.parent;
+function mapNode(ctx: ChannelContext, node: GraphNode, inView: ReadonlySet<Id>, extra: Partial<MapNode>): MapNode {
+  const out: MapNode = { id: node.id, label: node.label, kind: node.kind, container: false };
+  if (node.parent && inView.has(node.parent)) out.parent = node.parent;
   if (node.role) out.role = node.role;
   if (node.runtime) out.runtime = node.runtime;
   if (node.group) out.group = node.group;

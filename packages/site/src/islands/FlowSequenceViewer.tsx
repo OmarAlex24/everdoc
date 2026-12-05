@@ -1,5 +1,6 @@
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CompletenessBadge } from "../components/completeness.js";
 import { Facts, KindBadge, ProtocolDot, SourceLink, protocolColor } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";
 import { Button } from "../components/ui/button.js";
@@ -100,14 +101,10 @@ export default function FlowSequenceViewer({ flow, globalKeys = false }: FlowSeq
 
   if (count === 0) return <p className="rounded-xl border border-dashed p-6 text-center text-muted-foreground text-sm">This flow has no resolved steps.</p>;
 
-  const resolved = flow.completeness === "complete";
-
   return (
     <div className="flex flex-col gap-3 outline-none" ref={root} tabIndex={globalKeys ? -1 : 0} aria-label={`Sequence diagram: ${flow.title}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Badge variant={resolved ? "success" : "warning"} title={resolved ? "Every hop resolved statically" : "At least one hop is dynamic and could not be resolved statically"}>
-          {resolved ? "Resolved" : `Partial${unresolved ? ` · ${unresolved} unresolved` : ""}`}
-        </Badge>
+        <CompletenessBadge completeness={flow.completeness} {...(unresolved ? { unresolved } : {})} tooltip />
         <span className="text-muted-foreground text-xs">
           {count} steps · {flow.lifelines.length} lifelines
         </span>

@@ -215,13 +215,14 @@ describe("search index", () => {
 });
 
 describe("view models", () => {
-  it("builds map views at the precomputed coordinates with the entities each edge carries", () => {
+  it("builds map views with graph nesting, served entities, and the entities each edge carries", () => {
     const view = buildMapView(channelContext(data, "nightly"), "view:overview");
-    expect(view?.nodes.map((node) => [node.label, node.x, node.y])).toEqual([
-      ["web", 0, 0],
-      ["server", 200, 0],
+    // Nesting comes from the graph (`node.parent`), never from layout boxes.
+    expect(view?.nodes.map((node) => [node.label, node.container, node.parent])).toEqual([
+      ["web", false, undefined],
+      ["server", false, undefined],
     ]);
-    expect(view?.nodes[0]?.container).toBe(true);
+    expect(view?.nodes[1]?.serves).toEqual({ protocol: "rpc", count: 2 });
     const edge = view?.edges[0];
     expect(edge?.protocol).toBe("rpc");
     expect(edge?.entities.map((entity) => entity.name)).toEqual(["thread.create", ipc.name]);

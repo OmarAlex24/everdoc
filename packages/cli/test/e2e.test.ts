@@ -6,6 +6,7 @@ import { runExtract } from "@groundtruth/engine";
 import { jsExtractors } from "@groundtruth/extractors-js";
 import { validateSnapshot, type RefEntity, type Snapshot, type SnapshotDiff } from "@groundtruth/ir";
 import { assertSnapshotDeterministic } from "@groundtruth/sdk";
+import { buildMapView, channelContext, layoutDiagram, loadSiteData } from "@groundtruth/site";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { main, serveSite } from "../src/index.js";
 import { createFixtureRepo } from "./fixture-repo.js";
@@ -141,13 +142,27 @@ describe("generic fixture repository (express + zod + commander + MCP SDK + Elec
     expect(entity("external-process", "git")?.args).toEqual(["bundle", "create", "backup.bundle", "--all"]);
   });
 
-  it("builds a protocol-level system view and laid-out views", () => {
+  it("builds a protocol-level system view that the diagram engine lays out in semantic swimlanes", () => {
     const system = snapshot.graph.views.find((view) => view.id === "view:system");
     const edges = system?.edges.map((id) => snapshot.graph.edges.find((edge) => edge.id === id));
     expect(edges?.some((edge) => edge?.kind === "http" && edge.from === "workspace:@acme/web" && edge.to === "workspace:@acme/api")).toBe(true);
     expect(edges?.some((edge) => edge?.kind === "ipc" && edge.via?.startsWith("ipc-channel:"))).toBe(true);
     expect(edges?.some((edge) => edge?.kind === "spawns")).toBe(true);
-    for (const view of snapshot.graph.views) expect(view.layout?.length).toBe(view.nodes.length);
+    // Snapshots carry no coordinates: the site lays every view out itself.
+    for (const view of snapshot.graph.views) expect(view.layout).toBeUndefined();
+    const ctx = channelContext(loadSiteData(join(dirname(repo), "out")), "stable");
+    for (const view of snapshot.graph.views) {
+      const map = buildMapView(ctx, view.id);
+      if (!map) continue;
+      const layout = layoutDiagram(map, { aspect: 1.8 });
+      expect(layout.boxes.filter((box) => !box.parent)).toHaveLength(map.nodes.filter((node) => !node.parent || !map.nodes.some((other) => other.id === node.parent)).length);
+      const cards = layout.boxes.filter((box) => !box.container);
+      for (const [i, a] of cards.entries()) for (const b of cards.slice(i + 1)) expect(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h, `${view.id}: ${a.id} overlaps ${b.id}`).toBe(false);
+    }
+    const diagram = layoutDiagram(buildMapView(ctx, "view:system") as NonNullable<ReturnType<typeof buildMapView>>);
+    expect(diagram.mode).toBe("tiers");
+    expect(diagram.boxes.find((box) => box.id === "workspace:@acme/api")?.band).toBe("core");
+    expect(diagram.boxes.find((box) => box.id === "workspace:@acme/web")?.band).toBe("client");
   });
 
   it("traces flows from callers through handlers to downstream modules", () => {

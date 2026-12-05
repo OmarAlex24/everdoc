@@ -55,7 +55,7 @@ export function doctor(snapshot: unknown): DoctorReport {
   for (const edge of s.graph.edges) edgeKinds.set(edge.kind, (edgeKinds.get(edge.kind) ?? 0) + 1);
   lines.push("Graph");
   lines.push(`  ${pad("nodes / edges")}${s.graph.nodes.length} / ${s.graph.edges.length} (${fmt(edgeKinds)})`);
-  lines.push(`  ${pad("views")}${s.graph.views.length} (${s.graph.views.filter((view) => view.layout && view.layout.length > 0).length} with ELK layout)`);
+  lines.push(`  ${pad("views")}${s.graph.views.length}`);
   for (const view of s.graph.views.slice(0, 3)) {
     const hidden = [view.hidden?.ubiquitous?.length ? `${view.hidden.ubiquitous.length} ubiquitous hidden` : "", view.hidden?.reduced?.length ? `${view.hidden.reduced.length} edges reduced` : ""].filter(Boolean).join(", ");
     lines.push(`    ${pad(view.title, 26)}${view.nodes.length} nodes, ${view.edges.length} edges${hidden ? `, ${hidden}` : ""}`);
