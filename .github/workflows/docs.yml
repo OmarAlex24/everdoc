@@ -39,6 +39,7 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: "4"
-          # Install Wrangler with npm: the committed pnpm-lock.yaml would make the action pick pnpm, which is not on PATH.
-          packageManager: npm
+          # Install and run Wrangler outside the repository: `uses: ./` installed the pnpm workspace in the
+          # root, where `npm i wrangler` fails (and the lockfile would make the action pick pnpm, which is not on PATH).
+          workingDirectory: ${{ runner.temp }}
           command: pages deploy ${{ steps.everdoc.outputs.out-dir }} --project-name=everdoc --branch=main --commit-hash=${{ github.sha }}
