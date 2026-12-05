@@ -182,4 +182,35 @@ describe("git change log and visual flow ingestion", () => {
     expect(captured[0]).toMatchObject({ id: "live", source: "capture", steps: [{ id: "x", caption: "Captured", images: { dark: { width: 32, height: 20 } } }] });
     expect(existsSync(join(visualsDir(workDir, "stable"), "tour"))).toBe(false);
   });
+
+  it("reads committed captures from capture.dir: recompressed copies first, a channel's own folder over the shared one", async () => {
+    const workDir = join(root, ".gt-dir");
+    const dir = join(root, "visuals", "live");
+    mkdirSync(join(dir, "nightly"), { recursive: true });
+    const webp = Buffer.alloc(30);
+    webp.write("RIFF", 0, "ascii");
+    webp.write("WEBP", 8, "ascii");
+    webp.write("VP8X", 12, "ascii");
+    webp.writeUIntLE(1279, 24, 3);
+    webp.writeUIntLE(799, 27, 3);
+    writeFileSync(join(dir, "home.dark.png"), makePng(40, 25));
+    writeFileSync(join(dir, "home.dark.webp"), webp);
+    writeFileSync(join(dir, "home.light.png"), makePng(40, 25, [250, 250, 250]));
+    writeFileSync(join(dir, "nightly", "home.light.png"), makePng(48, 30));
+    const flows = [{ id: "live", title: "Live", capture: { readyUrl: "http://127.0.0.1:1", dir: "visuals/live", steps: [{ id: "home", title: "Home" }, { id: "later", title: "Not captured yet" }] } }];
+    const ingest = (channel: string, diagnostics: Diagnostic[] = []) => ingestVisualFlows({ flows, channel, commit: head, repoDir: repo, configDir: root, workDir, entities: [], report: (diagnostic) => diagnostics.push(diagnostic) });
+
+    const [stable] = await ingest("stable");
+    expect(stable).toMatchObject({ id: "live", source: "capture", steps: [{ id: "home", images: { dark: { width: 1280, height: 800 }, light: { width: 40, height: 25 } } }] });
+    expect(stable?.steps).toHaveLength(1);
+    expect(stable?.steps[0]?.images.dark?.path).toMatch(/^live\/home\.dark\.[0-9a-f]{12}\.webp$/);
+    const [nightly] = await ingest("nightly");
+    expect(nightly?.steps[0]?.images).toMatchObject({ dark: { width: 1280 }, light: { width: 48, height: 30 } });
+
+    // Nothing captured yet: the flow is skipped with a hint, not an error.
+    const diagnostics: Diagnostic[] = [];
+    const empty = await ingestVisualFlows({ flows: [{ ...flows[0]!, capture: { ...flows[0]!.capture, dir: "visuals/none" } }], channel: "stable", commit: head, repoDir: repo, configDir: root, workDir, entities: [], report: (diagnostic) => diagnostics.push(diagnostic) });
+    expect(empty).toEqual([]);
+    expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(["visual/not-captured"]);
+  });
 });

@@ -44,6 +44,8 @@ export function createFixtureRepo(): string {
   git("tag", "v1.1.0");
   tick++;
   appendFileSync(join(repo, "apps/api/src/db.ts"), "\nexport const TABLE = process.env.USERS_TABLE ?? \"users\";\n");
+  // The profile screen looks different on nightly (in dark), so walkthroughs can compare that step.
+  cpSync(join(repo, "docs/screens/home-dark.png"), join(repo, "docs/screens/user-dark.png"));
   git("add", "-A");
   git("commit", "-q", "-m", "feat(api)!: name the users table", "-m", "BREAKING CHANGE: storage layout changed");
   return repo;

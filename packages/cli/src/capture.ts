@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
-import { ANY_CHANNEL, CAPTURE_MANIFEST, readCaptureManifest } from "@groundtruth/engine";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { ANY_CHANNEL, CAPTURE_EXTENSIONS, CAPTURE_MANIFEST, readCaptureManifest } from "@groundtruth/engine";
 import type { ResolvedConfig, VisualCaptureConfig, VisualCaptureStep, VisualThemeName } from "@groundtruth/sdk";
 
 /** The slice of Playwright's API `grt capture` uses (kept local so Playwright stays an optional peer). */
@@ -63,6 +63,8 @@ export interface CaptureResult {
   flows: string[];
   screenshots: string[];
   manifestPath: string;
+  /** Where the screenshots went: each `capture.dir` used, and the manifest when any flow has none. */
+  destinations: string[];
 }
 
 const DEFAULT_VIEWPORT = { width: 1280, height: 800 };
@@ -73,7 +75,8 @@ const SETTLE_MS = 250;
  * `grt capture`: for every visual flow with a `capture` block, boots `startCommand` (terminated on
  * success, failure, or Ctrl-C), waits for `readyUrl`, replays each step's actions in every
  * configured theme (`prefers-color-scheme`), and writes 2x PNGs under `<workDir>/captures/` plus a
- * manifest that `grt extract` and `grt build` ingest automatically.
+ * manifest that `grt extract` and `grt build` ingest automatically. A flow with `capture.dir`
+ * writes `<dir>[/<channel>]/<step>.<theme>.png` next to the config instead, for committing.
  */
 export async function runCapture(options: CaptureOptions): Promise<CaptureResult> {
   const log = options.log ?? (() => {});
@@ -85,6 +88,7 @@ export async function runCapture(options: CaptureOptions): Promise<CaptureResult
   const outRoot = join(options.workDir, "captures", options.channel ?? "_all");
   const manifest = readCaptureManifest(options.workDir);
   const screenshots: string[] = [];
+  const destinations = new Set<string>();
   const cwd = options.config.configDir ?? process.cwd();
 
   for (const flow of flows) {
@@ -98,14 +102,18 @@ export async function runCapture(options: CaptureOptions): Promise<CaptureResult
       const browser = await launch(playwright);
       try {
         const steps: Record<string, Partial<Record<VisualThemeName, string>>> = {};
+        // A committed directory next to the config, or the work directory (recorded in the manifest).
+        const flowDir = capture.dir !== undefined ? join(resolve(cwd, capture.dir), options.channel ?? "") : join(outRoot, flow.id);
         for (const theme of capture.themes && capture.themes.length > 0 ? [...new Set(capture.themes)] : (["light"] as const)) {
           const context = await browser.newContext({ viewport: capture.viewport ?? DEFAULT_VIEWPORT, colorScheme: theme, deviceScaleFactor: 2, reducedMotion: "reduce" });
           try {
             const page = await context.newPage();
             let first = true;
             for (const step of capture.steps) {
-              const file = join(outRoot, flow.id, `${step.id}.${theme}.png`);
-              mkdirSync(join(outRoot, flow.id), { recursive: true });
+              const file = join(flowDir, `${step.id}.${theme}.png`);
+              mkdirSync(flowDir, { recursive: true });
+              // A recompressed copy from an earlier capture would shadow the new screenshot.
+              if (capture.dir !== undefined) for (const ext of CAPTURE_EXTENSIONS) if (ext !== ".png") rmSync(join(flowDir, `${step.id}.${theme}${ext}`), { force: true });
               await runStep(page, capture, step, first, file);
               first = false;
               (steps[step.id] ??= {})[theme] = relative(options.workDir, file).split("\\").join("/");
@@ -116,7 +124,8 @@ export async function runCapture(options: CaptureOptions): Promise<CaptureResult
             await context.close();
           }
         }
-        manifest.flows[flow.id] = { ...manifest.flows[flow.id], [channelKey]: steps };
+        if (capture.dir === undefined) manifest.flows[flow.id] = { ...manifest.flows[flow.id], [channelKey]: steps };
+        destinations.add(capture.dir === undefined ? join(options.workDir, "captures", CAPTURE_MANIFEST) : flowDir);
       } finally {
         await browser.close();
       }
@@ -128,11 +137,17 @@ export async function runCapture(options: CaptureOptions): Promise<CaptureResult
   const manifestPath = join(options.workDir, "captures", CAPTURE_MANIFEST);
   mkdirSync(join(options.workDir, "captures"), { recursive: true });
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  return { flows: flows.map((flow) => flow.id), screenshots, manifestPath };
+  return { flows: flows.map((flow) => flow.id), screenshots, manifestPath, destinations: [...destinations] };
+}
+
+/** A route with parameters (`/users/:id`, `/posts/$slug`, `/docs/[slug]`, `/files/*`) names a screen but is not a URL. */
+export function isRoutePattern(route: string): boolean {
+  return /(?:^|\/)(?::|\$|\*|\[)/.test(route);
 }
 
 async function runStep(page: PwPage, capture: VisualCaptureConfig, step: VisualCaptureStep, first: boolean, file: string): Promise<void> {
-  const target = step.url ?? (step.route ? new URL(step.route, capture.readyUrl).href : first ? capture.readyUrl : undefined);
+  const route = step.route !== undefined && !isRoutePattern(step.route) ? step.route : undefined;
+  const target = step.url ?? (route ? new URL(route, capture.readyUrl).href : first ? capture.readyUrl : undefined);
   if (target) await page.goto(target, { waitUntil: "load" });
   for (const action of step.actions ?? []) {
     if (action.type === "click") await page.click(action.selector);

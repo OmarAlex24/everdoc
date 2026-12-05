@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { imageSize, visualsDir } from "@groundtruth/engine";
 import type { Snapshot } from "@groundtruth/ir";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { isRoutePattern } from "../src/capture.js";
 import { loadPlaywright, main, PLAYWRIGHT_MISSING, runCapture } from "../src/index.js";
 
 /** A tiny app: a home page whose button reveals a panel, an about page, and light/dark styles. */
@@ -21,6 +22,7 @@ const page = (body) => \`<!doctype html><html><head><meta charset="utf-8"><style
 createServer((req, res) => {
   res.setHeader("content-type", "text/html; charset=utf-8");
   if (req.url === "/about") return res.end(page("<h1>About</h1><p>Groundtruth capture fixture.</p>"));
+  if (req.url !== "/") { res.statusCode = 404; return res.end(page("<h1>Not found</h1>")); }
   res.end(page('<h1>Home</h1><button id="open" onclick="document.getElementById(\\'panel\\').classList.add(\\'open\\')">Open</button><div id="panel">Panel</div>'));
 }).listen(Number(process.argv[2]), "127.0.0.1");
 `;
@@ -76,6 +78,21 @@ export default defineConfig({
         ],
       },
     },
+    {
+      id: "committed",
+      title: "Committed",
+      capture: {
+        startCommand: "node server.mjs ${port}",
+        readyUrl: "http://127.0.0.1:${port}/",
+        readyTimeoutMs: 20000,
+        viewport: { width: 640, height: 400 },
+        dir: "screens/committed",
+        steps: [
+          { id: "home", title: "Home" },
+          { id: "detail", title: "Detail", route: "/items/:id" },
+        ],
+      },
+    },
   ],
 });
 `,
@@ -88,6 +105,13 @@ afterAll(() => {
   if (root) rmSync(root, { recursive: true, force: true });
 });
 
+describe("route patterns", () => {
+  it("recognizes parameter segments in common router syntaxes", () => {
+    for (const route of ["/users/:id", "/$environmentId/$threadId", "/docs/[slug]", "/files/*"]) expect(isRoutePattern(route), route).toBe(true);
+    for (const route of ["/", "/settings/general", "/a:b", "/price$"]) expect(isRoutePattern(route), route).toBe(false);
+  });
+});
+
 describe("grt capture (Playwright)", () => {
   it("loads Playwright on demand, with an install hint when it is missing", async () => {
     expect(typeof (await loadPlaywright()).chromium.launch).toBe("function");
@@ -97,10 +121,13 @@ describe("grt capture (Playwright)", () => {
   });
 
   it("boots startCommand, replays steps in light and dark, writes 2x PNGs and a manifest, and stops the app", async () => {
+    // A recompressed copy left by an earlier capture.
+    mkdirSync(join(repo, "screens/committed"), { recursive: true });
+    writeFileSync(join(repo, "screens/committed/home.light.webp"), "stale");
     const lines: string[] = [];
     const code = await main(["capture", "--config", join(repo, "groundtruth.config.ts"), "--work-dir", workDir], { out: (text) => lines.push(text), err: (text) => lines.push(text) });
     expect(code, lines.join("\n")).toBe(0);
-    expect(lines.join("\n")).toMatch(/capture: 6 screenshots of 1 visual flow/);
+    expect(lines.join("\n")).toMatch(/capture: 8 screenshots of 2 visual flows → .*manifest\.json, .*screens\/committed/);
     const shot = (step: string, theme: string) => join(workDir, "captures", "_all", "tour", `${step}.${theme}.png`);
     for (const step of ["home", "open", "about"]) for (const theme of ["light", "dark"]) expect(existsSync(shot(step, theme)), `${step}.${theme}`).toBe(true);
     expect(imageSize(readFileSync(shot("home", "light")))).toEqual({ width: 1280, height: 800 });
@@ -121,6 +148,12 @@ describe("grt capture (Playwright)", () => {
         },
       },
     });
+    // capture.dir: screenshots land next to the config (not in the manifest), and stale copies go.
+    const committed = (step: string) => join(repo, "screens/committed", `${step}.light.png`);
+    expect(existsSync(committed("home")) && existsSync(committed("detail"))).toBe(true);
+    expect(existsSync(join(repo, "screens/committed/home.light.webp"))).toBe(false);
+    // A route pattern labels the step without opening the literal URL (which would render "Not found").
+    expect(digest(committed("detail"))).toBe(digest(committed("home")));
     // The app started by startCommand was terminated.
     await expect(fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2000) })).rejects.toThrow();
   }, 120_000);
@@ -131,8 +164,9 @@ describe("grt capture (Playwright)", () => {
     const code = await main(["extract", "--config", join(repo, "groundtruth.config.ts"), "--local-repo", repo, "--out", out, "--work-dir", workDir, "--quiet"], { out: (text) => lines.push(text), err: (text) => lines.push(text) });
     expect(code, lines.join("\n")).toBe(0);
     const snapshot = JSON.parse(readFileSync(join(out, "main", "snapshot.json"), "utf8")) as Snapshot;
-    const [flow] = snapshot.visualFlows ?? [];
+    const [flow, committed] = snapshot.visualFlows ?? [];
     expect(flow).toMatchObject({ id: "tour", title: "Tour", source: "capture" });
+    expect(committed).toMatchObject({ id: "committed", source: "capture", steps: [{ id: "home", images: { light: { width: 1280, height: 800 } } }, { id: "detail", route: "/items/:id" }] });
     expect(flow?.steps.map((step) => [step.id, Object.keys(step.images).sort()])).toEqual([
       ["home", ["dark", "light"]],
       ["open", ["dark", "light"]],

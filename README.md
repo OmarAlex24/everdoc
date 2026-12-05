@@ -159,9 +159,13 @@ workspace or entity reaches.
 
 **Visual walkthroughs** come from `visualFlows` in the config: either `capture` blocks that `grt capture` replays
 in a browser (it starts `startCommand`, waits for `readyUrl`, runs click/fill/press/wait actions, and saves 2x PNGs
-per theme), or `steps` pointing at screenshots already in the repository. `grt extract` copies them, content-hashed,
-into `.gt/visuals/<channel>/` and `grt build` publishes them under `assets/visuals/`. Playwright is an optional
-peer dependency (`npm i -D playwright`); without a downloaded browser, `grt capture` uses the system Chrome.
+per theme), or `steps` pointing at screenshots already in the repository. Captures go to `.gt/captures` unless a
+flow sets `capture.dir` (relative to the config): then `grt capture` writes `<dir>/<step>.<theme>.png` there, so
+you can commit them (recompressed as `.webp` or `.jpg` if you like) and CI builds publish them without a browser.
+A `route` pattern such as `/users/:id` labels a step without opening it; reach that screen with actions.
+`grt extract` copies the images, content-hashed, into `.gt/visuals/<channel>/` and `grt build` publishes them under
+`assets/visuals/`. Playwright is an optional peer dependency (`npm i -D playwright`); without a downloaded
+browser, `grt capture` uses the system Chrome.
 
 **Architecture diagrams** are drawn by a deterministic, dependency-free layout engine
 (`packages/site/src/lib/diagram.ts`), not from raw coordinates:

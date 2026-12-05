@@ -73,13 +73,13 @@ export async function ingestVisualFlows(options: IngestVisualsOptions): Promise<
   const out: VisualFlow[] = [];
   for (const flow of options.flows) {
     const steps: VisualFlowStep[] = [];
-    const captured = flow.capture ? (manifest.flows[flow.id]?.[options.channel] ?? manifest.flows[flow.id]?.[ANY_CHANNEL]) : undefined;
+    const captured = flow.capture ? (flow.capture.dir !== undefined ? capturedInDir(resolve(options.configDir, flow.capture.dir), options.channel, flow.capture.steps) : manifestCaptures(manifest, flow.id, options.channel, options.workDir)) : undefined;
     if (flow.capture && !captured) {
       options.report({ code: "visual/not-captured", severity: "info", message: `Visual flow "${flow.id}" has no screenshots yet; run \`grt capture\`` });
       continue;
     }
     const configured = flow.capture
-      ? flow.capture.steps.map((step) => ({ step, sources: Object.fromEntries(Object.entries(captured?.[step.id] ?? {}).map(([theme, path]) => [theme, { path: resolve(options.workDir, path as string), repo: false }])) as Partial<Record<VisualTheme, { path: string; repo: boolean }>> }))
+      ? flow.capture.steps.map((step) => ({ step, sources: Object.fromEntries(Object.entries(captured?.[step.id] ?? {}).map(([theme, path]) => [theme, { path, repo: false }])) as Partial<Record<VisualTheme, { path: string; repo: boolean }>> }))
       : (flow.steps ?? []).map((step) => ({ step, sources: staticSources(step.image) }));
     for (const { step, sources } of configured) {
       const where = `visualFlows.${flow.id}.${step.id}`;
@@ -115,6 +115,39 @@ export async function ingestVisualFlows(options: IngestVisualsOptions): Promise<
     out.push({ id: flow.id, title: flow.title, ...(flow.description ? { description: flow.description } : {}), source: flow.capture ? "capture" : "static", steps });
   }
   return out;
+}
+
+type CapturedSteps = Record<string, Partial<Record<VisualTheme, string>>>;
+
+/** Absolute paths of a flow's screenshots recorded in `grt capture`'s manifest (this channel's, else the shared ones). */
+function manifestCaptures(manifest: CaptureManifest, flowId: string, channel: string, workDir: string): CapturedSteps | undefined {
+  const steps = manifest.flows[flowId]?.[channel] ?? manifest.flows[flowId]?.[ANY_CHANNEL];
+  if (!steps) return undefined;
+  return Object.fromEntries(Object.entries(steps).map(([step, themes]) => [step, Object.fromEntries(Object.entries(themes).map(([theme, path]) => [theme, resolve(workDir, path as string)]))]));
+}
+
+/** Extensions a committed capture may have, in order of preference (recompressed copies first). */
+export const CAPTURE_EXTENSIONS = [".webp", ".png", ".jpg", ".jpeg"] as const;
+
+/**
+ * Screenshots of a flow whose `capture.dir` is committed: `<dir>/<channel>/<step>.<theme>.<ext>` when
+ * captured for one channel, else `<dir>/<step>.<theme>.<ext>`. Undefined when the directory holds none.
+ */
+export function capturedInDir(dir: string, channel: string, steps: readonly { id: string }[]): CapturedSteps | undefined {
+  const find = (step: string, theme: VisualTheme) => {
+    for (const base of [join(dir, channel), dir]) for (const ext of CAPTURE_EXTENSIONS) if (existsSync(join(base, `${step}.${theme}${ext}`))) return join(base, `${step}.${theme}${ext}`);
+    return undefined;
+  };
+  const out: CapturedSteps = {};
+  for (const step of steps) {
+    const themes: Partial<Record<VisualTheme, string>> = {};
+    for (const theme of VISUAL_THEMES) {
+      const path = find(step.id, theme);
+      if (path) themes[theme] = path;
+    }
+    if (Object.keys(themes).length > 0) out[step.id] = themes;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function staticSources(image: string | { dark?: string; light?: string }): Partial<Record<VisualTheme, { path: string; repo: boolean }>> {

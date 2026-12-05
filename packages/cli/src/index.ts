@@ -346,7 +346,7 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
           ...(values.flow ? { flows: values.flow } : {}),
           ...(values.quiet ? {} : { log: (message: string) => io.err(message) }),
         });
-        io.out(`capture: ${result.screenshots.length} screenshots of ${result.flows.length} visual flow${result.flows.length === 1 ? "" : "s"} → ${result.manifestPath} (run grt extract or grt build to publish them)`);
+        io.out(`capture: ${result.screenshots.length} screenshots of ${result.flows.length} visual flow${result.flows.length === 1 ? "" : "s"} → ${result.destinations.join(", ")} (run grt extract or grt build to publish them)`);
         return 0;
       }
       case "doctor": {

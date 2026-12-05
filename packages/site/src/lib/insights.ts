@@ -2,7 +2,7 @@
  * Serializable view models for the insights, rules, blast radius, and walkthrough UI: plain JSON
  * with resolved hrefs, so islands never see the raw snapshot.
  */
-import { computeBlastRadius, formatPercent, type CommitRef, type ContractProtocol, type Hotspot, type Id, type RuleEvidence, type VisualFlow, type VisualImage } from "@groundtruth/ir";
+import { computeBlastRadius, formatPercent, VISUAL_THEMES, type CommitRef, type ContractProtocol, type Hotspot, type Id, type RuleEvidence, type VisualFlow, type VisualImage } from "@groundtruth/ir";
 import type { ChannelContext } from "./context.js";
 import { commitUrl, prUrl } from "./diff.js";
 import { visualAssetPath } from "./routes.js";
@@ -248,6 +248,21 @@ export interface StoryboardFlow {
 
 const imageView = (ctx: ChannelContext, channel: string, image: VisualImage | undefined): StoryboardImage | undefined =>
   image ? { url: ctx.siteUrl(visualAssetPath(channel, image.path)), ...(image.width ? { width: image.width } : {}), ...(image.height ? { height: image.height } : {}) } : undefined;
+
+/**
+ * Steps of `flow` that `other` (the same flow in another channel) shows differently: some theme's
+ * screenshot has other bytes there. Captures shared by every channel are identical, so there is
+ * nothing to compare.
+ */
+export function changedVisualSteps(flow: VisualFlow, other: VisualFlow): Set<string> {
+  const mine = new Map(flow.steps.map((step) => [step.id, step]));
+  const changed = new Set<string>();
+  for (const step of other.steps) {
+    const own = mine.get(step.id);
+    if (own && VISUAL_THEMES.some((theme) => step.images[theme] !== undefined && step.images[theme]?.hash !== own.images[theme]?.hash)) changed.add(step.id);
+  }
+  return changed;
+}
 
 /** A visual flow with image URLs under the site base and links for routes and entities. */
 export function storyboardFlow(ctx: ChannelContext, flow: VisualFlow, channel = ctx.channel): StoryboardFlow {

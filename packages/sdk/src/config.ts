@@ -163,7 +163,10 @@ export interface VisualCaptureStep {
   caption?: string;
   /** Absolute URL to open; defaults to `readyUrl` + `route`, else the current page. */
   url?: string;
-  /** App route to open (joined to the origin of `readyUrl`) and to show on the step. */
+  /**
+   * App route to open (joined to the origin of `readyUrl`) and to show on the step. A route pattern
+   * (`/users/:id`, `/posts/$slug`, `/docs/[slug]`) only labels the step: reach that screen with `actions`.
+   */
   route?: string;
   /** Reference entity the step exercises: an entity ID, a unique entity name (`GET /api/users/:id`), or a UI route path. */
   linkedEntity?: string;
@@ -185,6 +188,13 @@ export interface VisualCaptureConfig {
   viewport?: { width: number; height: number };
   /** Color schemes to capture (`prefers-color-scheme`). Default `["light"]`. */
   themes?: VisualThemeName[];
+  /**
+   * Directory, relative to the config file, that `grt capture` writes this flow's screenshots to
+   * (`<step>.<theme>.png`) and builds read them from. Commit it to publish captures from CI without
+   * a browser; screenshots may be recompressed in place as `.webp` or `.jpg`. Default: the work
+   * directory (`.gt/captures`), which only builds on the capturing machine see.
+   */
+  dir?: string;
   steps: VisualCaptureStep[];
 }
 
@@ -525,6 +535,7 @@ export function resolveConfig(config: GroundtruthConfig): ResolvedConfig {
       if (capture.readyTimeoutMs !== undefined && (!Number.isInteger(capture.readyTimeoutMs) || capture.readyTimeoutMs <= 0)) issue(`${path}.capture.readyTimeoutMs`, "must be a positive integer");
       if (capture.viewport && !(Number.isInteger(capture.viewport.width) && Number.isInteger(capture.viewport.height) && capture.viewport.width > 0 && capture.viewport.height > 0)) issue(`${path}.capture.viewport`, "width and height must be positive integers");
       for (const theme of capture.themes ?? []) if (theme !== "dark" && theme !== "light") issue(`${path}.capture.themes`, `unknown theme "${String(theme)}" (use "dark" or "light")`);
+      if (capture.dir !== undefined && (typeof capture.dir !== "string" || capture.dir.trim() === "" || /^(?:[A-Za-z]:)?[\\/]/.test(capture.dir))) issue(`${path}.capture.dir`, "must be a directory relative to the config file");
       if (!Array.isArray(capture.steps) || capture.steps.length === 0) issue(`${path}.capture.steps`, "must list at least one step");
       (capture.steps ?? []).forEach((step, stepIndex) => {
         const stepPath = `${path}.capture.steps[${stepIndex}]`;

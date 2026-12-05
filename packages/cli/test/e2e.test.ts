@@ -334,8 +334,11 @@ describe("Phase 3: grt build and grt serve", () => {
     const images = [...storyboard.matchAll(/src="(\/assets\/visuals\/stable\/find-a-user\/[^"]+\.png)"/g)].map((match) => match[1] as string);
     expect(images.length).toBeGreaterThan(0);
     for (const image of images) expect(existsSync(join(site, image)), image).toBe(true);
-    // Both channels captured the same steps, so the stable page can compare with nightly.
+    // Nightly changed the profile screenshot, so the stable page compares that step (and only that one).
     expect(storyboard).toContain("Compare with Nightly");
+    const compare = /<astro-island[^>]*component-url="[^"]*Storyboard[^"]*"[^>]*props="([^"]*)"/.exec(storyboard)?.[1]?.replaceAll("&quot;", '"') ?? "";
+    expect(compare).toMatch(/"compare":\[0,\{"channelLabel":\[0,"Nightly"\],"steps":\[0,\{"profile":/);
+    expect(compare).not.toMatch(/"steps":\[0,\{[^}]*"home":/);
     expect(readFileSync(join(site, "llms.txt"), "utf8")).toContain("](/stable/skill.md)");
   });
 

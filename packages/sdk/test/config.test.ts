@@ -129,6 +129,12 @@ describe("resolveConfig", () => {
     ]);
   });
 
+  it("accepts a capture.dir relative to the config and rejects absolute or empty ones", () => {
+    const flow = (dir: string) => ({ id: "tour", title: "Tour", capture: { readyUrl: "http://127.0.0.1:3000", dir, steps: [{ id: "home", title: "Home" }] } });
+    expect(resolveConfig({ ...minimal, visualFlows: [flow("visuals/tour")] }).visualFlows[0]?.capture?.dir).toBe("visuals/tour");
+    for (const dir of ["/srv/shots", "C:\\shots", " "]) expect(issuesOf({ ...minimal, visualFlows: [flow(dir)] })).toEqual(["visualFlows[0].capture.dir: must be a directory relative to the config file"]);
+  });
+
   it("rejects non-http repo URLs and URLs without a path", () => {
     expect(issuesOf({ repo: { url: "ftp://example.com/a/b" } })).toEqual(["repo.url: must be an http(s) URL"]);
     expect(issuesOf({ repo: { url: "https://github.com" } })).toEqual(["repo.url: must include the repository path"]);

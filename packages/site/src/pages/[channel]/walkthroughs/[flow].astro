@@ -2,7 +2,7 @@
 import Layout from "../../../components/Layout.astro";
 import { Badge } from "../../../components/ui/badge.tsx";
 import Storyboard from "../../../islands/Storyboard.tsx";
-import { storyboardFlow } from "../../../lib/insights.js";
+import { changedVisualSteps, storyboardFlow } from "../../../lib/insights.js";
 import { ctxFor, data, paramPaths } from "../../../lib/page.js";
 import { DocHeader } from "../../../views/header.tsx";
 
@@ -14,12 +14,13 @@ const ctx = ctxFor(channel);
 const visual = ctx.snapshot.visualFlows?.find((candidate) => candidate.id === id);
 if (!visual) throw new Error(`Unknown walkthrough ${id}`);
 const flow = storyboardFlow(ctx, visual);
-// The other side of this channel's compare pair, when it captured the same steps.
+// The other side of this channel's compare pair, for the steps whose screenshots differ there.
 const diff = ctx.headDiff ?? ctx.baseDiff;
 const otherName = diff ? (ctx.headDiff ? diff.base.channel : diff.head.channel) : undefined;
 const other = otherName ? data().channels.find((candidate) => candidate.name === otherName) : undefined;
 const otherFlow = other?.snapshot.visualFlows?.find((candidate) => candidate.id === id);
-const compareSteps = otherFlow && other ? Object.fromEntries(storyboardFlow(ctx, otherFlow, other.name).steps.filter((step) => flow.steps.some((mine) => mine.id === step.id)).map((step) => [step.id, { ...(step.light ? { light: step.light } : {}), ...(step.dark ? { dark: step.dark } : {}) }])) : {};
+const changed = otherFlow ? changedVisualSteps(visual, otherFlow) : new Set<string>();
+const compareSteps = otherFlow && other ? Object.fromEntries(storyboardFlow(ctx, otherFlow, other.name).steps.filter((step) => changed.has(step.id)).map((step) => [step.id, { ...(step.light ? { light: step.light } : {}), ...(step.dark ? { dark: step.dark } : {}) }])) : {};
 const compare = other && Object.keys(compareSteps).length > 0 ? { channelLabel: other.label, steps: compareSteps } : undefined;
 ---
 
