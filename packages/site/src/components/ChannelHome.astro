@@ -1,195 +1,29 @@
 ---
-import { isKeyFlow, rankFlows } from "@groundtruth/llms";
 import ArchitectureMap from "../islands/ArchitectureMap.tsx";
-import { comparePair, type ChannelContext } from "../lib/context.js";
-import { changeMark, kindDeltas, prUrl, commitUrl, topChanges } from "../lib/diff.js";
+import type { ChannelContext } from "../lib/context.js";
 import { buildMapView } from "../lib/graph.js";
-import { formatDate } from "../lib/page.js";
-import { KIND_BADGES, entityProtocol, edgeProtocol } from "../lib/protocol.js";
-import { REFERENCE_SECTIONS, sectionCounts } from "../lib/routes.js";
+import { HomeBody, HomeHero } from "../views/home.tsx";
 import Layout from "./Layout.astro";
-import Mark from "./Mark.astro";
+import MapFallback from "./MapFallback.astro";
 
 interface Props {
   ctx: ChannelContext;
   md?: string;
 }
 const { ctx, md } = Astro.props;
-const { snapshot } = ctx;
-const meta = snapshot.meta;
-const site = ctx.data.manifest;
 const system = buildMapView(ctx, "view:system");
-const counts = sectionCounts(ctx);
-const deltas = kindDeltas(ctx.headDiff);
-const sectionDelta = (kinds: readonly string[]) => {
-  let added = 0;
-  let removed = 0;
-  for (const kind of kinds) {
-    const delta = deltas.get(kind as never);
-    if (delta) {
-      added += delta.added;
-      removed += delta.removed;
-    }
-  }
-  return { added, removed };
-};
-const telemetry = [
-  { label: "Workspaces", value: snapshot.workspaces.length, href: ctx.url("architecture"), color: undefined as string | undefined, added: 0, removed: 0 },
-  { label: "Flows", value: snapshot.flows.length, href: ctx.url("flows"), color: undefined, added: ctx.headDiff?.summary.flows.added ?? 0, removed: ctx.headDiff?.summary.flows.removed ?? 0 },
-  ...REFERENCE_SECTIONS.filter((section) => (counts.get(section.kind) ?? 0) > 0).map((section) => {
-    const protocol = entityProtocol(section.kinds[0] as string);
-    return { label: section.label, value: counts.get(section.kind) ?? 0, href: ctx.url(section.sub), color: protocol ? `var(--p-${protocol})` : undefined, ...sectionDelta(section.kinds) };
-  }),
-  { label: "Guides", value: snapshot.docs.length, href: ctx.url("guides"), color: undefined, added: ctx.headDiff?.docs.added.length ?? 0, removed: ctx.headDiff?.docs.removed.length ?? 0 },
-];
-const diff = ctx.headDiff ?? ctx.baseDiff;
-const diffTitle = ctx.headDiff ? `Since ${ctx.headDiff.base.channel}` : ctx.baseDiff ? `Coming in ${ctx.baseDiff.head.channel}` : undefined;
-const diffCtxChannel = ctx.headDiff ? ctx.channel : ctx.baseDiff?.head.channel;
-const top = diff ? topChanges(diff, 9) : [];
-const repo = meta.repo.url;
-const entityHref = (id: string) => (diffCtxChannel === ctx.channel ? ctx.entityHref(id) : undefined);
-const keyFlows = rankFlows(snapshot.flows).filter(isKeyFlow).slice(0, 8);
-const firstProtocol = (flowId: string) => {
-  const flow = snapshot.flows.find((item) => item.id === flowId);
-  return entityProtocol(flow?.trigger.kind ?? "") ?? edgeProtocol(flow?.steps[0]?.via);
-};
-const breaking = diff?.summary.severity.breaking ?? 0;
 ---
 
-<Layout title={site.title} channel={ctx.channel} sub="" {...(md ? { md } : {})} wide>
-  <section class="gt-hero">
-    <div class="gt-hero-head">
-      <div>
-        <p class="eyebrow">Architecture atlas · {ctx.label} channel</p>
-        <h1 class="gt-hero-title">{meta.repo.name}</h1>
-        <p class="page-lede">
-          {snapshot.workspaces.length} workspaces, {snapshot.entities.length.toLocaleString("en-US")} reference entities, and {snapshot.flows.length} execution flows, compiled from{" "}
-          <a class="mono link" href={`${repo.replace(/\.git$/, "")}/tree/${meta.commit}`}>{meta.ref ?? meta.commit.slice(0, 12)}</a> by static analysis.
-        </p>
-      </div>
-      <dl class="gt-hero-readout">
-        <div><dt>Ref</dt><dd class="mono">{meta.ref ?? "—"}</dd></div>
-        <div><dt>Commit</dt><dd class="mono">{meta.commit.slice(0, 12)}</dd></div>
-        <div><dt>Committed</dt><dd class="mono">{formatDate(meta.committedAt) || "—"}</dd></div>
-        <div><dt>Content hash</dt><dd class="mono">{snapshot.contentHash.slice(0, 12)}</dd></div>
-      </dl>
-    </div>
+<Layout title={ctx.data.manifest.title} channel={ctx.channel} sub="" {...(md ? { md } : {})} wide>
+  <div class="flex flex-col gap-12">
+    <HomeHero ctx={ctx} />
     {
       system ? (
-        <ArchitectureMap client:only="react" views={[system]} height={500} compact exploreHref={ctx.url("architecture")} {...(ctx.headDiff?.base.channel ? { deltaBase: ctx.headDiff.base.channel } : {})}>
-          <div slot="fallback" class="instrument gt-map-fallback" style="height:540px">
-            <span class="readout">Loading system map · {system.nodes.length} nodes · {system.edges.length} edges</span>
-          </div>
+        <ArchitectureMap client:only="react" views={[system]} height={560} compact title="System architecture" description={system.description ?? "Workspaces and the protocol edges between them."} exploreHref={ctx.url("architecture")} {...(ctx.headDiff?.base.channel ? { deltaBase: ctx.headDiff.base.channel } : {})}>
+          <MapFallback slot="fallback" height={560} label={`Loading system map · ${system.nodes.length} nodes · ${system.edges.length} edges`} />
         </ArchitectureMap>
       ) : null
     }
-  </section>
-
-  <section class="telemetry gt-telemetry" aria-label="Counts">
-    {
-      telemetry.map((cell) => (
-        <a href={cell.href} style={cell.color ? `--c: ${cell.color}` : undefined}>
-          <div class="value">
-            {cell.value.toLocaleString("en-US")}
-            {cell.added > 0 ? <span class="delta delta-up">+{cell.added}</span> : null}
-            {cell.removed > 0 ? <span class="delta delta-down">−{cell.removed}</span> : null}
-          </div>
-          <div class="label">
-            {cell.color ? <i /> : null}
-            {cell.label}
-          </div>
-        </a>
-      ))
-    }
-  </section>
-
-  <div class="gt-home-grid">
-    {
-      diff && diffTitle ? (
-        <section class="panel gt-since">
-          <div class="panel-head">
-            <span>{diffTitle}</span>
-            <a class="faint link" href={`${ctx.base}compare/${comparePair(diff)}`}>Full diff</a>
-          </div>
-          <div class="panel-body">
-            <p class="gt-since-headline">{diff.headline}</p>
-            <p class="faint gt-since-sub">
-              {breaking} breaking · {diff.summary.severity.notable} notable · {diff.commits.total.toLocaleString("en-US")} commits, {diff.commits.cited} cited as evidence
-            </p>
-            <ul class="gt-since-list">
-              {top.map((change) => {
-                const protocol = entityProtocol(change.kind);
-                const href = entityHref(change.id);
-                const evidence = change.evidence[0];
-                return (
-                  <li>
-                    <Mark mark={changeMark(change)} />
-                    <span class="badge" style={protocol ? `--c: var(--p-${protocol})` : undefined}>{KIND_BADGES[change.kind]}</span>
-                    <div class="gt-since-text">
-                      {href ? <a class="mono link" href={href}>{change.name}</a> : <span class="mono">{change.name}</span>}
-                      <span class="faint">{change.reasons[0] ?? change.op}</span>
-                    </div>
-                    {evidence ? (
-                      <a class="gt-pr" href={evidence.pr !== undefined ? prUrl(repo, evidence.pr) : commitUrl(repo, evidence.sha)} target="_blank" rel="noopener" title={evidence.subject}>
-                        {evidence.pr !== undefined ? `#${evidence.pr}` : evidence.sha.slice(0, 7)}
-                      </a>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        </section>
-      ) : null
-    }
-    <section class="panel gt-keyflows">
-      <div class="panel-head">
-        <span>Key flows</span>
-        <a class="faint link" href={ctx.url("flows")}>All {snapshot.flows.length} flows</a>
-      </div>
-      <ol class="gt-keyflow-list">
-        {
-          keyFlows.map((flow) => (
-            <li>
-              <a href={ctx.flowHref(flow.id)}>
-                <span class="gt-keyflow-bar" style={`--c: var(--p-${firstProtocol(flow.id)})`} />
-                <span class="gt-keyflow-title">{flow.title}</span>
-                <span class="gt-keyflow-meta">
-                  <span class="badge" style={`--c: var(--p-${firstProtocol(flow.id)})`}>{flow.trigger.kind}</span>
-                  <span class="faint">{flow.steps.length} steps</span>
-                  <span class={flow.completeness === "complete" ? "is-ok" : "is-partial"}>{flow.completeness === "complete" ? "resolved" : (flow.completeness ?? "unknown")}</span>
-                </span>
-              </a>
-            </li>
-          ))
-        }
-        {keyFlows.length === 0 ? <li class="faint gt-empty">No key flows were ranked for this snapshot.</li> : null}
-      </ol>
-    </section>
+    <HomeBody ctx={ctx} />
   </div>
-
-  <section class="gt-quick">
-    <h2 class="section-title">Reference <small>every entry links to the line that defines it</small></h2>
-    <div class="gt-quick-grid">
-      {
-        REFERENCE_SECTIONS.filter((section) => (counts.get(section.kind) ?? 0) > 0).map((section) => {
-          const protocol = entityProtocol(section.kinds[0] as string);
-          return (
-            <a class="gt-quick-card" href={ctx.url(section.sub)} style={protocol ? `--c: var(--p-${protocol})` : undefined}>
-              <span class="gt-quick-label">{section.label}</span>
-              <span class="gt-quick-count">{(counts.get(section.kind) ?? 0).toLocaleString("en-US")}</span>
-            </a>
-          );
-        })
-      }
-      <a class="gt-quick-card" href={ctx.url("guides")}>
-        <span class="gt-quick-label">Guides</span>
-        <span class="gt-quick-count">{snapshot.docs.length}</span>
-      </a>
-      <a class="gt-quick-card" href={ctx.url("about/coverage")}>
-        <span class="gt-quick-label">Coverage</span>
-        <span class="gt-quick-count">{snapshot.diagnostics.length} diag.</span>
-      </a>
-    </div>
-  </section>
 </Layout>

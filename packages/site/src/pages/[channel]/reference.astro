@@ -1,68 +1,19 @@
 ---
 import Layout from "../../components/Layout.astro";
-import PageHeader from "../../components/PageHeader.astro";
-import { kindDeltas } from "../../lib/diff.js";
 import { channelPaths, ctxFor } from "../../lib/page.js";
-import { entityProtocol } from "../../lib/protocol.js";
-import { REFERENCE_SECTIONS, sectionCounts } from "../../lib/routes.js";
+import { DocHeader } from "../../views/header.tsx";
+import { ReferenceIndex } from "../../views/reference.tsx";
 
 export function getStaticPaths() {
   return channelPaths("reference");
 }
 const { channel } = Astro.params as { channel: string };
 const ctx = ctxFor(channel);
-const counts = sectionCounts(ctx);
-const deltas = kindDeltas(ctx.headDiff);
-const blurbs: Record<string, string> = {
-  cli: "Commands, subcommands, flags, defaults, and the env vars they read.",
-  env: "Every variable read at runtime or build time, with defaults and reader locations.",
-  rpc: "Methods grouped by namespace with input, output, and error shapes and their wiring.",
-  http: "Routes by method and path, with handlers and payload shapes.",
-  ipc: "Channels between processes, grouped by namespace and direction.",
-  mcp: "MCP tools, resources, and prompts the project serves.",
-  routes: "UI routes and layouts per app.",
-  events: "Events on buses and emitters, with emitters and subscribers.",
-  processes: "External programs the code spawns.",
-  config: "Configuration files and their shapes.",
-  schemas: "Data schemas grouped by owning workspace, one anchor per schema.",
-};
 ---
 
 <Layout title="Reference" channel={channel} sub="reference">
-  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Reference" }]} title="Reference" lede="The public surface of the codebase, extracted from source. Each entry links to its definition at this exact commit." />
-  <div class="gt-ref-grid">
-    {
-      REFERENCE_SECTIONS.filter((section) => !section.optional || (counts.get(section.kind) ?? 0) > 0).map((section) => {
-        const protocol = entityProtocol(section.kinds[0] as string);
-        let added = 0;
-        let removed = 0;
-        let modified = 0;
-        for (const kind of section.kinds) {
-          const delta = deltas.get(kind);
-          if (delta) {
-            added += delta.added;
-            removed += delta.removed;
-            modified += delta.modified;
-          }
-        }
-        return (
-          <a class="gt-ref-card" href={ctx.url(section.sub)} style={protocol ? `--c: var(--p-${protocol})` : undefined}>
-            <div class="gt-ref-card-head">
-              <span class="gt-ref-card-title">{section.label}</span>
-              <span class="gt-ref-card-count">{(counts.get(section.kind) ?? 0).toLocaleString("en-US")}</span>
-            </div>
-            <p class="muted">{blurbs[section.kind] ?? ""}</p>
-            {added + removed + modified > 0 ? (
-              <p class="mono gt-ref-card-delta">
-                {added ? <span class="delta delta-up">+{added}</span> : null}
-                {modified ? <span class="delta" style="color:var(--d-changed)">~{modified}</span> : null}
-                {removed ? <span class="delta delta-down">−{removed}</span> : null}
-                <span class="faint"> since {ctx.headDiff?.base.channel}</span>
-              </p>
-            ) : null}
-          </a>
-        );
-      })
-    }
+  <div class="flex flex-col gap-10">
+    <DocHeader ctx={ctx} crumbs={[{ label: "Reference" }]} title="Reference" lede="The public surface of the codebase, extracted from source. Each entry links to its definition at this exact commit." />
+    <ReferenceIndex ctx={ctx} />
   </div>
 </Layout>

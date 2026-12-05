@@ -1,12 +1,9 @@
 ---
 import type { HttpRouteEntity } from "@groundtruth/ir";
 import Layout from "../../../components/Layout.astro";
-import PageHeader from "../../../components/PageHeader.astro";
-import Src from "../../../components/Src.astro";
-import { changeMark } from "../../../lib/diff.js";
-import { sourceLink } from "../../../lib/graph.js";
 import { channelPaths, ctxFor, routeFor } from "../../../lib/page.js";
-import { DIFF_GLYPHS } from "../../../lib/protocol.js";
+import { DocHeader } from "../../../views/header.tsx";
+import { HttpIndex } from "../../../views/reference.tsx";
 
 export function getStaticPaths() {
   return channelPaths("http");
@@ -18,35 +15,9 @@ const groups = [...ctx.plan.httpGroups].map(([key, list]) => ({ key, routes: lis
 const total = groups.reduce((sum, group) => sum + group.routes.length, 0);
 ---
 
-<Layout title="HTTP" channel={channel} sub="reference/http" {...(md ? { md } : {})} wide>
-  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Reference", href: ctx.url("reference") }, { label: "HTTP" }]} title="HTTP routes" lede={`${total} routes in ${groups.length} groups (by leading path segment).`} {...(md ? { md } : {})} />
-  <nav class="gt-toc">
-    {groups.map((group) => <a class="chip mono" href={ctx.url(`reference/http/${group.key}`)}>{group.key} <span class="faint">{group.routes.length}</span></a>)}
-  </nav>
-  {
-    groups.map((group) => (
-      <section>
-        <h2 class="section-title"><a class="mono link" href={ctx.url(`reference/http/${group.key}`)}>{group.key}</a><small>{group.routes.length}</small></h2>
-        <div class="table-wrap">
-          <table class="data">
-            <thead><tr><th style="width:84px">Method</th><th>Path</th><th>Workspace</th><th>Handler</th><th></th></tr></thead>
-            <tbody>
-              {group.routes.map((route) => {
-                const change = ctx.changes.get(route.id);
-                return (
-                  <tr>
-                    <td><span class="badge method" style="--c: var(--p-http)">{route.method}</span></td>
-                    <td><a class="mono link" href={ctx.entityHref(route.id)}>{route.path}</a>{route.description ? <div class="faint">{route.description}</div> : null}</td>
-                    <td class="muted">{ctx.shortName(route.workspace) ?? ""}</td>
-                    <td><Src link={sourceLink(ctx, route.source)} /></td>
-                    <td>{change ? <span class={`dmark dmark-${changeMark(change)}`}>{DIFF_GLYPHS[changeMark(change)]}</span> : null}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    ))
-  }
+<Layout title="HTTP" channel={channel} sub="reference/http" {...(md ? { md } : {})} toc={groups.slice(0, 60).map((group) => ({ href: `#group-${group.key}`, label: group.key }))}>
+  <div class="flex flex-col gap-10">
+    <DocHeader ctx={ctx} crumbs={[{ label: "Reference", href: ctx.url("reference") }, { label: "HTTP" }]} title="HTTP routes" lede={`${total} routes in ${groups.length} groups (by leading path segment).`} md={md} />
+    <HttpIndex ctx={ctx} groups={groups} />
+  </div>
 </Layout>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect } from "react";
+import { SegmentedControl, SegmentedControlItem } from "../components/ui/segmented-control.js";
 
 export interface ChannelSwitcherProps {
   base: string;
@@ -31,7 +32,8 @@ export default function ChannelSwitcher({ base, channels, compares, current, cur
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
       if (event.key !== "c" || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (document.querySelector("[cmdk-dialog]")) return;
+      // Leave the key alone while a dialog (command palette, LLM panel, mobile menu) is open.
+      if (document.querySelector('[role="dialog"]')) return;
       const names = channels.map((channel) => channel.name);
       const next = current ? names[(names.indexOf(current) + 1) % names.length] : names[0];
       if (next) switchTo(next);
@@ -41,27 +43,27 @@ export default function ChannelSwitcher({ base, channels, compares, current, cur
   }, [channels, current, switchTo]);
 
   return (
-    <nav className="segmented gt-channels" aria-label="Release channel">
+    <SegmentedControl size="sm" render={<nav aria-label="Release channel" />}>
       {channels.map((channel) => (
-        <a
+        <SegmentedControlItem
           key={channel.name}
-          href={channel.href}
-          aria-current={channel.name === current ? "true" : undefined}
+          render={<a href={channel.href} />}
+          aria-current={channel.name === current ? "page" : undefined}
           title={`${channel.label}${channel.ref ? ` · ${channel.ref}` : ""} (press c to cycle)`}
-          onClick={(event) => {
+          onClick={(event: React.MouseEvent<HTMLElement>) => {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
             event.preventDefault();
             switchTo(channel.name);
           }}
         >
           {channel.label}
-        </a>
+        </SegmentedControlItem>
       ))}
       {compares.map((compare) => (
-        <a key={compare.pair} href={`${base}compare/${compare.pair}`} aria-current={compare.pair === currentPair ? "true" : undefined} title={compare.label}>
+        <SegmentedControlItem key={compare.pair} render={<a href={`${base}compare/${compare.pair}`} />} aria-current={compare.pair === currentPair ? "page" : undefined} title={compare.label}>
           Compare
-        </a>
+        </SegmentedControlItem>
       ))}
-    </nav>
+    </SegmentedControl>
   );
 }

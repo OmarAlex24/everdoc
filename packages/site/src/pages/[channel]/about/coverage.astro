@@ -1,11 +1,8 @@
 ---
-import { REF_ENTITY_KINDS, refEntityKindLabel } from "@groundtruth/ir";
 import Layout from "../../../components/Layout.astro";
-import PageHeader from "../../../components/PageHeader.astro";
-import Src from "../../../components/Src.astro";
-import { sourceLink } from "../../../lib/graph.js";
 import { channelPaths, ctxFor, routeFor } from "../../../lib/page.js";
-import { entityProtocol } from "../../../lib/protocol.js";
+import { DocHeader } from "../../../views/header.tsx";
+import { CoverageView } from "../../../views/project.tsx";
 
 export function getStaticPaths() {
   return channelPaths("coverage");
@@ -13,114 +10,11 @@ export function getStaticPaths() {
 const { channel } = Astro.params as { channel: string };
 const ctx = ctxFor(channel);
 const md = routeFor(`${channel}/about/coverage`)?.md;
-const { snapshot } = ctx;
-const num = (value: unknown) => (typeof value === "number" ? value : 0);
-const rows = REF_ENTITY_KINDS.map((kind) => {
-  const list = snapshot.entities.filter((entity) => entity.kind === kind);
-  const paired = list.filter((entity) => entity.attributes && "handlers" in entity.attributes);
-  const handled = paired.filter((entity) => num(entity.attributes?.["handlers"]) > 0).length;
-  const called = paired.filter((entity) => num(entity.attributes?.["callers"]) > 0).length;
-  const both = paired.filter((entity) => num(entity.attributes?.["handlers"]) > 0 && num(entity.attributes?.["callers"]) > 0).length;
-  return { kind, total: list.length, paired: paired.length, handled, called, both, documented: list.filter((entity) => entity.description).length };
-}).filter((row) => row.total > 0);
-const pct = (part: number, whole: number) => (whole === 0 ? "—" : `${Math.round((part / whole) * 100)}%`);
-const complete = snapshot.flows.filter((flow) => flow.completeness === "complete").length;
-const status = { fresh: 0, stale: 0, broken: 0 } as Record<string, number>;
-for (const page of snapshot.docs) status[page.status ?? "fresh"] = (status[page.status ?? "fresh"] ?? 0) + 1;
-const diagnostics = new Map<string, { severity: string; count: number; examples: typeof snapshot.diagnostics }>();
-for (const diagnostic of snapshot.diagnostics) {
-  const entry = diagnostics.get(diagnostic.code) ?? { severity: diagnostic.severity, count: 0, examples: [] };
-  entry.count++;
-  if (entry.examples.length < 3) entry.examples.push(diagnostic);
-  diagnostics.set(diagnostic.code, entry);
-}
-const sortedDiagnostics = [...diagnostics].sort((a, b) => b[1].count - a[1].count);
-const views = snapshot.graph.views.length;
-const laidOut = snapshot.graph.views.filter((view) => (view.layout?.length ?? 0) > 0).length;
-const meta = snapshot.meta;
 ---
 
-<Layout title="Coverage" channel={channel} sub="about/coverage" {...(md ? { md } : {})}>
-  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "About" }, { label: "Coverage" }]} title="Coverage" lede="What the extractors found, how much of it is wired end to end, and what they could not resolve. Nothing on this site is hand-curated; this page shows where the static analysis stops." {...(md ? { md } : {})} />
-  <section class="telemetry">
-    <div class="cell"><div class="value">{snapshot.entities.length.toLocaleString("en-US")}</div><div class="label">entities</div></div>
-    <div class="cell"><div class="value">{pct(complete, snapshot.flows.length)}</div><div class="label">flows resolved end to end</div></div>
-    <div class="cell"><div class="value">{pct(status["fresh"] ?? 0, snapshot.docs.length)}</div><div class="label">docs fresh</div></div>
-    <div class="cell"><div class="value">{laidOut}/{views}</div><div class="label">graph views laid out</div></div>
-    <div class="cell"><div class="value">{snapshot.diagnostics.length}</div><div class="label">diagnostics</div></div>
-    {meta.durationMs !== undefined ? <div class="cell"><div class="value">{(meta.durationMs / 1000).toFixed(1)}s</div><div class="label">extraction time</div></div> : null}
-  </section>
-
-  <h2 class="section-title">Entities and pairing <small>handler ↔ caller resolution per kind</small></h2>
-  <div class="table-wrap">
-    <table class="data">
-      <thead><tr><th>Kind</th><th class="num">Count</th><th class="num">With handler</th><th class="num">With caller</th><th class="num">Fully paired</th><th class="num">Documented</th></tr></thead>
-      <tbody>
-        {rows.map((row) => {
-          const protocol = entityProtocol(row.kind);
-          return (
-            <tr>
-              <td><span class="gt-kind-dot" style={protocol ? `--c: var(--p-${protocol})` : undefined} />{refEntityKindLabel(row.kind, 2)}</td>
-              <td class="num">{row.total.toLocaleString("en-US")}</td>
-              <td class="num">{row.paired ? `${row.handled} · ${pct(row.handled, row.paired)}` : "—"}</td>
-              <td class="num">{row.paired ? `${row.called} · ${pct(row.called, row.paired)}` : "—"}</td>
-              <td class="num">{row.paired ? pct(row.both, row.paired) : "—"}</td>
-              <td class="num">{pct(row.documented, row.total)}</td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+<Layout title="Coverage" channel={channel} sub="about/coverage" {...(md ? { md } : {})} toc={[{ href: "#pairing", label: "Entities and pairing" }, { href: "#diagnostics", label: "Diagnostics" }]}>
+  <div class="flex flex-col gap-10">
+    <DocHeader ctx={ctx} crumbs={[{ label: "About" }, { label: "Coverage" }]} title="Coverage" lede="What the extractors found, how much of it is wired end to end, and what they could not resolve. Nothing on this site is hand-curated; this page shows where the static analysis stops." md={md} />
+    <CoverageView ctx={ctx} />
   </div>
-
-  <div class="gt-two">
-    <section class="panel">
-      <div class="panel-head"><span>Flows</span><span class="faint">{snapshot.flows.length}</span></div>
-      <div class="panel-body">
-        <div class="gt-meter" aria-label={`${complete} of ${snapshot.flows.length} complete`}><i style={`width:${snapshot.flows.length ? (complete / snapshot.flows.length) * 100 : 0}%`} /></div>
-        <p class="muted">{complete} resolved end to end, {snapshot.flows.length - complete} partial: at least one hop goes through dynamic dispatch that static analysis cannot follow.</p>
-      </div>
-    </section>
-    <section class="panel">
-      <div class="panel-head"><span>Documentation drift</span><span class="faint">{snapshot.docs.length} pages</span></div>
-      <div class="panel-body">
-        <div class="gt-meter gt-meter-split">
-          <i style={`width:${snapshot.docs.length ? ((status["fresh"] ?? 0) / snapshot.docs.length) * 100 : 0}%; background: var(--d-added)`} />
-          <i style={`width:${snapshot.docs.length ? ((status["stale"] ?? 0) / snapshot.docs.length) * 100 : 0}%; background: var(--d-changed)`} />
-          <i style={`width:${snapshot.docs.length ? ((status["broken"] ?? 0) / snapshot.docs.length) * 100 : 0}%; background: var(--d-breaking)`} />
-        </div>
-        <p class="muted">{status["fresh"]} fresh · {status["stale"]} stale · {status["broken"]} broken. <a class="link" href={ctx.url("guides")}>Review guides</a></p>
-      </div>
-    </section>
-  </div>
-
-  <h2 class="section-title">Diagnostics <small>{snapshot.diagnostics.length} raised while building this snapshot</small></h2>
-  {
-    sortedDiagnostics.length === 0 ? (
-      <p class="panel panel-body muted">No diagnostics.</p>
-    ) : (
-      <div class="table-wrap">
-        <table class="data">
-          <thead><tr><th>Code</th><th>Severity</th><th class="num">Count</th><th>Examples</th></tr></thead>
-          <tbody>
-            {sortedDiagnostics.map(([code, entry]) => (
-              <tr>
-                <td class="mono">{code}</td>
-                <td><span class="badge" style={`--c:${entry.severity === "error" ? "var(--d-breaking)" : entry.severity === "warning" ? "var(--d-changed)" : "var(--ink-3)"}`}>{entry.severity}</span></td>
-                <td class="num">{entry.count}</td>
-                <td>
-                  {entry.examples.map((example) => (
-                    <div class="gt-diag">
-                      <span class="muted">{example.message}</span> {example.source ? <Src link={sourceLink(ctx, example.source)} /> : null}
-                    </div>
-                  ))}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    )
-  }
-  <p class="faint gt-hint">Generated by {meta.generator.name} {meta.generator.version} at {meta.generatedAt}. Snapshot content hash <span class="mono">{snapshot.contentHash}</span>.</p>
 </Layout>

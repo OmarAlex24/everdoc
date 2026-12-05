@@ -1,8 +1,8 @@
 ---
-import EntityGroups from "../../../../components/EntityGroups.astro";
 import Layout from "../../../../components/Layout.astro";
-import PageHeader from "../../../../components/PageHeader.astro";
 import { ctxFor, paramPaths, routeFor } from "../../../../lib/page.js";
+import { EntityList, entityToc } from "../../../../views/entity.tsx";
+import { DocHeader } from "../../../../views/header.tsx";
 
 export function getStaticPaths() {
   return paramPaths("http-group", "group");
@@ -11,9 +11,12 @@ const { channel, group } = Astro.params as { channel: string; group: string };
 const ctx = ctxFor(channel);
 const list = ctx.plan.httpGroups.get(group) ?? [];
 const md = routeFor(`${channel}/reference/http/${group}`)?.md;
+const groups = [{ title: group, entities: list }];
 ---
 
-<Layout title={`HTTP · ${group}`} channel={channel} sub={`reference/http/${group}`} {...(md ? { md } : {})}>
-  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Reference", href: ctx.url("reference") }, { label: "HTTP", href: ctx.url("reference/http") }]} title={group} mono lede={`${list.length} route${list.length === 1 ? "" : "s"}.`} {...(md ? { md } : {})} />
-  <EntityGroups ctx={ctx} groups={[{ title: group, entities: list }]} toc={false} />
+<Layout title={`HTTP · ${group}`} channel={channel} sub={`reference/http/${group}`} {...(md ? { md } : {})} toc={entityToc(ctx, groups)}>
+  <div class="flex flex-col gap-10">
+    <DocHeader ctx={ctx} crumbs={[{ label: "Reference", href: ctx.url("reference") }, { label: "HTTP", href: ctx.url("reference/http") }, { label: group }]} title={group} mono lede={`${list.length} route${list.length === 1 ? "" : "s"}.`} md={md} />
+    <EntityList ctx={ctx} groups={groups} />
+  </div>
 </Layout>

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
@@ -286,6 +286,20 @@ describe("Phase 3: grt build and grt serve", () => {
     const home = readFileSync(join(site, "stable.html"), "utf8");
     expect(home).toContain("<title>Acme</title>");
     expect(home).not.toMatch(/t3code|T3 Code/i);
+  });
+
+  it("grt build renders the coss ui shell with its theme tokens and component classes compiled", () => {
+    const home = readFileSync(join(site, "stable.html"), "utf8");
+    for (const slot of ["frame", "frame-panel", "badge", "card"]) expect(home, slot).toContain(`data-slot="${slot}"`);
+    const css = readdirSync(join(site, "_astro"))
+      .filter((file) => file.endsWith(".css"))
+      .map((file) => readFileSync(join(site, "_astro", file), "utf8"))
+      .join("\n");
+    // Light and dark coss tokens, and classes that only appear in the vendored coss components
+    // (missing if Tailwind stops scanning the package, e.g. when installed under node_modules).
+    expect(css).toMatch(/--sidebar:/);
+    expect(css).toMatch(/\[data-theme=["]?dark["]?\]/);
+    for (const selector of [".bg-sidebar", ".bg-muted\\/72", ".rounded-2xl", ".shadow-xs\\/5"]) expect(css, selector).toContain(selector);
   });
 
   it("grt build output has no broken links", () => {

@@ -2,9 +2,9 @@
 import type { RefEntityKind } from "@groundtruth/ir";
 import type { ChannelContext } from "../lib/context.js";
 import type { EntityGroup } from "../lib/grouping.js";
-import EntityGroups from "./EntityGroups.astro";
+import { EntityList, entityToc } from "../views/entity.tsx";
+import { DocHeader } from "../views/header.tsx";
 import Layout from "./Layout.astro";
-import PageHeader from "./PageHeader.astro";
 
 interface Props {
   ctx: ChannelContext;
@@ -19,8 +19,9 @@ interface Props {
 const { ctx, sub, title, crumb, lede, groups, md } = Astro.props;
 ---
 
-<Layout title={title} channel={ctx.channel} sub={sub} {...(md ? { md } : {})}>
-  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Reference", href: ctx.url("reference") }, { label: crumb }]} title={title} lede={lede} {...(md ? { md } : {})} />
-  <slot />
-  <EntityGroups ctx={ctx} groups={groups} />
+<Layout title={title} channel={ctx.channel} sub={sub} {...(md ? { md } : {})} toc={entityToc(ctx, groups)}>
+  <div class="flex flex-col gap-10">
+    <DocHeader ctx={ctx} crumbs={[{ label: "Reference", href: ctx.url("reference") }, { label: crumb }]} title={title} lede={lede} md={md} />
+    <EntityList ctx={ctx} groups={groups} />
+  </div>
 </Layout>

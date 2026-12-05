@@ -1,5 +1,13 @@
 import { useMemo, useState } from "react";
-import { DIFF_GLYPHS, type DiffMark } from "../lib/protocol.js";
+import { DiffBadge, SourceLink } from "../components/site.js";
+import { Badge } from "../components/ui/badge.js";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty.js";
+import { Frame, FramePanel } from "../components/ui/frame.js";
+import { Switch } from "../components/ui/switch.js";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table.js";
+import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group.js";
+import type { DiffMark } from "../lib/protocol.js";
+import { FilterSelect, SearchInput } from "./filters.js";
 
 export interface EnvRow {
   name: string;
@@ -40,88 +48,93 @@ export default function EnvTable({ rows }: EnvTableProps) {
   }, [rows, query, phase, required, workspace]);
 
   return (
-    <div>
-      <div className="gt-filterbar">
-        <input className="gt-input" type="search" placeholder={`Filter ${rows.length} variables`} value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Filter variables" />
-        <div className="segmented" role="group" aria-label="Read phase">
-          {[
-            ["all", "All"],
-            ["runtime", "Runtime"],
-            ["build", "Build-time"],
-          ].map(([value, label]) => (
-            <button key={value} type="button" aria-pressed={phase === value} onClick={() => setPhase(value as string)}>
-              {label}
-            </button>
-          ))}
+    <div className="flex flex-col gap-4">
+      <Frame>
+        <div className="flex flex-col gap-2 p-1.5 lg:flex-row lg:flex-wrap lg:items-center">
+          <SearchInput className="lg:w-64" value={query} onChange={setQuery} placeholder={`Filter ${rows.length} variables`} label="Filter variables" />
+          <ToggleGroup size="sm" variant="outline" value={[phase]} onValueChange={(value) => value.length > 0 && setPhase(String(value[0]))} aria-label="Read phase">
+            <ToggleGroupItem value="all" className="px-2.5 text-xs not-data-pressed:text-muted-foreground">
+              All
+            </ToggleGroupItem>
+            <ToggleGroupItem value="runtime" className="px-2.5 text-xs not-data-pressed:text-muted-foreground">
+              Runtime
+            </ToggleGroupItem>
+            <ToggleGroupItem value="build" className="px-2.5 text-xs not-data-pressed:text-muted-foreground">
+              Build-time
+            </ToggleGroupItem>
+          </ToggleGroup>
+          <label className="flex cursor-pointer select-none items-center gap-2 px-1.5 text-muted-foreground text-xs">
+            <Switch checked={required} onCheckedChange={setRequired} />
+            <span className={required ? "text-foreground" : undefined}>Required only</span>
+          </label>
+          {workspaces.length > 1 ? <FilterSelect label="Workspace" value={workspace} onChange={setWorkspace} items={[{ value: "all", label: "All workspaces" }, ...workspaces.map((name) => ({ value: name, label: name }))]} /> : null}
+          <span className="px-1.5 text-muted-foreground text-xs tabular-nums lg:ms-auto">{filtered.length} shown</span>
         </div>
-        <button type="button" className="chip" aria-pressed={required} onClick={() => setRequired((value) => !value)} style={{ opacity: 1 }}>
-          {required ? "Required only" : "Any requirement"}
-        </button>
-        <select className="gt-select" value={workspace} onChange={(event) => setWorkspace(event.target.value)} aria-label="Workspace">
-          <option value="all">All workspaces</option>
-          {workspaces.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
-        <span className="faint">{filtered.length} shown</span>
-      </div>
-      <div className="table-wrap">
-        <table className="data">
-          <thead>
-            <tr>
-              <th>Variable</th>
-              <th>Phase</th>
-              <th>Required</th>
-              <th>Default</th>
-              <th>Workspace</th>
-              <th>Read at</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.map((row) => (
-              <tr key={row.anchor} id={row.anchor}>
-                <td>
-                  <div className="gt-env-name">
-                    {row.mark ? <span className={`dmark dmark-${row.mark}`}>{DIFF_GLYPHS[row.mark]}</span> : null}
-                    <a className="mono" href={`#${row.anchor}`}>
-                      {row.name}
-                    </a>
-                    {row.secret ? <span className="badge badge-neutral">secret</span> : null}
-                  </div>
-                  {row.description ? <div className="faint gt-env-desc">{row.description}</div> : null}
-                </td>
-                <td>
-                  <span className="badge badge-neutral" title={`read via ${row.via}`}>
-                    {row.phase === "both" ? "runtime + build" : row.phase === "build" ? "build-time" : "runtime"}
-                  </span>
-                  <div className="faint gt-env-via mono">{row.via}</div>
-                </td>
-                <td>{row.required ? <span className="badge" style={{ ["--c" as string]: "var(--d-breaking)" }}>required</span> : <span className="faint">optional</span>}</td>
-                <td>{row.default !== undefined ? <code>{row.default}</code> : <span className="faint">—</span>}</td>
-                <td>{row.workspaceHref ? <a className="link" href={row.workspaceHref}>{row.workspace}</a> : (row.workspace ?? "")}</td>
-                <td>
-                  <div className="gt-env-readers">
-                    {row.readers.map((reader, index) =>
-                      reader.href ? (
-                        <a key={`${reader.label}-${index}`} className="src" href={reader.href} target="_blank" rel="noopener" title={reader.title}>
-                          {reader.label}
+        <FramePanel className="p-0">
+          {filtered.length === 0 ? (
+            <Empty className="py-10">
+              <EmptyHeader>
+                <EmptyTitle>No variable matches</EmptyTitle>
+                <EmptyDescription>Clear the filters to see all {rows.length} variables.</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="ps-4">Variable</TableHead>
+                  <TableHead>Phase</TableHead>
+                  <TableHead>Required</TableHead>
+                  <TableHead>Default</TableHead>
+                  <TableHead>Workspace</TableHead>
+                  <TableHead className="pe-4">Read at</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filtered.map((row) => (
+                  <TableRow key={row.anchor} id={row.anchor} className="scroll-m-20 align-top">
+                    <TableCell className="min-w-64 max-w-[26rem] whitespace-normal ps-4 align-top">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {row.mark ? <DiffBadge mark={row.mark} /> : null}
+                        <a className="font-medium font-mono text-[0.8125rem] [overflow-wrap:anywhere] hover:underline hover:underline-offset-4" href={`#${row.anchor}`}>
+                          {row.name}
+                        </a>
+                        {row.secret ? <Badge variant="warning">secret</Badge> : null}
+                      </div>
+                      {row.description ? <div className="mt-1 text-muted-foreground text-xs leading-snug">{row.description}</div> : null}
+                    </TableCell>
+                    <TableCell className="align-top">
+                      <Badge variant="outline" title={`read via ${row.via}`}>
+                        {row.phase === "both" ? "runtime + build" : row.phase === "build" ? "build-time" : "runtime"}
+                      </Badge>
+                      <div className="mt-1 font-mono text-[11px] text-muted-foreground">{row.via}</div>
+                    </TableCell>
+                    <TableCell className="align-top">{row.required ? <Badge variant="error">required</Badge> : <span className="text-muted-foreground text-xs">optional</span>}</TableCell>
+                    <TableCell className="max-w-48 whitespace-normal align-top">{row.default !== undefined ? <code className="break-all rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs">{row.default}</code> : <span className="text-muted-foreground">—</span>}</TableCell>
+                    <TableCell className="align-top">
+                      {row.workspaceHref ? (
+                        <a className="text-sm hover:underline hover:underline-offset-4" href={row.workspaceHref}>
+                          {row.workspace}
                         </a>
                       ) : (
-                        <span key={`${reader.label}-${index}`} className="src">
-                          {reader.label}
-                        </span>
-                      ),
-                    )}
-                    {row.readerTotal > row.readers.length ? <span className="faint">+{row.readerTotal - row.readers.length} more</span> : null}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                        <span className="text-muted-foreground">{row.workspace ?? ""}</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="pe-4 align-top">
+                      <div className="flex flex-col gap-1">
+                        {row.readers.map((reader, index) => (
+                          <SourceLink key={`${reader.label}-${index}`} link={reader} className="max-w-56" />
+                        ))}
+                        {row.readerTotal > row.readers.length ? <span className="text-muted-foreground text-xs">+{row.readerTotal - row.readers.length} more</span> : null}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </FramePanel>
+      </Frame>
     </div>
   );
 }

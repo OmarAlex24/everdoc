@@ -2,7 +2,6 @@ import {
   Background,
   BackgroundVariant,
   BaseEdge,
-  Controls,
   EdgeLabelRenderer,
   Handle,
   MarkerType,
@@ -19,28 +18,38 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
+import { ArrowUpRightIcon, BoxesIcon, MaximizeIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DIFF_GLYPHS, KIND_BADGES, PROTOCOL_LABELS, PROTOCOLS, entityProtocol, type Protocol } from "../lib/protocol.js";
+import { DiffBadge, KindBadge, ProtocolDot, SourceLink, protocolColor } from "../components/site.js";
+import { Badge } from "../components/ui/badge.js";
+import { Button, buttonVariants } from "../components/ui/button.js";
+import { Frame, FrameDescription, FrameFooter, FrameHeader, FramePanel, FrameTitle } from "../components/ui/frame.js";
+import { ScrollArea } from "../components/ui/scroll-area.js";
+import { Switch } from "../components/ui/switch.js";
+import { Tabs, TabsList, TabsTab } from "../components/ui/tabs.js";
+import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group.js";
+import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../components/ui/tooltip.js";
+import { PROTOCOL_LABELS, PROTOCOLS, type Protocol } from "../lib/protocol.js";
 import type { MapEdge, MapNode, MapView } from "../lib/types.js";
-import { CloseIcon, ExternalIcon } from "./icons.js";
+import { cn } from "../lib/utils.js";
 
 export interface ArchitectureMapProps {
   views: MapView[];
   height?: number;
-  /** Hero mode: no minimap, quieter chrome. */
+  /** Overview mode: no minimap, page scroll is not captured. */
   compact?: boolean;
-  /** e.g. `stable` — what the nightly delta is measured against. */
+  /** e.g. `stable`: what the delta is measured against. */
   deltaBase?: string;
-  /** Link shown in compact mode to the full explorer. */
+  /** Link to the full explorer (overview mode). */
   exploreHref?: string;
+  title?: string;
+  description?: string;
 }
 
 type BoxData = MapNode & { state: "normal" | "dim" | "active"; showDelta: boolean } & Record<string, unknown>;
 type BoxNode = Node<BoxData, "box">;
 type ProtoData = MapEdge & { state: "normal" | "dim" | "active"; offset: number; showDelta: boolean; hovered: boolean } & Record<string, unknown>;
 type ProtoEdge = Edge<ProtoData, "proto">;
-
-const color = (protocol: Protocol) => `var(--p-${protocol})`;
 
 /**
  * Removes empty bands left in the precomputed layout once filtered nodes are folded: every gap
@@ -71,29 +80,63 @@ function compressAxis(intervals: Array<[number, number]>, maxGap: number): (valu
 }
 
 function strokeWidth(weight: number): number {
-  return Math.min(3.2, 1.1 + Math.log10(Math.max(1, weight)) * 0.9);
+  return Math.min(2.6, 1 + Math.log10(Math.max(1, weight)) * 0.7);
 }
 
 function BoxNodeView({ data }: NodeProps<BoxNode>) {
-  const meta = data.kind === "external" ? "process" : data.kind === "family" ? `${data.members?.length ?? 0} packages` : [data.role, data.runtime].filter(Boolean).join(" · ");
+  const meta = data.kind === "external" ? "external process" : data.kind === "family" ? `${data.members?.length ?? 0} packages` : [data.role, data.runtime].filter(Boolean).join(" · ");
   const delta = data.showDelta && data.delta ? data.delta : undefined;
-  const classes = ["gt-node", `gt-node-${data.kind}`, data.container ? "gt-node-container" : "", data.href || data.members ? "is-link" : "", `is-${data.state}`, data.showDelta && data.diff ? `is-${data.diff}` : ""].filter(Boolean).join(" ");
+  const link = !!(data.href || data.members);
+  const flag = data.showDelta && data.diff ? data.diff : undefined;
+  if (data.container) {
+    return (
+      <div
+        title={data.label}
+        className={cn(
+          "relative size-full rounded-2xl border border-dashed border-foreground/12 bg-muted/48 transition-opacity duration-150",
+          data.state === "dim" && "opacity-40",
+          data.state === "active" && "border-ring/64 bg-muted/72",
+          link && "cursor-pointer",
+          flag === "added" && "border-success/48",
+          flag === "removed" && "border-muted-foreground/40 opacity-60",
+        )}
+      >
+        <Handle type="target" position={Position.Left} isConnectable={false} />
+        <div className="absolute top-2 left-3 flex max-w-[calc(100%-1.5rem)] items-center gap-1.5">
+          <span className="truncate font-medium text-[11px] text-muted-foreground uppercase tracking-wider">{data.label}</span>
+          {meta ? <span className="truncate text-[11px] text-muted-foreground/64">{meta}</span> : null}
+        </div>
+        <Handle type="source" position={Position.Right} isConnectable={false} />
+      </div>
+    );
+  }
   return (
-    <div className={classes} title={data.label}>
-      <Handle type="target" position={Position.Left} isConnectable={false} className="gt-handle" />
-      <div className="gt-node-label">{data.label}</div>
-      {!data.container && meta ? <div className="gt-node-meta">{meta}</div> : null}
-      {data.container && meta ? <div className="gt-node-meta gt-node-meta-inline">{meta}</div> : null}
-      {data.showDelta && data.diff ? <span className={`gt-node-flag dmark dmark-${data.diff}`}>{DIFF_GLYPHS[data.diff]}</span> : null}
+    <div
+      title={data.label}
+      className={cn(
+        "relative flex size-full flex-col justify-center gap-0.5 rounded-xl border bg-card px-3 text-card-foreground shadow-xs/5 transition-[opacity,box-shadow,border-color] duration-150",
+        data.kind === "external" && "border-dashed bg-background",
+        data.kind === "family" && "shadow-[0_3px_0_-1px_var(--card),0_3px_0_0_var(--border),0_6px_0_-2px_var(--card),0_6px_0_-1px_var(--border)]",
+        link && "cursor-pointer hover:border-ring/64 hover:shadow-sm/5",
+        data.state === "dim" && "opacity-30",
+        data.state === "active" && "border-ring ring-2 ring-ring/24",
+        flag === "added" && "border-success/64 ring-2 ring-success/16",
+        flag === "removed" && "border-dashed opacity-60",
+      )}
+    >
+      <Handle type="target" position={Position.Left} isConnectable={false} />
+      <div className="truncate font-medium text-[13px] leading-tight">{data.label}</div>
+      {meta ? <div className="truncate text-[11px] text-muted-foreground leading-tight">{meta}</div> : null}
+      {flag ? <DiffBadge mark={flag} className="absolute -top-2 -left-2" /> : null}
       {delta ? (
-        <span className="gt-node-delta" title={`${delta.added} added · ${delta.modified} changed · ${delta.removed} removed${delta.breaking ? ` · ${delta.breaking} breaking` : ""}`}>
-          {delta.breaking ? <b className="is-breaking">!{delta.breaking}</b> : null}
-          {delta.added ? <b className="is-added">+{delta.added}</b> : null}
-          {delta.modified ? <b className="is-changed">~{delta.modified}</b> : null}
-          {delta.removed ? <b className="is-removed">−{delta.removed}</b> : null}
+        <span className="absolute -top-2.5 right-2 flex gap-0.5" title={`${delta.added} added · ${delta.modified} changed · ${delta.removed} removed${delta.breaking ? ` · ${delta.breaking} breaking` : ""}`}>
+          {delta.breaking ? <Badge variant="error" size="sm" className="bg-card">!{delta.breaking}</Badge> : null}
+          {delta.added ? <Badge variant="success" size="sm" className="bg-card">+{delta.added}</Badge> : null}
+          {delta.modified ? <Badge variant="warning" size="sm" className="bg-card">~{delta.modified}</Badge> : null}
+          {delta.removed ? <Badge variant="secondary" size="sm" className="bg-card">−{delta.removed}</Badge> : null}
         </span>
       ) : null}
-      <Handle type="source" position={Position.Right} isConnectable={false} className="gt-handle" />
+      <Handle type="source" position={Position.Right} isConnectable={false} />
     </div>
   );
 }
@@ -121,12 +164,12 @@ function ProtoEdgeView({ id, source, target, data, markerEnd }: EdgeProps<ProtoE
   const fcy = from.internals.positionAbsolute.y + fh / 2;
   const tcx = to.internals.positionAbsolute.x + tw / 2;
   const tcy = to.internals.positionAbsolute.y + th / 2;
-  const [sx, sy] = borderPoint(fcx, fcy, fw, fh, tcx, tcy);
-  const [ex, ey] = borderPoint(tcx, tcy, tw, th, fcx, fcy);
+  const [sx, sy] = borderPoint(fcx, fcy, fw + 6, fh + 6, tcx, tcy);
+  const [ex, ey] = borderPoint(tcx, tcy, tw + 8, th + 8, fcx, fcy);
   const mx = (sx + ex) / 2;
   const my = (sy + ey) / 2;
   const len = Math.hypot(ex - sx, ey - sy) || 1;
-  const bend = data.offset + Math.min(28, len * 0.08);
+  const bend = data.offset + Math.min(24, len * 0.07);
   const cx = mx + (-(ey - sy) / len) * bend;
   const cy = my + ((ex - sx) / len) * bend;
   const path = `M ${sx},${sy} Q ${cx},${cy} ${ex},${ey}`;
@@ -134,24 +177,19 @@ function ProtoEdgeView({ id, source, target, data, markerEnd }: EdgeProps<ProtoE
   const ly = 0.25 * sy + 0.5 * cy + 0.25 * ey;
   const removed = data.showDelta && data.diff === "removed";
   const added = data.showDelta && data.diff === "added";
-  const stroke = removed ? "var(--d-removed)" : color(data.protocol);
-  const width = strokeWidth(data.weight) + (data.state === "active" ? 1.2 : 0);
-  const opacity = data.state === "dim" ? 0.12 : data.protocol === "import" && data.state === "normal" ? 0.55 : 0.9;
+  const stroke = removed ? "var(--d-removed)" : protocolColor(data.protocol);
+  const width = strokeWidth(data.weight) + (data.state === "active" ? 0.9 : 0);
+  const opacity = data.state === "dim" ? 0.08 : data.state === "active" ? 1 : data.protocol === "import" ? 0.4 : 0.62;
   return (
     <>
-      <BaseEdge
-        id={id}
-        path={path}
-        {...(markerEnd ? { markerEnd } : {})}
-        interactionWidth={14}
-        style={{ stroke, strokeWidth: width, opacity, strokeDasharray: removed ? "5 4" : added ? undefined : data.kind === "spawns" ? "1 0" : undefined, filter: added ? "drop-shadow(0 0 0.5px var(--d-added))" : undefined }}
-      />
-      {(data.hovered || data.state === "active" || (added && data.showDelta)) && data.state !== "dim" ? (
+      <BaseEdge id={id} path={path} {...(markerEnd ? { markerEnd } : {})} interactionWidth={16} style={{ stroke, strokeWidth: width, opacity, strokeDasharray: removed ? "5 4" : data.kind === "spawns" ? "2 3" : undefined }} />
+      {(data.hovered || data.state === "active" || added) && data.state !== "dim" ? (
         <EdgeLabelRenderer>
-          <div className="gt-edge-label nodrag nopan" style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)`, borderColor: stroke }}>
-            {added ? <span className="dmark dmark-added">+</span> : removed ? <span className="dmark dmark-removed">−</span> : null}
-            <span style={{ color: stroke }}>{PROTOCOL_LABELS[data.protocol]}</span>
-            {data.label ? <span>{data.label}</span> : null}
+          <div className="nodrag nopan pointer-events-none absolute flex items-center gap-1.5 whitespace-nowrap rounded-md border bg-popover px-1.5 py-0.5 font-medium text-[11px] text-popover-foreground shadow-xs/5" style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}>
+            {added ? <DiffBadge mark="added" /> : removed ? <DiffBadge mark="removed" /> : null}
+            <ProtocolDot protocol={data.protocol} />
+            <span>{PROTOCOL_LABELS[data.protocol]}</span>
+            {data.label ? <span className="text-muted-foreground">{data.label}</span> : null}
           </div>
         </EdgeLabelRenderer>
       ) : null}
@@ -165,18 +203,156 @@ const edgeTypes = { proto: ProtoEdgeView };
 function Readout({ nodes, edges }: { nodes: number; edges: number }) {
   const { zoom } = useViewport();
   return (
-    <div className="readout gt-map-readout">
+    <Badge variant="outline" className="pointer-events-none absolute bottom-3 left-3 z-10 bg-background font-mono text-muted-foreground tabular-nums">
       {nodes} nodes · {edges} edges · {zoom.toFixed(2)}×
-    </div>
+    </Badge>
+  );
+}
+
+function ZoomControls() {
+  const { zoomIn, zoomOut, fitView } = useReactFlow();
+  const controls = [
+    { label: "Zoom out", icon: <MinusIcon />, run: () => void zoomOut({ duration: 200 }) },
+    { label: "Zoom in", icon: <PlusIcon />, run: () => void zoomIn({ duration: 200 }) },
+    { label: "Fit to view", icon: <MaximizeIcon />, run: () => void fitView({ padding: 0.1, duration: 250 }) },
+  ];
+  return (
+    <TooltipProvider delay={300}>
+      <div className="flex items-center gap-0.5">
+        {controls.map((control) => (
+          <Tooltip key={control.label}>
+            <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label={control.label} onClick={control.run} />}>{control.icon}</TooltipTrigger>
+            <TooltipPopup>{control.label}</TooltipPopup>
+          </Tooltip>
+        ))}
+      </div>
+    </TooltipProvider>
   );
 }
 
 type Selection = { type: "edge" | "node"; id: string } | null;
 
-function MapCanvas({ view, height, compact, deltaBase, exploreHref, tabs }: { view: MapView; height: number; compact: boolean; deltaBase?: string; exploreHref?: string; tabs: React.ReactNode }) {
+function Inspector({ view, selection, showDelta, onClose }: { view: MapView; selection: Selection; showDelta: boolean; onClose: () => void }) {
+  // Keep the last content while the panel slides out.
+  const [shown, setShown] = useState<Selection>(selection);
+  useEffect(() => {
+    if (selection) setShown(selection);
+  }, [selection]);
+  const open = selection !== null;
+  const labelOf = (id: string) => view.nodes.find((node) => node.id === id)?.label ?? id;
+  const edge = shown?.type === "edge" ? view.edges.find((candidate) => candidate.id === shown.id) : undefined;
+  const node = shown?.type === "node" ? view.nodes.find((candidate) => candidate.id === shown.id) : undefined;
+  return (
+    <aside
+      data-open={open}
+      aria-hidden={!open}
+      aria-label={edge ? "Edge details" : "Package family"}
+      className="absolute inset-y-2 right-2 z-20 flex w-[min(22rem,calc(100%-1rem))] flex-col rounded-xl border bg-popover not-dark:bg-clip-padding text-popover-foreground shadow-lg/5 transition-[translate,opacity] duration-200 ease-out data-[open=false]:pointer-events-none data-[open=false]:translate-x-6 data-[open=false]:opacity-0 max-sm:inset-x-2 max-sm:top-auto max-sm:h-[65%] max-sm:w-auto"
+    >
+      {edge ? (
+        <>
+          <header className="flex items-start gap-3 border-b px-4 py-3">
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <div className="flex items-center gap-1.5">
+                <KindBadge protocol={edge.protocol} label={PROTOCOL_LABELS[edge.protocol]} />
+                {edge.diff && showDelta ? <DiffBadge mark={edge.diff} label /> : null}
+                <span className="text-muted-foreground text-xs">
+                  {edge.kind}
+                  {edge.label ? ` · ${edge.label}` : edge.weight > 1 ? ` · ${edge.weight} imports` : ""}
+                </span>
+              </div>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 font-medium text-sm">
+                <span className="truncate">{labelOf(edge.from)}</span>
+                <span className="text-muted-foreground">→</span>
+                <span className="truncate">{labelOf(edge.to)}</span>
+              </div>
+            </div>
+            <Button variant="ghost" size="icon-sm" className="-me-1.5 -mt-0.5" aria-label="Close" onClick={onClose} tabIndex={open ? 0 : -1}>
+              <XIcon />
+            </Button>
+          </header>
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="flex flex-col gap-5 px-4 py-3.5">
+              {edge.entities.length > 0 ? (
+                <section className="flex flex-col gap-2">
+                  <h4 className="font-medium text-muted-foreground text-xs">Carried across this edge · {edge.entityTotal}</h4>
+                  <ul className="flex flex-col gap-1.5">
+                    {edge.entities.map((entity) => (
+                      <li key={entity.id} className="flex min-w-0 items-center gap-2">
+                        <KindBadge kind={entity.kind} />
+                        {entity.href ? (
+                          <a className="min-w-0 truncate font-mono text-[0.8125rem] hover:underline hover:underline-offset-4" href={entity.href} tabIndex={open ? 0 : -1}>
+                            {entity.name}
+                          </a>
+                        ) : (
+                          <span className="min-w-0 truncate font-mono text-[0.8125rem]">{entity.name}</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                  {edge.entityTotal > edge.entities.length ? <p className="text-muted-foreground text-xs">+{edge.entityTotal - edge.entities.length} more</p> : null}
+                </section>
+              ) : null}
+              {edge.sources.length > 0 ? (
+                <section className="flex flex-col gap-2">
+                  <h4 className="font-medium text-muted-foreground text-xs">Evidence</h4>
+                  <ul className="flex flex-col gap-1.5">
+                    {edge.sources.map((source, index) => (
+                      <li key={`${source.label}-${index}`} className="min-w-0">
+                        <SourceLink link={source} />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+              {edge.entities.length === 0 && edge.sources.length === 0 ? <p className="text-muted-foreground text-sm">No entities or source locations were recorded for this edge.</p> : null}
+            </div>
+          </ScrollArea>
+        </>
+      ) : node ? (
+        <>
+          <header className="flex items-start gap-3 border-b px-4 py-3">
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <Badge variant="outline" className="w-fit gap-1.5">
+                <BoxesIcon />
+                {node.kind}
+              </Badge>
+              <span className="truncate font-medium font-mono text-sm">{node.label}</span>
+              <span className="text-muted-foreground text-xs">{[node.role, node.group].filter(Boolean).join(" · ")}</span>
+            </div>
+            <Button variant="ghost" size="icon-sm" className="-me-1.5 -mt-0.5" aria-label="Close" onClick={onClose} tabIndex={open ? 0 : -1}>
+              <XIcon />
+            </Button>
+          </header>
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="flex flex-col gap-2 px-4 py-3.5">
+              <h4 className="font-medium text-muted-foreground text-xs">{node.members?.length ?? 0} member packages</h4>
+              <ul className="flex flex-col gap-1">
+                {(node.members ?? []).map((member) => (
+                  <li key={member.label} className="min-w-0">
+                    {member.href ? (
+                      <a className="block truncate rounded-md px-1.5 py-1 font-mono text-[0.8125rem] transition-colors hover:bg-accent" href={member.href} tabIndex={open ? 0 : -1}>
+                        {member.label}
+                      </a>
+                    ) : (
+                      <span className="block truncate px-1.5 py-1 font-mono text-[0.8125rem]">{member.label}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </ScrollArea>
+        </>
+      ) : null}
+    </aside>
+  );
+}
+
+function MapCanvas({ view, views, onView, height, compact, deltaBase, exploreHref, title, description }: { view: MapView; views: MapView[]; onView: (id: string) => void; height: number; compact: boolean; deltaBase?: string; exploreHref?: string; title?: string; description?: string }) {
   const present = useMemo(() => PROTOCOLS.filter((protocol) => view.edges.some((edge) => edge.protocol === protocol && edge.diff !== "removed")), [view]);
   // Process spawns usually outnumber every other edge; start with them folded when the view has protocol edges of other kinds.
-  const [hidden, setHidden] = useState<Set<Protocol>>(() => new Set(present.includes("spawn") && present.some((protocol) => protocol !== "spawn" && protocol !== "import") ? (["spawn"] as Protocol[]) : []));
+  const [shownProtocols, setShownProtocols] = useState<Protocol[]>(() => present.filter((protocol) => !(protocol === "spawn" && present.some((other) => other !== "spawn" && other !== "import"))));
+  const hidden = useMemo(() => new Set(present.filter((protocol) => !shownProtocols.includes(protocol))), [present, shownProtocols]);
   const [selection, setSelection] = useState<Selection>(null);
   const [hoverNode, setHoverNode] = useState<string | null>(null);
   const [hoverEdge, setHoverEdge] = useState<string | null>(null);
@@ -202,7 +378,7 @@ function MapCanvas({ view, height, compact, deltaBase, exploreHref, tabs }: { vi
       firstFit.current = false;
       return;
     }
-    const frame = requestAnimationFrame(() => void fitView({ padding: 0.08, duration: 250 }));
+    const frame = requestAnimationFrame(() => void fitView({ padding: 0.1, duration: 250 }));
     return () => cancelAnimationFrame(frame);
   }, [visibleKey, fitView]);
   const focus = selection?.type === "node" ? selection.id : hoverNode;
@@ -216,24 +392,38 @@ function MapCanvas({ view, height, compact, deltaBase, exploreHref, tabs }: { vi
 
   const nodes: BoxNode[] = useMemo(() => {
     const containers = visibleNodes.filter((node) => node.container).map((node) => node.id);
-    const mapX = compressAxis(visibleNodes.map((node) => [node.x, node.x + node.w]), 72);
-    const mapY = compressAxis(visibleNodes.map((node) => [node.y, node.y + node.h]), 56);
+    // Containers keep the precomputed size of every member; shrink them to the members still
+    // shown (innermost first) so folded nodes leave no empty boxes behind.
+    const rects = new Map(visibleNodes.map((node) => [node.id, { x: node.x, y: node.y, w: node.w, h: node.h }]));
+    for (const container of visibleNodes.filter((node) => node.container).sort((a, b) => a.w * a.h - b.w * b.h)) {
+      const members = visibleNodes.filter((node) => node.parent === container.id).map((node) => rects.get(node.id)).filter((rect) => !!rect);
+      if (members.length === 0) continue;
+      const left = Math.min(...members.map((rect) => rect.x)) - 16;
+      const top = Math.min(...members.map((rect) => rect.y)) - 34;
+      const right = Math.max(...members.map((rect) => rect.x + rect.w)) + 16;
+      const bottom = Math.max(...members.map((rect) => rect.y + rect.h)) + 16;
+      rects.set(container.id, { x: left, y: top, w: Math.max(right - left, 160), h: bottom - top });
+    }
+    const rectOf = (node: MapNode) => rects.get(node.id) ?? { x: node.x, y: node.y, w: node.w, h: node.h };
+    const mapX = compressAxis(visibleNodes.map((node) => [rectOf(node).x, rectOf(node).x + rectOf(node).w]), 64);
+    const mapY = compressAxis(visibleNodes.map((node) => [rectOf(node).y, rectOf(node).y + rectOf(node).h]), 48);
     return visibleNodes.map((node) => {
-        const state: BoxData["state"] = connected ? (connected.has(node.id) ? "active" : "dim") : focusEdge ? (visibleEdges.some((edge) => edge.id === focusEdge && (edge.from === node.id || edge.to === node.id)) ? "active" : "dim") : "normal";
-        return {
-          id: node.id,
-          type: "box" as const,
-          position: { x: mapX(node.x), y: mapY(node.y) },
-          width: node.w,
-          height: node.h,
-          data: { ...node, state, showDelta },
-          draggable: false,
-          connectable: false,
-          selectable: false,
-          zIndex: node.container ? 0 : containers.length > 0 ? 2 : 1,
-          style: { width: node.w, height: node.h },
-        };
-      });
+      const rect = rectOf(node);
+      const state: BoxData["state"] = connected ? (connected.has(node.id) ? "active" : "dim") : focusEdge ? (visibleEdges.some((edge) => edge.id === focusEdge && (edge.from === node.id || edge.to === node.id)) ? "active" : "dim") : "normal";
+      return {
+        id: node.id,
+        type: "box" as const,
+        position: { x: mapX(rect.x), y: mapY(rect.y) },
+        width: rect.w,
+        height: rect.h,
+        data: { ...node, state, showDelta },
+        draggable: false,
+        connectable: false,
+        selectable: false,
+        zIndex: node.container ? 0 : containers.length > 0 ? 2 : 1,
+        style: { width: rect.w, height: rect.h },
+      };
+    });
   }, [visibleNodes, connected, focusEdge, visibleEdges, showDelta]);
 
   const edges: ProtoEdge[] = useMemo(() => {
@@ -249,14 +439,14 @@ function MapCanvas({ view, height, compact, deltaBase, exploreHref, tabs }: { vi
       const index = list.indexOf(edge.id);
       const offset = (index - (list.length - 1) / 2) * 16 * (edge.from < edge.to ? 1 : -1);
       const state: ProtoData["state"] = focusEdge ? (focusEdge === edge.id ? "active" : "dim") : connected ? (edge.from === focus || edge.to === focus ? "active" : "dim") : "normal";
-      const stroke = showDelta && edge.diff === "removed" ? "var(--d-removed)" : color(edge.protocol);
+      const stroke = showDelta && edge.diff === "removed" ? "var(--d-removed)" : protocolColor(edge.protocol);
       return {
         id: edge.id,
         source: edge.from,
         target: edge.to,
         type: "proto" as const,
         data: { ...edge, state, offset, showDelta, hovered: hoverEdge === edge.id },
-        markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 14, height: 14 },
+        markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 12, height: 12 },
         zIndex: state === "active" ? 3 : 1,
         selectable: false,
         focusable: true,
@@ -264,50 +454,64 @@ function MapCanvas({ view, height, compact, deltaBase, exploreHref, tabs }: { vi
     });
   }, [visibleEdges, focusEdge, connected, focus, hoverEdge, showDelta]);
 
-  const selectedEdge = selection?.type === "edge" ? view.edges.find((edge) => edge.id === selection.id) : undefined;
-  const selectedNode = selection?.type === "node" ? view.nodes.find((node) => node.id === selection.id) : undefined;
-  const labelOf = useCallback((id: string) => view.nodes.find((node) => node.id === id)?.label ?? id, [view]);
-
-  const toggle = (protocol: Protocol) =>
-    setHidden((current) => {
-      const next = new Set(current);
-      if (next.has(protocol)) next.delete(protocol);
-      else next.add(protocol);
-      return next;
-    });
+  const close = useCallback(() => setSelection(null), []);
 
   return (
-    <div className="gt-map">
-      <div className="gt-map-toolbar">
-        {tabs}
-        <div className="gt-map-filters" role="group" aria-label="Protocol filters">
-          {present.map((protocol) => (
-            <button key={protocol} type="button" className="chip" aria-pressed={!hidden.has(protocol)} onClick={() => toggle(protocol)} style={{ ["--c" as string]: color(protocol) }}>
-              <span className="swatch" />
-              {PROTOCOL_LABELS[protocol]}
-            </button>
-          ))}
-        </div>
+    <Frame>
+      {title ? (
+        <FrameHeader className="flex-row flex-wrap items-center justify-between gap-x-4 gap-y-2 pb-2">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <FrameTitle>{title}</FrameTitle>
+            {description ? <FrameDescription className="line-clamp-1">{description}</FrameDescription> : null}
+          </div>
+          {exploreHref ? (
+            <a className={buttonVariants({ variant: "outline", size: "sm" })} href={exploreHref}>
+              Open explorer
+              <ArrowUpRightIcon />
+            </a>
+          ) : null}
+        </FrameHeader>
+      ) : null}
+      <div className={cn("flex flex-wrap items-center gap-2 px-2 py-2", !title && "pt-1")}>
+        {views.length > 1 ? (
+          <Tabs value={view.id} onValueChange={(value) => onView(String(value))}>
+            <TabsList size="sm" className="bg-background shadow-xs/5 dark:bg-input/32">
+              {views.map((candidate) => (
+                <TabsTab key={candidate.id} value={candidate.id}>
+                  {candidate.title}
+                </TabsTab>
+              ))}
+            </TabsList>
+          </Tabs>
+        ) : null}
+        {present.length > 0 ? (
+          <ToggleGroup multiple size="sm" variant="outline" value={shownProtocols} onValueChange={(value) => setShownProtocols(value as Protocol[])} aria-label="Protocol filters" className="max-w-full overflow-x-auto [scrollbar-width:none]">
+            {present.map((protocol) => (
+              <ToggleGroupItem key={protocol} value={protocol} aria-label={`${PROTOCOL_LABELS[protocol]} edges`} className="gap-1.5 px-2 text-xs data-pressed:text-foreground not-data-pressed:text-muted-foreground/72">
+                <ProtocolDot protocol={protocol} className={cn("transition-opacity", !shownProtocols.includes(protocol) && "opacity-32")} />
+                {PROTOCOL_LABELS[protocol]}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        ) : null}
         {hasDelta ? (
-          <button type="button" className="chip gt-delta-toggle" aria-pressed={showDelta} onClick={() => setShowDelta((value) => !value)} title={deltaBase ? `Highlight what changed since ${deltaBase}` : "Highlight changes"}>
-            <span className="dmark dmark-added" aria-hidden="true">+</span>
-            {deltaBase ? `Delta vs ${deltaBase}` : "Show delta"}
-          </button>
+          <label className="flex cursor-pointer select-none items-center gap-2 rounded-lg px-1.5 text-muted-foreground text-xs">
+            <Switch checked={showDelta} onCheckedChange={setShowDelta} />
+            <span className={showDelta ? "text-foreground" : undefined}>{deltaBase ? `Delta vs ${deltaBase}` : "Show delta"}</span>
+          </label>
         ) : null}
-        {compact && exploreHref ? (
-          <a className="btn gt-map-explore" href={exploreHref}>
-            Open explorer
-          </a>
-        ) : null}
+        <div className="ms-auto">
+          <ZoomControls />
+        </div>
       </div>
-      <div className="instrument" style={{ height }}>
+      <FramePanel className="relative overflow-hidden p-0" style={{ height }}>
         <ReactFlow<BoxNode, ProtoEdge>
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           fitView
-          fitViewOptions={{ padding: 0.08 }}
+          fitViewOptions={{ padding: 0.1 }}
           minZoom={0.15}
           maxZoom={2.5}
           nodesDraggable={false}
@@ -327,149 +531,45 @@ function MapCanvas({ view, height, compact, deltaBase, exploreHref, tabs }: { vi
           onEdgeMouseLeave={() => setHoverEdge(null)}
           onPaneClick={() => setSelection(null)}
         >
-          <Background id="minor" variant={BackgroundVariant.Lines} gap={20} lineWidth={1} color="var(--grid-minor)" />
-          <Background id="major" variant={BackgroundVariant.Lines} gap={100} lineWidth={1} color="var(--grid-major)" />
-          <Controls showInteractive={false} position="bottom-right" />
-          {!compact ? <MiniMap position="top-right" pannable zoomable nodeStrokeWidth={2} nodeColor={(node) => (node.data.container ? "transparent" : "var(--line-strong)")} nodeStrokeColor="var(--line-strong)" style={{ width: 168, height: 110 }} /> : null}
-          <Readout nodes={nodes.length} edges={edges.length} />
+          <Background variant={BackgroundVariant.Dots} gap={18} size={1.1} color="var(--grid-dot)" />
+          {!compact ? <MiniMap position="bottom-right" pannable zoomable nodeBorderRadius={6} nodeStrokeWidth={1} nodeColor={(node) => (node.data.container ? "transparent" : "var(--muted-foreground)")} nodeStrokeColor="var(--border)" maskColor="transparent" style={{ width: 160, height: 104 }} /> : null}
+          <Readout nodes={nodes.filter((node) => !node.data.container).length} edges={edges.length} />
         </ReactFlow>
-        {selectedEdge ? (
-          <aside className="gt-inspector" aria-label="Edge details">
-            <header>
-              <span className="badge" style={{ ["--c" as string]: color(selectedEdge.protocol) }}>
-                {PROTOCOL_LABELS[selectedEdge.protocol]}
-              </span>
-              {selectedEdge.diff && showDelta ? <span className={`dmark dmark-${selectedEdge.diff}`}>{DIFF_GLYPHS[selectedEdge.diff]}</span> : null}
-              <button type="button" className="btn btn-icon" aria-label="Close" onClick={() => setSelection(null)}>
-                <CloseIcon />
-              </button>
-            </header>
-            <div className="gt-inspector-route">
-              <span>{labelOf(selectedEdge.from)}</span>
-              <span className="faint">→</span>
-              <span>{labelOf(selectedEdge.to)}</span>
-            </div>
-            <p className="faint gt-inspector-sub">
-              {selectedEdge.kind}
-              {selectedEdge.label ? ` · ${selectedEdge.label}` : selectedEdge.weight > 1 ? ` · ${selectedEdge.weight} imports` : ""}
-            </p>
-            {selectedEdge.entities.length > 0 ? (
-              <>
-                <h4>Carried across this edge</h4>
-                <ul className="gt-inspector-list">
-                  {selectedEdge.entities.map((entity) => {
-                    const protocol = entityProtocol(entity.kind);
-                    return (
-                      <li key={entity.id}>
-                        <span className="badge" style={protocol ? { ["--c" as string]: color(protocol) } : undefined}>
-                          {KIND_BADGES[entity.kind as keyof typeof KIND_BADGES] ?? entity.kind}
-                        </span>
-                        {entity.href ? (
-                          <a className="mono link" href={entity.href}>
-                            {entity.name}
-                          </a>
-                        ) : (
-                          <span className="mono">{entity.name}</span>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-                {selectedEdge.entityTotal > selectedEdge.entities.length ? <p className="faint gt-inspector-sub">+{selectedEdge.entityTotal - selectedEdge.entities.length} more</p> : null}
-              </>
-            ) : null}
-            {selectedEdge.sources.length > 0 ? (
-              <>
-                <h4>Evidence</h4>
-                <ul className="gt-inspector-list">
-                  {selectedEdge.sources.map((source, index) => (
-                    <li key={`${source.label}-${index}`}>
-                      {source.href ? (
-                        <a className="src" href={source.href} target="_blank" rel="noopener">
-                          {source.label}
-                          <ExternalIcon />
-                        </a>
-                      ) : (
-                        <span className="src">{source.label}</span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : null}
-          </aside>
-        ) : selectedNode ? (
-          <aside className="gt-inspector" aria-label="Package family">
-            <header>
-              <span className="badge badge-neutral">{selectedNode.kind}</span>
-              <button type="button" className="btn btn-icon" aria-label="Close" onClick={() => setSelection(null)}>
-                <CloseIcon />
-              </button>
-            </header>
-            <div className="gt-inspector-route">
-              <span className="mono">{selectedNode.label}</span>
-            </div>
-            <p className="faint gt-inspector-sub">{[selectedNode.role, selectedNode.group].filter(Boolean).join(" · ")}</p>
-            <h4>{selectedNode.members?.length ?? 0} member packages</h4>
-            <ul className="gt-inspector-list">
-              {(selectedNode.members ?? []).map((member) => (
-                <li key={member.label}>
-                  {member.href ? (
-                    <a className="mono link" href={member.href}>
-                      {member.label}
-                    </a>
-                  ) : (
-                    <span className="mono">{member.label}</span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </aside>
-        ) : null}
-      </div>
+        <Inspector view={view} selection={selection} showDelta={showDelta} onClose={close} />
+      </FramePanel>
       {view.ubiquitous.length > 0 || view.reduced > 0 ? (
-        <div className="gt-map-foot">
+        <FrameFooter className="flex flex-wrap items-center gap-2 py-2.5 text-muted-foreground text-xs">
           {view.ubiquitous.length > 0 ? (
             <>
-              <span className="faint">Used everywhere (edges hidden):</span>
+              <span>Used everywhere (edges hidden):</span>
               {view.ubiquitous.map((item) =>
                 item.href ? (
-                  <a key={item.label} className="chip" href={item.href}>
+                  <a key={item.label} className={cn(buttonVariants({ variant: "outline", size: "xs" }), "font-mono font-normal")} href={item.href}>
                     {item.label}
                   </a>
                 ) : (
-                  <span key={item.label} className="chip">
+                  <Badge key={item.label} variant="outline" className="font-mono">
                     {item.label}
-                  </span>
+                  </Badge>
                 ),
               )}
             </>
           ) : null}
-          {view.reduced > 0 ? <span className="faint">{view.reduced} transitive edges folded</span> : null}
-        </div>
+          {view.reduced > 0 ? <span className="ms-auto">{view.reduced} transitive edges folded</span> : null}
+        </FrameFooter>
       ) : null}
-    </div>
+    </Frame>
   );
 }
 
 /** Interactive architecture map over precomputed ELK coordinates (no runtime layout). */
-export default function ArchitectureMap({ views, height = 560, compact = false, deltaBase, exploreHref }: ArchitectureMapProps) {
+export default function ArchitectureMap({ views, height = 560, compact = false, deltaBase, exploreHref, title, description }: ArchitectureMapProps) {
   const [active, setActive] = useState(views[0]?.id ?? "");
   const view = views.find((candidate) => candidate.id === active) ?? views[0];
-  if (!view) return <div className="panel panel-body muted">No graph view in this snapshot.</div>;
-  const tabs =
-    views.length > 1 ? (
-      <div className="segmented" role="tablist" aria-label="Graph view">
-        {views.map((candidate) => (
-          <button key={candidate.id} type="button" role="tab" aria-pressed={candidate.id === view.id} aria-selected={candidate.id === view.id} onClick={() => setActive(candidate.id)}>
-            {candidate.title}
-          </button>
-        ))}
-      </div>
-    ) : null;
+  if (!view) return <p className="rounded-xl border p-6 text-muted-foreground text-sm">No graph view in this snapshot.</p>;
   return (
     <ReactFlowProvider key={view.id}>
-      <MapCanvas view={view} height={height} compact={compact} {...(deltaBase ? { deltaBase } : {})} {...(exploreHref ? { exploreHref } : {})} tabs={tabs} />
+      <MapCanvas view={view} views={views} onView={setActive} height={height} compact={compact} {...(deltaBase ? { deltaBase } : {})} {...(exploreHref ? { exploreHref } : {})} {...(title ? { title } : {})} {...(description ? { description } : {})} />
     </ReactFlowProvider>
   );
 }

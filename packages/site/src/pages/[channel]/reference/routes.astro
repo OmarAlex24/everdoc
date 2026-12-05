@@ -1,12 +1,9 @@
 ---
 import type { RouteEntity } from "@groundtruth/ir";
 import Layout from "../../../components/Layout.astro";
-import PageHeader from "../../../components/PageHeader.astro";
-import Src from "../../../components/Src.astro";
-import { changeMark } from "../../../lib/diff.js";
-import { sourceLink } from "../../../lib/graph.js";
 import { channelPaths, ctxFor, routeFor } from "../../../lib/page.js";
-import { DIFF_GLYPHS } from "../../../lib/protocol.js";
+import { DocHeader } from "../../../views/header.tsx";
+import { RoutesView } from "../../../views/reference.tsx";
 
 export function getStaticPaths() {
   return channelPaths("routes");
@@ -31,32 +28,8 @@ const depth = (route: RouteEntity) => {
 ---
 
 <Layout title="UI routes" channel={channel} sub="reference/routes" {...(md ? { md } : {})} wide>
-  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Reference", href: ctx.url("reference") }, { label: "UI routes" }]} title="UI routes" lede={`${routes.length} routes and layouts across ${groups.length} app${groups.length === 1 ? "" : "s"}, in file-tree order.`} {...(md ? { md } : {})} />
-  {
-    groups.map((group) => (
-      <section>
-        <h2 class="section-title"><span class="mono">{group.name}</span><small>{group.list.length} routes · {group.list[0]?.framework ?? ""}</small></h2>
-        <div class="table-wrap">
-          <table class="data">
-            <thead><tr><th>Route</th><th>Path</th><th>Type</th><th>File</th><th></th></tr></thead>
-            <tbody>
-              {group.list.map((route) => {
-                const change = ctx.changes.get(route.id);
-                return (
-                  <tr id={ctx.plan.entities.get(route.id)?.anchor}>
-                    <td style={`padding-left:${12 + depth(route) * 14}px`}><span class="mono">{route.name}</span></td>
-                    <td class="mono">{route.path}{route.params?.length ? <span class="faint"> ({route.params.map((param) => param.name).join(", ")})</span> : null}</td>
-                    <td>{route.layout ? <span class="badge badge-neutral">layout</span> : <span class="badge" style="--c: var(--p-route)">page</span>}</td>
-                    <td><Src link={sourceLink(ctx, route.source)} /></td>
-                    <td>{change ? <span class={`dmark dmark-${changeMark(change)}`}>{DIFF_GLYPHS[changeMark(change)]}</span> : null}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    ))
-  }
-  {routes.length === 0 ? <p class="panel panel-body muted">No UI routes were found in this snapshot.</p> : null}
+  <div class="flex flex-col gap-10">
+    <DocHeader ctx={ctx} crumbs={[{ label: "Reference", href: ctx.url("reference") }, { label: "UI routes" }]} title="UI routes" lede={`${routes.length} routes and layouts across ${groups.length} app${groups.length === 1 ? "" : "s"}, in file-tree order.`} md={md} />
+    <RoutesView ctx={ctx} groups={groups} depth={depth} />
+  </div>
 </Layout>

@@ -1,7 +1,8 @@
 ---
 import Layout from "../../components/Layout.astro";
-import PageHeader from "../../components/PageHeader.astro";
-import { channelPaths, ctxFor, formatDate } from "../../lib/page.js";
+import { channelPaths, ctxFor } from "../../lib/page.js";
+import { GuidesIndex } from "../../views/guides.tsx";
+import { DocHeader } from "../../views/header.tsx";
 
 export function getStaticPaths() {
   return channelPaths("guides");
@@ -18,33 +19,12 @@ for (const doc of docs) {
 }
 const status = { fresh: 0, stale: 0, broken: 0 } as Record<string, number>;
 for (const doc of docs) status[doc.status ?? "fresh"] = (status[doc.status ?? "fresh"] ?? 0) + 1;
-const tone: Record<string, string> = { fresh: "var(--d-added)", stale: "var(--d-changed)", broken: "var(--d-breaking)" };
+const toc = [...groups.keys()].map((dir) => ({ href: `#dir-${dir.replace(/[^a-z0-9]+/gi, "-")}`, label: dir }));
 ---
 
-<Layout title="Guides" channel={channel} sub="guides">
-  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Guides" }]} title="Guides" lede={`${docs.length} hand-written documents from the repository, checked against the code: ${status["fresh"]} fresh, ${status["stale"]} stale (code they mention changed after they were last edited), ${status["broken"]} with broken links.`} />
-  {
-    [...groups].map(([dir, list]) => (
-      <section>
-        <h2 class="section-title"><span class="mono">{dir}</span><small>{list.length}</small></h2>
-        <div class="table-wrap">
-          <table class="data">
-            <thead><tr><th>Document</th><th>Status</th><th class="num">Mentions</th><th class="num">Issues</th><th>Updated</th></tr></thead>
-            <tbody>
-              {list.map((doc) => (
-                <tr>
-                  <td><a class="link" href={ctx.docHref(doc.id)}>{doc.title}</a><div class="faint mono gt-doc-path">{doc.path}</div></td>
-                  <td><span class="gt-status"><span class="status-dot" style={`--c:${tone[doc.status ?? "fresh"]}`} />{doc.status ?? "fresh"}</span></td>
-                  <td class="num">{doc.mentions.length}</td>
-                  <td class="num">{doc.drift.length || ""}</td>
-                  <td class="mono faint">{formatDate(doc.updatedAt)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    ))
-  }
-  {docs.length === 0 ? <p class="panel panel-body muted">No documentation pages were indexed. Configure <code>docs.include</code> to add some.</p> : null}
+<Layout title="Guides" channel={channel} sub="guides" toc={toc.length > 1 ? toc : []}>
+  <div class="flex flex-col gap-10">
+    <DocHeader ctx={ctx} crumbs={[{ label: "Guides" }]} title="Guides" lede={`${docs.length} hand-written documents from the repository, checked against the code: ${status["fresh"]} fresh, ${status["stale"]} stale (code they mention changed after they were last edited), ${status["broken"]} with broken links.`} />
+    <GuidesIndex ctx={ctx} groups={[...groups]} />
+  </div>
 </Layout>

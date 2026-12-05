@@ -1,5 +1,6 @@
 ---
 import Layout from "../components/Layout.astro";
+import { buttonVariants } from "../components/ui/button.tsx";
 import { base, data } from "../lib/page.js";
 
 const site = data();
@@ -7,13 +8,13 @@ const root = base();
 ---
 
 <Layout title="Page not found">
-  <section class="gt-404">
-    <p class="eyebrow">404</p>
-    <h1 class="page-title">This page is not in the atlas</h1>
-    <p class="page-lede">It may exist on another channel, or the code it described was renamed or removed. Search for it, or start from a channel overview.</p>
-    <div class="gt-chip-list">
-      {site.channels.map((channel) => <a class="btn" href={`${root}${channel.name}`}>{channel.label} overview</a>)}
-      <button type="button" class="btn" onclick="window.dispatchEvent(new CustomEvent('gt:open-search'))">Search</button>
+  <section class="flex flex-col items-center gap-4 py-16 text-center">
+    <span class="flex size-12 items-center justify-center rounded-xl border bg-background font-mono font-semibold text-muted-foreground shadow-xs/5">404</span>
+    <h1 class="font-bold font-heading text-3xl tracking-tight">This page is not in the atlas</h1>
+    <p class="max-w-lg text-muted-foreground text-pretty">It may exist on another channel, or the code it described was renamed or removed. Search for it, or start from a channel overview.</p>
+    <div class="flex flex-wrap justify-center gap-2 pt-2">
+      {site.channels.map((channel, index) => <a class={buttonVariants({ variant: index === 0 ? "default" : "outline" })} href={`${root}${channel.name}`}>{channel.label} overview</a>)}
+      <button type="button" class={buttonVariants({ variant: "outline" })} onclick="window.dispatchEvent(new CustomEvent('gt:open-search'))">Search</button>
     </div>
   </section>
 </Layout>

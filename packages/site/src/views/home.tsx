@@ -1,0 +1,251 @@
+import { isKeyFlow, rankFlows } from "@groundtruth/llms";
+import { ArrowRightIcon, BotIcon, GitCompareArrowsIcon, NetworkIcon, WorkflowIcon } from "lucide-react";
+import { DiffBadge, EvidenceLink, KindBadge, MoreLink, ProtocolDot, SectionHeader, StatGrid, Ticks, type StatItem } from "../components/site.js";
+import { Badge } from "../components/ui/badge.js";
+import { buttonVariants } from "../components/ui/button.js";
+import { Card, CardAction, CardDescription, CardHeader, CardPanel, CardTitle } from "../components/ui/card.js";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty.js";
+import { comparePair, type ChannelContext } from "../lib/context.js";
+import { changeMark, commitUrl, kindDeltas, prUrl, topChanges } from "../lib/diff.js";
+import { formatDate } from "../lib/page.js";
+import { edgeProtocol, entityProtocol } from "../lib/protocol.js";
+import { REFERENCE_SECTIONS, sectionCounts } from "../lib/routes.js";
+import { cn } from "../lib/utils.js";
+
+const BLURBS: Record<string, string> = {
+  cli: "Commands, flags, and defaults",
+  env: "Variables, phases, and readers",
+  rpc: "Methods with input, output, and wiring",
+  http: "Routes, handlers, and payloads",
+  ipc: "Channels between processes",
+  mcp: "Tools, resources, and prompts",
+  routes: "UI routes and layouts",
+  events: "Bus and emitter events",
+  processes: "Spawned external programs",
+  config: "Configuration files",
+  schemas: "Data schemas by workspace",
+};
+
+function sectionDelta(ctx: ChannelContext, kinds: readonly string[]) {
+  const deltas = kindDeltas(ctx.headDiff);
+  let added = 0;
+  let removed = 0;
+  for (const kind of kinds) {
+    const delta = deltas.get(kind as never);
+    if (delta) {
+      added += delta.added;
+      removed += delta.removed;
+    }
+  }
+  return { added, removed };
+}
+
+/** Hero and telemetry strip of a channel home page. */
+export function HomeHero({ ctx }: { ctx: ChannelContext }) {
+  const { snapshot } = ctx;
+  const meta = snapshot.meta;
+  const counts = sectionCounts(ctx);
+  const diff = ctx.headDiff ?? ctx.baseDiff;
+  const otherLabel = diff ? ctx.data.channels.find((channel) => channel.name === (ctx.headDiff ? diff.base.channel : diff.head.channel))?.label : undefined;
+  const breaking = ctx.headDiff?.summary.severity.breaking ?? 0;
+  const stats: StatItem[] = [
+    { label: "Workspaces", value: snapshot.workspaces.length, href: ctx.url("architecture") },
+    { label: "Flows", value: snapshot.flows.length, href: ctx.url("flows"), added: ctx.headDiff?.summary.flows.added ?? 0, removed: ctx.headDiff?.summary.flows.removed ?? 0 },
+    ...REFERENCE_SECTIONS.filter((section) => (counts.get(section.kind) ?? 0) > 0).map((section) => {
+      const protocol = entityProtocol(section.kinds[0] as string);
+      return { label: section.label, value: (counts.get(section.kind) ?? 0).toLocaleString("en-US"), href: ctx.url(section.sub), ...(protocol ? { protocol } : {}), ...sectionDelta(ctx, section.kinds) };
+    }),
+    { label: "Guides", value: snapshot.docs.length, href: ctx.url("guides"), added: ctx.headDiff?.docs.added.length ?? 0, removed: ctx.headDiff?.docs.removed.length ?? 0 },
+  ];
+  if (ctx.headDiff) stats.push({ label: `Breaking since ${otherLabel ?? ctx.headDiff.base.channel}`, value: breaking, href: `${ctx.base}compare/${comparePair(ctx.headDiff)}`, ...(breaking > 0 ? { tone: "error" as const } : {}) });
+  const commitHref = `${meta.repo.url.replace(/\.git$/, "")}/tree/${meta.commit}`;
+
+  return (
+    <section className="flex flex-col gap-8">
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="outline" size="lg" className="gap-1.5">
+            <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
+            {ctx.label} channel
+          </Badge>
+          <Badge variant="outline" size="lg" render={<a href={commitHref} target="_blank" rel="noopener" title={meta.commit} />} className="gap-1.5 font-mono text-muted-foreground">
+            {meta.ref ? <span className="text-foreground">{meta.ref}</span> : null}
+            {meta.commit.slice(0, 7)}
+          </Badge>
+          {meta.committedAt ? <span className="text-muted-foreground text-xs">Committed {formatDate(meta.committedAt)}</span> : null}
+        </div>
+        <div className="flex flex-col gap-3">
+          <h1 className="font-bold font-heading text-4xl tracking-tight sm:text-5xl">{meta.repo.name}</h1>
+          <p className="max-w-2xl text-lg text-muted-foreground text-pretty">
+            The architecture, execution flows, and API reference of {meta.repo.name}, compiled from source. {snapshot.workspaces.length} workspaces, {snapshot.entities.length.toLocaleString("en-US")} reference entities, and {snapshot.flows.length.toLocaleString("en-US")} traced flows.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <a href={ctx.url("architecture")} className={buttonVariants({ size: "lg" })}>
+            <NetworkIcon />
+            Explore architecture
+          </a>
+          {diff ? (
+            <a href={`${ctx.base}compare/${comparePair(diff)}`} className={buttonVariants({ variant: "outline", size: "lg" })}>
+              <GitCompareArrowsIcon />
+              Compare {ctx.data.channels.find((channel) => channel.name === diff.head.channel)?.label ?? diff.head.channel} vs {ctx.data.channels.find((channel) => channel.name === diff.base.channel)?.label ?? diff.base.channel}
+            </a>
+          ) : null}
+          <button type="button" data-open-llms className={buttonVariants({ variant: "ghost", size: "lg" })}>
+            <BotIcon />
+            Connect MCP
+          </button>
+        </div>
+      </div>
+      <StatGrid items={stats} />
+    </section>
+  );
+}
+
+/** "Since stable" highlights, key flows, and the reference index below the home map. */
+export function HomeBody({ ctx }: { ctx: ChannelContext }) {
+  const { snapshot } = ctx;
+  const counts = sectionCounts(ctx);
+  const diff = ctx.headDiff ?? ctx.baseDiff;
+  const otherChannel = diff ? (ctx.headDiff ? diff.base.channel : diff.head.channel) : undefined;
+  const otherLabel = ctx.data.channels.find((channel) => channel.name === otherChannel)?.label ?? otherChannel;
+  const diffTitle = ctx.headDiff ? `Since ${otherLabel}` : ctx.baseDiff ? `Coming in ${otherLabel}` : undefined;
+  const repo = snapshot.meta.repo.url;
+  const top = diff ? topChanges(diff, 8) : [];
+  const keyFlows = rankFlows(snapshot.flows).filter(isKeyFlow).slice(0, 8);
+  const flowProtocol = (flowId: string) => {
+    const flow = snapshot.flows.find((item) => item.id === flowId);
+    return entityProtocol(flow?.trigger.kind ?? "") ?? edgeProtocol(flow?.steps[0]?.via);
+  };
+
+  return (
+    <div className="flex flex-col gap-12">
+      <div className={cn("grid grid-cols-1 gap-6", diff && diffTitle ? "xl:grid-cols-2" : "")}>
+        {diff && diffTitle ? (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">{diffTitle}</CardTitle>
+              <CardDescription>{diff.headline}</CardDescription>
+              <CardAction>
+                <MoreLink href={`${ctx.base}compare/${comparePair(diff)}`}>Full diff</MoreLink>
+              </CardAction>
+            </CardHeader>
+            <CardPanel className="flex flex-col gap-4">
+              <div className="flex flex-wrap gap-2">
+                <Badge variant={diff.summary.severity.breaking > 0 ? "error" : "secondary"}>{diff.summary.severity.breaking} breaking</Badge>
+                <Badge variant={diff.summary.severity.notable > 0 ? "warning" : "secondary"}>{diff.summary.severity.notable} notable</Badge>
+                <Badge variant="secondary">{diff.summary.severity.patch} patch</Badge>
+                <Badge variant="outline">
+                  {diff.commits.total.toLocaleString("en-US")} commits · {diff.commits.cited} cited
+                </Badge>
+              </div>
+              {top.length > 0 ? (
+                <ul className="-mx-2 flex flex-col">
+                  {top.map((change) => {
+                    const href = ctx.headDiff ? ctx.entityHref(change.id) : undefined;
+                    const evidence = change.evidence[0];
+                    return (
+                      <li key={`${change.id}:${change.op}`} className="flex items-start gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-accent">
+                        <DiffBadge mark={changeMark(change)} className="mt-0.5" />
+                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <KindBadge kind={change.kind} />
+                            {href ? (
+                              <a href={href} className="min-w-0 truncate font-mono text-[0.8125rem] hover:underline hover:underline-offset-4">
+                                {change.name}
+                              </a>
+                            ) : (
+                              <span className="min-w-0 truncate font-mono text-[0.8125rem]">{change.name}</span>
+                            )}
+                          </div>
+                          <span className="line-clamp-1 text-muted-foreground text-xs"><Ticks text={change.reasons[0] ?? change.op} /></span>
+                        </div>
+                        {evidence ? <EvidenceLink href={evidence.pr !== undefined ? prUrl(repo, evidence.pr) : commitUrl(repo, evidence.sha)} sha={evidence.sha} {...(evidence.pr !== undefined ? { pr: evidence.pr } : {})} title={evidence.subject} /> : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="text-muted-foreground text-sm">No breaking or notable changes.</p>
+              )}
+            </CardPanel>
+          </Card>
+        ) : null}
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Key flows</CardTitle>
+            <CardDescription>The most important execution paths, traced hop by hop.</CardDescription>
+            <CardAction>
+              <MoreLink href={ctx.url("flows")}>All {snapshot.flows.length}</MoreLink>
+            </CardAction>
+          </CardHeader>
+          <CardPanel>
+            {keyFlows.length > 0 ? (
+              <ul className={cn("-mx-2 grid", !(diff && diffTitle) && "sm:grid-cols-2 sm:gap-x-4")}>
+                {keyFlows.map((flow) => {
+                  const protocol = flowProtocol(flow.id);
+                  const resolved = flow.completeness === "complete";
+                  return (
+                    <li key={flow.id}>
+                      <a href={ctx.flowHref(flow.id)} className="group flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-accent">
+                        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-background shadow-xs/5">
+                          <WorkflowIcon className="size-4" style={{ color: `var(--p-${protocol})` }} aria-hidden="true" />
+                        </span>
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <span className="truncate font-medium text-sm">{flow.title}</span>
+                          <span className="flex items-center gap-2 text-muted-foreground text-xs">
+                            <ProtocolDot protocol={protocol} />
+                            {flow.trigger.kind} · {flow.steps.length} steps
+                          </span>
+                        </span>
+                        <Badge variant={resolved ? "success" : "warning"} size="sm">
+                          {resolved ? "resolved" : (flow.completeness ?? "partial")}
+                        </Badge>
+                        <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" aria-hidden="true" />
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <Empty className="py-8">
+                <EmptyHeader>
+                  <EmptyTitle>No key flows</EmptyTitle>
+                  <EmptyDescription>No flows were ranked as key for this snapshot.</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            )}
+          </CardPanel>
+        </Card>
+      </div>
+
+      <section className="flex flex-col gap-4">
+        <SectionHeader title="Reference" description="The public surface of the codebase. Every entry links to the line that defines it." action={<MoreLink href={ctx.url("reference")}>Overview</MoreLink>} />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+          {REFERENCE_SECTIONS.filter((section) => (counts.get(section.kind) ?? 0) > 0).map((section) => {
+            const protocol = entityProtocol(section.kinds[0] as string);
+            const delta = sectionDelta(ctx, section.kinds);
+            return (
+              <a key={section.kind} href={ctx.url(section.sub)} className="group relative flex flex-col gap-1 rounded-xl border bg-background p-4 shadow-xs/5 transition-colors hover:bg-accent/40">
+                <span className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 font-medium text-sm">
+                    <ProtocolDot protocol={protocol} />
+                    {section.label}
+                  </span>
+                  <span className="font-heading font-semibold text-muted-foreground tabular-nums">{(counts.get(section.kind) ?? 0).toLocaleString("en-US")}</span>
+                </span>
+                <span className="text-muted-foreground text-xs">{BLURBS[section.kind] ?? ""}</span>
+                {delta.added + delta.removed > 0 ? (
+                  <span className="mt-1 flex gap-1">
+                    {delta.added ? <Badge variant="success" size="sm">+{delta.added}</Badge> : null}
+                    {delta.removed ? <Badge variant="secondary" size="sm">−{delta.removed}</Badge> : null}
+                  </span>
+                ) : null}
+              </a>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}

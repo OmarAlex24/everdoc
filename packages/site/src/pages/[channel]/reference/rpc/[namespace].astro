@@ -1,9 +1,9 @@
 ---
 import { rpcNamespace } from "@groundtruth/llms";
-import EntityGroups from "../../../../components/EntityGroups.astro";
 import Layout from "../../../../components/Layout.astro";
-import PageHeader from "../../../../components/PageHeader.astro";
 import { ctxFor, paramPaths, routeFor } from "../../../../lib/page.js";
+import { EntityList, entityToc } from "../../../../views/entity.tsx";
+import { DocHeader } from "../../../../views/header.tsx";
 
 export function getStaticPaths() {
   return paramPaths("rpc-namespace", "namespace");
@@ -14,9 +14,12 @@ const list = ctx.plan.rpcNamespaces.get(namespace) ?? [];
 const first = list[0];
 const label = first?.kind === "rpc" ? rpcNamespace(first) : namespace;
 const md = routeFor(`${channel}/reference/rpc/${namespace}`)?.md;
+const groups = [{ title: label, entities: list }];
 ---
 
-<Layout title={`RPC · ${label}`} channel={channel} sub={`reference/rpc/${namespace}`} {...(md ? { md } : {})}>
-  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Reference", href: ctx.url("reference") }, { label: "RPC", href: ctx.url("reference/rpc") }]} title={label} mono lede={`${list.length} method${list.length === 1 ? "" : "s"}.`} {...(md ? { md } : {})} />
-  <EntityGroups ctx={ctx} groups={[{ title: label, entities: list }]} toc={false} />
+<Layout title={`RPC · ${label}`} channel={channel} sub={`reference/rpc/${namespace}`} {...(md ? { md } : {})} toc={entityToc(ctx, groups)}>
+  <div class="flex flex-col gap-10">
+    <DocHeader ctx={ctx} crumbs={[{ label: "Reference", href: ctx.url("reference") }, { label: "RPC", href: ctx.url("reference/rpc") }, { label }]} title={label} mono lede={`${list.length} method${list.length === 1 ? "" : "s"}.`} md={md} />
+    <EntityList ctx={ctx} groups={groups} />
+  </div>
 </Layout>

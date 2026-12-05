@@ -1,0 +1,15 @@
+---
+/** Placeholder with the map frame's footprint until the React Flow island mounts. */
+interface Props {
+  height: number;
+  label: string;
+}
+const { height, label } = Astro.props;
+---
+
+<div class="relative flex flex-col rounded-2xl bg-muted/72 p-1" aria-busy="true">
+  <div class="h-[3.25rem]"></div>
+  <div class="flex items-center justify-center rounded-xl border bg-background bg-clip-padding text-muted-foreground text-sm shadow-xs/5" style={`height:${height}px`}>
+    <span class="animate-pulse">{label}</span>
+  </div>
+</div>

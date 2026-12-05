@@ -1,9 +1,8 @@
 ---
 import Layout from "../../components/Layout.astro";
-import PageHeader from "../../components/PageHeader.astro";
-import { comparePair } from "../../lib/context.js";
-import { commitUrl, prUrl } from "../../lib/diff.js";
-import { channelPaths, ctxFor, formatDate, routeFor } from "../../lib/page.js";
+import { channelPaths, ctxFor, routeFor } from "../../lib/page.js";
+import { DocHeader } from "../../views/header.tsx";
+import { ChangesView } from "../../views/project.tsx";
 
 export function getStaticPaths() {
   return channelPaths("changes");
@@ -12,80 +11,11 @@ const { channel } = Astro.params as { channel: string };
 const ctx = ctxFor(channel);
 const md = routeFor(`${channel}/changes`)?.md;
 const history = ctx.snapshot.history;
-const repo = ctx.snapshot.meta.repo.url;
-const diffs = ctx.data.diffs.filter((diff) => diff.base.channel === channel || diff.head.channel === channel);
-const bySubsystem = new Map<string, NonNullable<typeof history>["commits"]>();
-for (const commit of history?.commits ?? []) {
-  const key = commit.subsystem ?? commit.scope ?? "other";
-  const list = bySubsystem.get(key) ?? [];
-  list.push(commit);
-  bySubsystem.set(key, list);
-}
-const subsystems = [...bySubsystem].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1));
-const typeTone: Record<string, string> = { feat: "var(--d-added)", fix: "var(--p-rpc)", perf: "var(--p-cli)", refactor: "var(--ink-3)" };
 ---
 
 <Layout title="Changes" channel={channel} sub="changes" {...(md ? { md } : {})}>
-  <PageHeader ctx={ctx} crumbs={[{ label: ctx.label, href: ctx.url() }, { label: "Changes" }]} title="Changes" lede={history ? `${history.releases.length} recent releases and ${history.commits.length} commits since the previous release on this channel, grouped by subsystem.` : "No git history was collected for this snapshot."} {...(md ? { md } : {})} />
-  {
-    diffs.length > 0 ? (
-      <div class="gt-card-grid">
-        {diffs.map((diff) => (
-          <a class="panel gt-diff-card" href={`${ctx.base}compare/${comparePair(diff)}`}>
-            <div class="panel-head"><span class="mono">{diff.base.channel} → {diff.head.channel}</span><span class="faint">structural diff</span></div>
-            <div class="panel-body"><p>{diff.headline}</p><p class="faint">{diff.summary.severity.breaking} breaking · {diff.summary.severity.notable} notable · {diff.commits.total} commits</p></div>
-          </a>
-        ))}
-      </div>
-    ) : null
-  }
-  {
-    history && history.releases.length > 0 ? (
-      <>
-        <h2 class="section-title">Releases <small>newest first</small></h2>
-        <ol class="gt-timeline">
-          {history.releases.map((release) => (
-            <li>
-              <span class="gt-timeline-dot" />
-              <div>
-                <div class="gt-timeline-head">
-                  {release.url ? <a class="mono link" href={release.url}>{release.tag}</a> : <span class="mono">{release.tag}</span>}
-                  {release.prerelease ? <span class="badge badge-neutral">prerelease</span> : null}
-                  <span class="faint">{formatDate(release.date)}</span>
-                </div>
-                <div class="faint mono gt-timeline-sub">
-                  <a href={commitUrl(repo, release.commit)}>{release.commit.slice(0, 12)}</a>
-                  {release.previousTag ? <span> · after {release.previousTag}</span> : null}
-                </div>
-              </div>
-            </li>
-          ))}
-        </ol>
-      </>
-    ) : null
-  }
-  {
-    subsystems.length > 0 ? (
-      <>
-        <h2 class="section-title">Commits by subsystem <small>{history?.commits.length} since the previous release</small></h2>
-        {subsystems.map(([name, commits]) => (
-          <details class="panel gt-subsystem" open={commits.length <= 12}>
-            <summary class="panel-head"><span class="mono">{name}</span><span class="faint">{commits.length} commits</span></summary>
-            <ul class="panel-body gt-commit-list">
-              {commits.slice(0, 60).map((commit) => (
-                <li>
-                  {commit.type ? <span class="badge" style={`--c:${typeTone[commit.type] ?? "var(--ink-3)"}`}>{commit.type}</span> : <span class="badge badge-neutral">commit</span>}
-                  {commit.breaking ? <span class="dmark dmark-breaking">!</span> : null}
-                  <span class="gt-commit-subject">{commit.subject}</span>
-                  {commit.pr !== undefined ? <a class="gt-pr" href={prUrl(repo, commit.pr)}>#{commit.pr}</a> : null}
-                  <a class="mono faint" href={commitUrl(repo, commit.sha)}>{commit.sha.slice(0, 7)}</a>
-                </li>
-              ))}
-              {commits.length > 60 ? <li class="faint">+{commits.length - 60} more</li> : null}
-            </ul>
-          </details>
-        ))}
-      </>
-    ) : null
-  }
+  <div class="flex flex-col gap-10">
+    <DocHeader ctx={ctx} crumbs={[{ label: "Changes" }]} title="Changes" lede={history ? `${history.releases.length} recent releases and ${history.commits.length} commits since the previous release on this channel, grouped by subsystem.` : "No git history was collected for this snapshot."} md={md} />
+    <ChangesView ctx={ctx} />
+  </div>
 </Layout>
