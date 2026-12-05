@@ -58,6 +58,20 @@ export interface SiteConfig {
    * (relative to the config file) or an http(s) URL. Defaults to a card generated at build time.
    */
   ogImage?: string;
+  /** Privacy-friendly page analytics: deferred, non-blocking script tags in every page's `<head>`. Off by default. */
+  analytics?: AnalyticsConfig;
+}
+
+/** Page analytics providers; each configured one adds its script tag (none are added by default). */
+export interface AnalyticsConfig {
+  /** Cloudflare Web Analytics: the site token from the dashboard. */
+  cloudflare?: { token: string };
+  /** Plausible: the site's domain; `src` for a self-hosted or proxied script (default `https://plausible.io/js/script.js`). */
+  plausible?: { domain: string; src?: string };
+  /** Umami: the website ID and the tracker script URL (cloud or self-hosted). */
+  umami?: { websiteId: string; src: string };
+  /** PostHog: the project API key; `host` is the ingestion host (default `https://us.i.posthog.com`). */
+  posthog?: { key: string; host?: string };
 }
 
 interface ChannelCommon {
@@ -220,13 +234,69 @@ export interface VisualStaticStep {
   image: string | { dark?: string; light?: string };
 }
 
+/**
+ * Mode C: discover the screens from the app's extracted UI routes (`route` entities) and capture
+ * every static one, with no step list. `everdoc capture` normalizes each route path, skips
+ * parameterized routes (unless `routeParams` fills them), groups the rest, visits each in every
+ * theme, skips blank, 404, error, and redirected screens (logging why), and writes the screenshots
+ * plus a `discovered.json` manifest that `everdoc extract` and `everdoc build` turn into walkthroughs.
+ */
+export interface VisualDiscoverConfig {
+  from: "routes";
+  /** Keep only routes matching one of these patterns (default: every route). Same syntax as `exclude`. */
+  include?: string[];
+  /**
+   * Skip routes matching any pattern: an exact path, a path prefix (`/pair` also skips `/pair/...`),
+   * or a glob (`/settings/*`, `/admin/**`). Parameterized routes (`$id`, `:id`, `[id]`, `*`) are
+   * skipped automatically unless every parameter is filled by `routeParams`.
+   */
+  exclude?: string[];
+  /** Only routes of these workspaces (package names, or repository paths such as `apps/web`); default: every workspace. */
+  workspaces?: string[];
+  /** Strip these leading segments from route paths before building URLs (e.g. `["/_chat"]`). */
+  stripPrefixes?: string[];
+  /**
+   * `prefix` (default): one walkthrough per first path segment shared by two or more routes
+   * (`/settings/*` → "Settings"), the remaining routes in one walkthrough named after this flow.
+   * `single`: every route in one walkthrough.
+   */
+  groupBy?: "prefix" | "single";
+  /** Values for route parameters by name (`{ projectKey: "demo" }` fills `/projects/$projectKey`). */
+  routeParams?: Record<string, string>;
+  /** Minimum visible text length for a screen to count as rendered (default 40); emptier screens are skipped as blank. */
+  minTextLength?: number;
+  /** Regular expressions (or substrings) matched against the final URL path and query: a screen that lands on a match is skipped (auth, error, or upsell redirects). */
+  skipIfUrlMatches?: string[];
+  /** Run once per theme before the routes are visited, e.g. to sign in: open `url`, then run `actions`. */
+  setup?: { url?: string; actions?: VisualCaptureAction[] };
+  /** Milliseconds to let each screen settle after it loads, before it is checked and captured. Default 800. */
+  settleMs?: number;
+  /** Shell command that starts the app (terminated when the capture ends). */
+  startCommand?: string;
+  /** URL polled until it answers; route paths are joined to its origin. */
+  readyUrl: string;
+  /** Default 60 000. */
+  readyTimeoutMs?: number;
+  /** Default 1280×800. */
+  viewport?: { width: number; height: number };
+  /** Color schemes to capture (`prefers-color-scheme`). Default `["light"]`. */
+  themes?: VisualThemeName[];
+  /**
+   * Directory, relative to the config file, for the screenshots (`<walkthrough>/<step>.<theme>.png`)
+   * and `discovered.json`. Commit it to publish from CI without a browser. Default: the work directory.
+   */
+  dir?: string;
+}
+
 /** A screenshot walkthrough of a user-facing flow, rendered as a storyboard on the site. */
 export interface VisualFlowConfig {
   id: string;
+  /** Title of the walkthrough; for `discover`, of the walkthrough holding routes that share no prefix. */
   title: string;
   description?: string;
   capture?: VisualCaptureConfig;
   steps?: VisualStaticStep[];
+  discover?: VisualDiscoverConfig;
 }
 
 /** The `everdoc.config.ts` schema. */
@@ -317,7 +387,7 @@ export type ResolvedChannel =
 export interface ResolvedConfig {
   repo: ResolvedRepoConfig;
   /** `logo` and `ogImage` are absolute paths (or URLs) once loaded by the engine. */
-  site: { title: string; description?: string; baseUrl?: string; outDir: string; logo?: string; ogImage?: string };
+  site: { title: string; description?: string; baseUrl?: string; outDir: string; logo?: string; ogImage?: string; analytics?: AnalyticsConfig };
   /** Sorted by name. */
   channels: ResolvedChannel[];
   compare: Array<{ base: string; head: string; title: string }>;
@@ -541,7 +611,7 @@ export function resolveConfig(config: EverdocConfig): ResolvedConfig {
     else if (flowIds.has(flow.id)) issue(`${path}.id`, `duplicate visual flow "${flow.id}"`);
     flowIds.add(flow.id);
     if (typeof flow.title !== "string" || flow.title.trim() === "") issue(`${path}.title`, "must not be empty");
-    if (!flow.capture === !flow.steps) issue(path, "must set exactly one of `capture` or `steps`");
+    if ([flow.capture, flow.steps, flow.discover].filter((mode) => mode !== undefined).length !== 1) issue(path, "must set exactly one of `capture`, `steps`, or `discover`");
     const stepIds = new Set<string>();
     const checkStep = (step: { id: string; title: string }, stepPath: string) => {
       if (typeof step.id !== "string" || !VISUAL_ID.test(step.id)) issue(`${stepPath}.id`, "must be lowercase kebab-case");
@@ -551,27 +621,16 @@ export function resolveConfig(config: EverdocConfig): ResolvedConfig {
     };
     if (flow.capture) {
       const capture = flow.capture;
-      if (!/^https?:\/\//.test(capture.readyUrl ?? "")) issue(`${path}.capture.readyUrl`, "must be an http(s) URL");
-      if (capture.readyTimeoutMs !== undefined && (!Number.isInteger(capture.readyTimeoutMs) || capture.readyTimeoutMs <= 0)) issue(`${path}.capture.readyTimeoutMs`, "must be a positive integer");
-      if (capture.viewport && !(Number.isInteger(capture.viewport.width) && Number.isInteger(capture.viewport.height) && capture.viewport.width > 0 && capture.viewport.height > 0)) issue(`${path}.capture.viewport`, "width and height must be positive integers");
-      for (const theme of capture.themes ?? []) if (theme !== "dark" && theme !== "light") issue(`${path}.capture.themes`, `unknown theme "${String(theme)}" (use "dark" or "light")`);
-      if (capture.dir !== undefined && (typeof capture.dir !== "string" || capture.dir.trim() === "" || /^(?:[A-Za-z]:)?[\\/]/.test(capture.dir))) issue(`${path}.capture.dir`, "must be a directory relative to the config file");
+      checkRunner(capture, `${path}.capture`, issue);
       if (!Array.isArray(capture.steps) || capture.steps.length === 0) issue(`${path}.capture.steps`, "must list at least one step");
       (capture.steps ?? []).forEach((step, stepIndex) => {
         const stepPath = `${path}.capture.steps[${stepIndex}]`;
         checkStep(step, stepPath);
         if (step.url !== undefined && !/^https?:\/\//.test(step.url)) issue(`${stepPath}.url`, "must be an http(s) URL");
-        (step.actions ?? []).forEach((action, actionIndex) => {
-          const actionPath = `${stepPath}.actions[${actionIndex}]`;
-          if (action.type === "click" || action.type === "fill") {
-            if (typeof action.selector !== "string" || action.selector === "") issue(`${actionPath}.selector`, "must not be empty");
-          } else if (action.type === "press") {
-            if (typeof action.key !== "string" || action.key === "") issue(`${actionPath}.key`, "must not be empty");
-          } else if (action.type !== "wait") {
-            issue(`${actionPath}.type`, 'must be "click", "fill", "press", or "wait"');
-          }
-        });
+        checkActions(step.actions, `${stepPath}.actions`, issue);
       });
+    } else if (flow.discover) {
+      checkDiscover(flow.discover, `${path}.discover`, issue);
     } else if (flow.steps) {
       if (flow.steps.length === 0) issue(`${path}.steps`, "must list at least one step");
       flow.steps.forEach((step, stepIndex) => {
@@ -593,6 +652,8 @@ export function resolveConfig(config: EverdocConfig): ResolvedConfig {
     else if (!/^https?:\/\//i.test(value.trim()) && !pattern.test(value.trim())) issue(`site.${key}`, `"${value}" must be a ${formats} file or an http(s) URL`);
   }
 
+  if (config.site?.analytics !== undefined) checkAnalytics(config.site.analytics, "site.analytics", issue);
+
   if (issues.length > 0) throw new ConfigError(issues);
 
   const name = spec.name ?? derivedName;
@@ -611,6 +672,7 @@ export function resolveConfig(config: EverdocConfig): ResolvedConfig {
       outDir: config.site?.outDir ?? "dist",
       ...(config.site?.logo ? { logo: config.site.logo.trim() } : {}),
       ...(config.site?.ogImage ? { ogImage: config.site.ogImage.trim() } : {}),
+      ...(config.site?.analytics && Object.keys(config.site.analytics).length > 0 ? { analytics: config.site.analytics } : {}),
     },
     channels,
     compare,
@@ -629,4 +691,88 @@ export function resolveConfig(config: EverdocConfig): ResolvedConfig {
     ...(privacy ? { privacy } : {}),
     visualFlows,
   };
+}
+
+type IssueFn = (path: string, message: string) => void;
+const HTTP_URL = /^https?:\/\/[^/\s]+/;
+
+/** Fields shared by `capture` and `discover`: how the app is started, reached, and shot. */
+function checkRunner(runner: Pick<VisualCaptureConfig, "readyUrl" | "readyTimeoutMs" | "viewport" | "themes" | "dir">, path: string, issue: IssueFn): void {
+  if (!/^https?:\/\//.test(runner.readyUrl ?? "")) issue(`${path}.readyUrl`, "must be an http(s) URL");
+  if (runner.readyTimeoutMs !== undefined && (!Number.isInteger(runner.readyTimeoutMs) || runner.readyTimeoutMs <= 0)) issue(`${path}.readyTimeoutMs`, "must be a positive integer");
+  if (runner.viewport && !(Number.isInteger(runner.viewport.width) && Number.isInteger(runner.viewport.height) && runner.viewport.width > 0 && runner.viewport.height > 0)) issue(`${path}.viewport`, "width and height must be positive integers");
+  for (const theme of runner.themes ?? []) if (theme !== "dark" && theme !== "light") issue(`${path}.themes`, `unknown theme "${String(theme)}" (use "dark" or "light")`);
+  if (runner.dir !== undefined && (typeof runner.dir !== "string" || runner.dir.trim() === "" || /^(?:[A-Za-z]:)?[\\/]/.test(runner.dir))) issue(`${path}.dir`, "must be a directory relative to the config file");
+}
+
+function checkActions(actions: readonly VisualCaptureAction[] | undefined, path: string, issue: IssueFn): void {
+  (actions ?? []).forEach((action, index) => {
+    const actionPath = `${path}[${index}]`;
+    if (action.type === "click" || action.type === "fill") {
+      if (typeof action.selector !== "string" || action.selector === "") issue(`${actionPath}.selector`, "must not be empty");
+    } else if (action.type === "press") {
+      if (typeof action.key !== "string" || action.key === "") issue(`${actionPath}.key`, "must not be empty");
+    } else if (action.type !== "wait") {
+      issue(`${actionPath}.type`, 'must be "click", "fill", "press", or "wait"');
+    }
+  });
+}
+
+function checkStrings(value: unknown, path: string, issue: IssueFn): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || item.trim() === "")) issue(path, "must be an array of non-empty strings");
+}
+
+function checkDiscover(discover: VisualDiscoverConfig, path: string, issue: IssueFn): void {
+  if (discover.from !== "routes") issue(`${path}.from`, 'must be "routes"');
+  checkRunner(discover, path, issue);
+  for (const key of ["include", "exclude", "workspaces", "stripPrefixes", "skipIfUrlMatches"] as const) checkStrings(discover[key], `${path}.${key}`, issue);
+  for (const prefix of discover.stripPrefixes ?? []) if (typeof prefix === "string" && !prefix.startsWith("/")) issue(`${path}.stripPrefixes`, `"${prefix}" must start with "/"`);
+  for (const pattern of discover.skipIfUrlMatches ?? []) {
+    try {
+      new RegExp(pattern);
+    } catch (error) {
+      issue(`${path}.skipIfUrlMatches`, `invalid regular expression "${pattern}": ${(error as Error).message}`);
+    }
+  }
+  if (discover.groupBy !== undefined && discover.groupBy !== "prefix" && discover.groupBy !== "single") issue(`${path}.groupBy`, 'must be "prefix" or "single"');
+  if (discover.routeParams !== undefined) {
+    if (typeof discover.routeParams !== "object" || discover.routeParams === null || Array.isArray(discover.routeParams)) issue(`${path}.routeParams`, "must map parameter names to values");
+    else for (const [name, value] of Object.entries(discover.routeParams)) if (typeof value !== "string" || value === "" || value.includes("/")) issue(`${path}.routeParams.${name}`, "must be a non-empty path segment");
+  }
+  for (const key of ["minTextLength", "settleMs"] as const) {
+    const value = discover[key];
+    if (value !== undefined && (!Number.isInteger(value) || value < 0)) issue(`${path}.${key}`, "must be a non-negative integer");
+  }
+  if (discover.setup !== undefined) {
+    if (discover.setup.url !== undefined && !/^https?:\/\//.test(discover.setup.url)) issue(`${path}.setup.url`, "must be an http(s) URL");
+    checkActions(discover.setup.actions, `${path}.setup.actions`, issue);
+  }
+}
+
+function checkAnalytics(analytics: AnalyticsConfig, path: string, issue: IssueFn): void {
+  if (typeof analytics !== "object" || analytics === null || Array.isArray(analytics)) {
+    issue(path, "must be an object");
+    return;
+  }
+  const text = (value: unknown, at: string) => {
+    if (typeof value !== "string" || value.trim() === "" || /[\s"'<>`]/.test(value)) issue(at, "must be a non-empty string without spaces, quotes, or angle brackets");
+  };
+  const url = (value: unknown, at: string) => {
+    if (typeof value !== "string" || !HTTP_URL.test(value) || /[\s"'<>`]/.test(value)) issue(at, "must be an http(s) URL");
+  };
+  for (const key of Object.keys(analytics)) if (!["cloudflare", "plausible", "umami", "posthog"].includes(key)) issue(`${path}.${key}`, 'unknown provider (use "cloudflare", "plausible", "umami", or "posthog")');
+  if (analytics.cloudflare !== undefined) text(analytics.cloudflare?.token, `${path}.cloudflare.token`);
+  if (analytics.plausible !== undefined) {
+    text(analytics.plausible?.domain, `${path}.plausible.domain`);
+    if (analytics.plausible?.src !== undefined) url(analytics.plausible.src, `${path}.plausible.src`);
+  }
+  if (analytics.umami !== undefined) {
+    text(analytics.umami?.websiteId, `${path}.umami.websiteId`);
+    url(analytics.umami?.src, `${path}.umami.src`);
+  }
+  if (analytics.posthog !== undefined) {
+    text(analytics.posthog?.key, `${path}.posthog.key`);
+    if (analytics.posthog?.host !== undefined) url(analytics.posthog.host, `${path}.posthog.host`);
+  }
 }

@@ -9,7 +9,8 @@ import type { Hash, Id } from "./core.js";
 export const VISUAL_THEMES = ["light", "dark"] as const;
 export type VisualTheme = (typeof VISUAL_THEMES)[number];
 
-export const VISUAL_FLOW_SOURCES = ["capture", "static"] as const;
+/** `capture`: scripted steps; `discover`: screens found in the route table; `static`: committed images. */
+export const VISUAL_FLOW_SOURCES = ["capture", "discover", "static"] as const;
 export type VisualFlowSource = (typeof VISUAL_FLOW_SOURCES)[number];
 
 /** One screenshot asset. */

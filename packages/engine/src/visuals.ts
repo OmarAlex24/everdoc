@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { extname, isAbsolute, join, resolve } from "node:path";
 import { hashContent, VISUAL_THEMES, type Diagnostic, type Id, type RefEntity, type VisualFlow, type VisualFlowStep, type VisualImage, type VisualTheme } from "@everdoc/ir";
 import type { VisualFlowConfig } from "@everdoc/sdk";
+import { readDiscoveredManifest, type DiscoveredManifest } from "./discover.js";
 import { git, readBlobs } from "./git.js";
 
 /** `<workDir>/captures/manifest.json`: screenshots written by `everdoc capture`. */
@@ -70,10 +71,40 @@ export async function ingestVisualFlows(options: IngestVisualsOptions): Promise<
     return undefined;
   };
 
-  const out: VisualFlow[] = [];
+  // `discover` flows expand into the walkthroughs `everdoc capture` recorded in discovered.json.
+  const configured = new Set(options.flows.filter((flow) => !flow.discover).map((flow) => flow.id));
+  const flows: Array<VisualFlowConfig & { discovered?: true }> = [];
   for (const flow of options.flows) {
+    if (!flow.discover) {
+      flows.push(flow);
+      continue;
+    }
+    const found = discoveredFor(flow, options);
+    if (!found) {
+      options.report({ code: "visual/not-captured", severity: "info", message: `Visual flow "${flow.id}" has no discovered screens yet; run \`everdoc capture\`` });
+      continue;
+    }
+    for (const generated of found.manifest.flows) {
+      if (configured.has(generated.id) || flows.some((candidate) => candidate.id === generated.id)) {
+        options.report({ code: "visual/duplicate-flow", severity: "warning", message: `Visual flow "${flow.id}": discovered walkthrough "${generated.id}" has the ID of another walkthrough; skipped` });
+        continue;
+      }
+      const dir = join(found.dir, generated.id);
+      flows.push({
+        id: generated.id,
+        title: generated.title,
+        ...(generated.description ? { description: generated.description } : {}),
+        discovered: true,
+        // Read like a committed capture: `<dir>/<walkthrough>/<step>.<theme>.<ext>`.
+        capture: { readyUrl: flow.discover.readyUrl, dir, steps: generated.steps.map((step) => ({ id: step.id, title: step.title, ...(step.caption ? { caption: step.caption } : {}), route: step.route, ...(step.linkedEntity ? { linkedEntity: step.linkedEntity } : {}) })) },
+      });
+    }
+  }
+
+  const out: VisualFlow[] = [];
+  for (const flow of flows) {
     const steps: VisualFlowStep[] = [];
-    const captured = flow.capture ? (flow.capture.dir !== undefined ? capturedInDir(resolve(options.configDir, flow.capture.dir), options.channel, flow.capture.steps) : manifestCaptures(manifest, flow.id, options.channel, options.workDir)) : undefined;
+    const captured = flow.capture ? (flow.discovered ? capturedInDir(flow.capture.dir as string, "", flow.capture.steps) : flow.capture.dir !== undefined ? capturedInDir(resolve(options.configDir, flow.capture.dir), options.channel, flow.capture.steps) : manifestCaptures(manifest, flow.id, options.channel, options.workDir)) : undefined;
     if (flow.capture && !captured) {
       options.report({ code: "visual/not-captured", severity: "info", message: `Visual flow "${flow.id}" has no screenshots yet; run \`everdoc capture\`` });
       continue;
@@ -112,9 +143,26 @@ export async function ingestVisualFlows(options: IngestVisualsOptions): Promise<
       });
     }
     if (steps.length === 0) continue;
-    out.push({ id: flow.id, title: flow.title, ...(flow.description ? { description: flow.description } : {}), source: flow.capture ? "capture" : "static", steps });
+    out.push({ id: flow.id, title: flow.title, ...(flow.description ? { description: flow.description } : {}), source: flow.discovered ? "discover" : flow.capture ? "capture" : "static", steps });
   }
   return out;
+}
+
+/**
+ * Where `everdoc capture` wrote a `discover` flow: `<dir>/<channel>/` or `<dir>/` (committed), else
+ * `<workDir>/captures/<channel>/<flow>/` or `<workDir>/captures/_all/<flow>/`.
+ */
+export function discoveredDirs(flow: Pick<VisualFlowConfig, "id" | "discover">, channel: string, configDir: string, workDir: string): string[] {
+  const dir = flow.discover?.dir;
+  return dir !== undefined ? [join(resolve(configDir, dir), channel), resolve(configDir, dir)] : [join(workDir, "captures", channel, flow.id), join(workDir, "captures", "_all", flow.id)];
+}
+
+function discoveredFor(flow: VisualFlowConfig, options: IngestVisualsOptions): { dir: string; manifest: DiscoveredManifest } | undefined {
+  for (const dir of discoveredDirs(flow, options.channel, options.configDir, options.workDir)) {
+    const manifest = readDiscoveredManifest(dir);
+    if (manifest) return { dir, manifest };
+  }
+  return undefined;
 }
 
 type CapturedSteps = Record<string, Partial<Record<VisualTheme, string>>>;

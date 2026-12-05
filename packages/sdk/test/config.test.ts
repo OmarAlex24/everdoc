@@ -135,6 +135,69 @@ describe("resolveConfig", () => {
     for (const dir of ["/srv/shots", "C:\\shots", " "]) expect(issuesOf({ ...minimal, visualFlows: [flow(dir)] })).toEqual(["visualFlows[0].capture.dir: must be a directory relative to the config file"]);
   });
 
+  it("accepts a discover flow and reports every invalid discover option", () => {
+    const discover = { from: "routes" as const, readyUrl: "http://127.0.0.1:3000/", dir: "visuals/routes", exclude: ["/pair"], stripPrefixes: ["/_chat"], groupBy: "prefix" as const, routeParams: { projectKey: "demo" }, minTextLength: 20, skipIfUrlMatches: ["^/login"], setup: { url: "http://127.0.0.1:3001/", actions: [{ type: "wait" as const, selector: "main" }] }, settleMs: 500, themes: ["dark" as const, "light" as const] };
+    const resolved = resolveConfig({ ...minimal, visualFlows: [{ id: "screens", title: "Screens", discover }] });
+    expect(resolved.visualFlows[0]?.discover).toEqual(discover);
+    expect(issuesOf({ ...minimal, visualFlows: [{ id: "screens", title: "Screens", discover, capture: { readyUrl: "http://127.0.0.1:3000", steps: [{ id: "a", title: "A" }] } }] })).toEqual(["visualFlows[0]: must set exactly one of `capture`, `steps`, or `discover`"]);
+    expect(
+      issuesOf({
+        ...minimal,
+        visualFlows: [
+          {
+            id: "screens",
+            title: "Screens",
+            discover: {
+              from: "files" as "routes",
+              readyUrl: "localhost:3000",
+              dir: "/abs",
+              exclude: ["", 3 as unknown as string],
+              stripPrefixes: ["_chat"],
+              groupBy: "tree" as "prefix",
+              routeParams: { id: "a/b", slug: "" },
+              minTextLength: -1,
+              settleMs: 1.5,
+              skipIfUrlMatches: ["(unclosed"],
+              setup: { url: "ftp://x", actions: [{ type: "hover" as "wait" }] },
+              themes: ["sepia" as "dark"],
+            },
+          },
+        ],
+      }),
+    ).toEqual([
+      'visualFlows[0].discover.from: must be "routes"',
+      "visualFlows[0].discover.readyUrl: must be an http(s) URL",
+      'visualFlows[0].discover.themes: unknown theme "sepia" (use "dark" or "light")',
+      "visualFlows[0].discover.dir: must be a directory relative to the config file",
+      "visualFlows[0].discover.exclude: must be an array of non-empty strings",
+      'visualFlows[0].discover.stripPrefixes: "_chat" must start with "/"',
+      expect.stringMatching(/^visualFlows\[0\]\.discover\.skipIfUrlMatches: invalid regular expression "\(unclosed": /),
+      'visualFlows[0].discover.groupBy: must be "prefix" or "single"',
+      "visualFlows[0].discover.routeParams.id: must be a non-empty path segment",
+      "visualFlows[0].discover.routeParams.slug: must be a non-empty path segment",
+      "visualFlows[0].discover.minTextLength: must be a non-negative integer",
+      "visualFlows[0].discover.settleMs: must be a non-negative integer",
+      "visualFlows[0].discover.setup.url: must be an http(s) URL",
+      'visualFlows[0].discover.setup.actions[0].type: must be "click", "fill", "press", or "wait"',
+    ]);
+  });
+
+  it("keeps configured analytics providers and rejects unsafe or incomplete ones", () => {
+    const analytics = { cloudflare: { token: "cf-token" }, plausible: { domain: "docs.example.com", src: "https://plausible.example.com/js/script.js" }, umami: { websiteId: "94db1cb1-74f4-4a40-ad6c-962362670409", src: "https://cloud.umami.is/script.js" }, posthog: { key: "phc_abc123", host: "https://eu.i.posthog.com" } };
+    expect(resolveConfig({ ...minimal, site: { analytics } }).site.analytics).toEqual(analytics);
+    expect(resolveConfig({ ...minimal, site: { analytics: {} } }).site).not.toHaveProperty("analytics");
+    expect(resolveConfig(minimal).site).not.toHaveProperty("analytics");
+    expect(
+      issuesOf({ ...minimal, site: { analytics: { cloudflare: { token: "" }, plausible: { domain: 'x" onload="alert(1)' }, umami: { websiteId: "id", src: "javascript:alert(1)" }, posthog: { key: "phc", host: "http:/nope" }, matomo: {} } as never } }),
+    ).toEqual([
+      'site.analytics.matomo: unknown provider (use "cloudflare", "plausible", "umami", or "posthog")',
+      "site.analytics.cloudflare.token: must be a non-empty string without spaces, quotes, or angle brackets",
+      "site.analytics.plausible.domain: must be a non-empty string without spaces, quotes, or angle brackets",
+      "site.analytics.umami.src: must be an http(s) URL",
+      "site.analytics.posthog.host: must be an http(s) URL",
+    ]);
+  });
+
   it("accepts a custom site logo and social image (files or URLs) and rejects other formats", () => {
     const site = resolveConfig({ ...minimal, site: { logo: " brand/logo.svg ", ogImage: "https://cdn.example.com/card.png" } }).site;
     expect(site).toMatchObject({ logo: "brand/logo.svg", ogImage: "https://cdn.example.com/card.png" });

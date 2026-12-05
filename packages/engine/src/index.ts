@@ -21,6 +21,7 @@ export * from "./docs.js";
 export * from "./history.js";
 export * from "./insights.js";
 export * from "./visuals.js";
+export * from "./discover.js";
 export * from "./extract.js";
 export * from "./run.js";
 export * from "./repo.js";

@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { ENGINE_VERSION, findConfig, loadConfig, repoSource, resolveChannels, writeRefsLock } from "@everdoc/engine";
-import { refEntityKindLabel, type SnapshotDiff } from "@everdoc/ir";
+import { refEntityKindLabel, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
 import { diffLinkOptions, renderDiffMarkdown } from "@everdoc/llms";
 import { createDirectoryDataSource, createRemoteDataSource, startStdioMcpServer } from "@everdoc/mcp";
 import type { LlmConfig } from "@everdoc/sdk";
@@ -18,7 +18,7 @@ import { evaluateGates, prCheckJson, prFindings, renderPrCheckMarkdown, runPrChe
 import { serveSite } from "./serve.js";
 
 export { doctor, doctorFile, type DoctorReport } from "./doctor.js";
-export { runCapture, loadPlaywright, PLAYWRIGHT_MISSING, type CaptureOptions, type CaptureResult, type PlaywrightModule } from "./capture.js";
+export { runCapture, loadPlaywright, defaultChannel, PLAYWRIGHT_MISSING, type CaptureOptions, type CaptureResult, type PlaywrightModule } from "./capture.js";
 export { computeDiff, readOutputDir, writeLlmsOutputs } from "./outputs.js";
 export { extractAll, type ExtractAllOptions } from "./pipeline.js";
 export { builtInExtractors } from "./extractors.js";
@@ -38,7 +38,7 @@ Usage:
   everdoc mcp [--dir <outDir> | --remote <url> [--token-env <VAR>]] [--channel <name>]
   everdoc build [--config <file>] [--local-repo <dir>] [--out <dir>] [--work-dir <dir>] [--data-dir <dir>] [--skip-extract] [--no-cache] [--base <path>] [--site-url <url>]
   everdoc summarize [--config <file>] [--data-dir <dir>] [--work-dir <dir>] [--dry-run]
-  everdoc capture [--config <file>] [--work-dir <dir>] [--channel <name>] [--flow <id>]...
+  everdoc capture [--config <file>] [--work-dir <dir>] [--data-dir <dir>] [--channel <name>] [--flow <id>]... [--skip-extract]
   everdoc serve [--dir <siteDir>] [--port <n>] [--host <addr>] [--base <path>] [--require-auth] [--token-env <VAR>]
   everdoc pr-check [--base <ref>] [--head <ref>] [--config <file>] [--local-repo <dir>] [--work-dir <dir>] [--format markdown|json] [--out <file>]
                [--fail-on-breaking] [--fail-on-layer-violation] [--fail-on-broken-docs] [--no-cache]
@@ -61,7 +61,7 @@ Options:
   --markdown       also write the diff as Markdown
   --dir            output directory written by everdoc extract (default .everdoc/out); built site for serve (default dist)
   --remote         base URL of a deployed Everdoc site
-  --data-dir       build/summarize: snapshots/diffs to render or summarize (default <work-dir>/out)
+  --data-dir       build/summarize/capture: snapshots/diffs to render, summarize, or discover routes from (default <work-dir>/out)
   --skip-extract   build: render an existing --data-dir without extracting
   --base           build/serve: base path the site is served from (build default: the path of site.baseUrl, else /; serve default /)
   --port, --host   serve: listen address (default 127.0.0.1:4321)
@@ -71,11 +71,14 @@ Options:
   --format         pr-check: markdown (PR comment, default) or json
   --fail-on-*      pr-check: exit 2 when the PR adds breaking changes, layer violations, or broken doc links
   --dry-run        summarize: count slots, cache hits, and estimated tokens; no calls, no files
-  --flow           capture: only this visual flow (repeatable; default: every flow with a capture block)
+  --flow           capture: only this visual flow (repeatable; default: every flow with a capture or discover block)
+  --skip-extract   capture: discover routes from the existing <data-dir>/<channel>/snapshot.json instead of extracting it
 
 Visual walkthroughs: everdoc capture boots each visual flow's startCommand, replays its steps with
 Playwright (optional: npm i -D playwright), and saves light/dark screenshots that everdoc extract and
-everdoc build turn into storyboard pages.
+everdoc build turn into storyboard pages. A flow with discover: { from: "routes" } needs no steps: it
+extracts the channel, visits every static UI route, skips blank, 404, error, and redirected screens,
+and writes discovered.json next to the screenshots.
 
 Summaries (optional): with llm: { mode: "surgical" } and ANTHROPIC_API_KEY, OPENAI_API_KEY, or
 GEMINI_API_KEY set, everdoc build writes <data-dir>/summaries.json (cached by content hash in
@@ -303,7 +306,7 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         const sourceRoot = join(workDir, "src");
         const budget = fileBudget(planSite(loadSiteData(dataDir), normalizeBase(basePath)));
         const visualsRoot = join(workDir, "visuals");
-        const brand = { ...(config?.site.logo ? { logo: config.site.logo } : {}), ...(config?.site.ogImage ? { ogImage: config.site.ogImage } : {}) };
+        const brand = { ...(config?.site.logo ? { logo: config.site.logo } : {}), ...(config?.site.ogImage ? { ogImage: config.site.ogImage } : {}), ...(config?.site.analytics ? { analytics: config.site.analytics } : {}) };
         const site = await buildSite({ dataDir, outDir: out, ...(basePath ? { base: basePath } : {}), ...(siteUrl ? { siteUrl } : {}), ...(existsSync(sourceRoot) ? { sourceRoot } : {}), ...(existsSync(visualsRoot) ? { visualsRoot } : {}), ...brand, logLevel: values.quiet ? "error" : "warn" });
         io.out(`site: ${budget.html} pages, ${budget.markdown} .md, ${budget.json + budget.data} data files${budget.assets > 0 ? `, ${budget.assets} screenshots` : ""}, social card ${site.ogImage}; ${site.files} files total in ${site.durationMs} ms → ${site.outDir}`);
         io.out(`done in ${Math.round(performance.now() - started)} ms`);
@@ -388,16 +391,32 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         return tripped.length > 0 ? 2 : 0;
       }
       case "capture": {
-        const { values } = parseArgs({ args: [...rest], options: { config: { type: "string" }, "work-dir": { type: "string" }, channel: { type: "string" }, flow: { type: "string", multiple: true }, quiet: { type: "boolean" } } });
-        const { config } = await loadConfig(configPath(values.config));
+        const { values } = parseArgs({ args: [...rest], options: { config: { type: "string" }, "work-dir": { type: "string" }, "data-dir": { type: "string" }, "local-repo": { type: "string" }, channel: { type: "string" }, flow: { type: "string", multiple: true }, "skip-extract": { type: "boolean" }, "no-cache": { type: "boolean" }, quiet: { type: "boolean" } } });
+        const file = configPath(values.config);
+        const { config } = await loadConfig(file);
         if (values.channel && !config.channels.some((channel) => channel.name === values.channel)) throw new Error(`Unknown channel "${values.channel}"`);
+        const workDir = resolve(values["work-dir"] ?? ".everdoc");
+        const dataDir = resolve(values["data-dir"] ?? join(workDir, "out"));
+        const log = values.quiet ? undefined : (message: string) => io.err(message);
+        // `discover` flows read the channel's route table: extract it first (incremental with the fact cache).
+        const loadSnapshot = async (channel: string): Promise<Snapshot> => {
+          const snapshotFile = join(dataDir, channel, "snapshot.json");
+          if (!values["skip-extract"]) {
+            await extractAll({ configPath: file, ...(values["local-repo"] ? { localRepo: values["local-repo"] } : {}), channels: [channel], out: dataDir, workDir, cache: !values["no-cache"], skipDiff: true, ...(log ? { log } : {}), print: (line) => io.err(`capture: ${line}`) });
+          } else if (!existsSync(snapshotFile)) {
+            throw new Error(`--skip-extract: ${snapshotFile} not found (run everdoc extract --channel ${channel} first)`);
+          }
+          return JSON.parse(readFileSync(snapshotFile, "utf8")) as Snapshot;
+        };
         const result = await runCapture({
           config,
-          workDir: resolve(values["work-dir"] ?? ".everdoc"),
+          workDir,
           ...(values.channel ? { channel: values.channel } : {}),
           ...(values.flow ? { flows: values.flow } : {}),
-          ...(values.quiet ? {} : { log: (message: string) => io.err(message) }),
+          loadSnapshot,
+          ...(log ? { log } : {}),
         });
+        for (const item of result.discovered) io.out(`capture: ${item.flow} discovered ${item.screens} screen${item.screens === 1 ? "" : "s"} in ${item.walkthroughs} walkthrough${item.walkthroughs === 1 ? "" : "s"} (${item.skipped} route${item.skipped === 1 ? "" : "s"} skipped) → ${item.manifestPath}`);
         io.out(`capture: ${result.screenshots.length} screenshots of ${result.flows.length} visual flow${result.flows.length === 1 ? "" : "s"} → ${result.destinations.join(", ")} (run everdoc extract or everdoc build to publish them)`);
         return 0;
       }
