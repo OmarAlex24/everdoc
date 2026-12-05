@@ -2,7 +2,7 @@
 
 Everdoc SDK: config schema, extractor plugin interfaces, fact store, and fixture testing helpers.
 
-Part of [Everdoc](https://github.com/OmarAlex24/everdoc): zero-LLM architecture atlases, flows, rules, and channel diffs compiled from code. See the [live Everdoc Atlas](https://everdoc.omaralex.dev/) and the [main README](https://github.com/OmarAlex24/everdoc#readme) for usage.
+Part of [Everdoc](https://github.com/OmarAlex24/everdoc): zero-LLM architecture atlases, flows, rules, and channel diffs compiled from code. See the [live Everdoc Atlas](https://everdoc.dev/) and the [main README](https://github.com/OmarAlex24/everdoc#readme) for usage.
 
 ```sh
 npm install @everdoc/sdk

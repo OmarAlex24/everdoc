@@ -21,15 +21,15 @@ Everdoc statically analyzes a repository and regenerates its architecture atlas 
 
 | Atlas | Repository | Stack | Channels | Config |
 | --- | --- | --- | --- | --- |
-| [**Everdoc Atlas**](https://everdoc.omaralex.dev/) | [OmarAlex24/everdoc](https://github.com/OmarAlex24/everdoc) (this repo, documenting itself) | TypeScript pnpm monorepo | `nightly` | [21 lines](everdoc.config.ts) |
-| [**T3 Code Atlas**](https://t3code.omaralex.dev/) | [pingdotgg/t3code](https://github.com/pingdotgg/t3code) | TypeScript/Effect monorepo | `stable` vs `nightly` | [34 lines](https://github.com/OmarAlex24/t3code-atlas/blob/main/everdoc.config.ts) |
-| [**Klav Atlas**](https://klav.omaralex.dev/) | [OmarAlex24/klav](https://github.com/OmarAlex24/klav) | Rust + TypeScript + Swift polyglot monorepo | `stable` vs `main` | [38 lines](https://github.com/OmarAlex24/klav-atlas/blob/main/everdoc.config.ts) |
+| [**Everdoc Atlas**](https://everdoc.dev/) | [OmarAlex24/everdoc](https://github.com/OmarAlex24/everdoc) (this repo, documenting itself) | TypeScript pnpm monorepo | `nightly` | [21 lines](everdoc.config.ts) |
+| [**T3 Code Atlas**](https://t3code.everdoc.dev/) | [pingdotgg/t3code](https://github.com/pingdotgg/t3code) | TypeScript/Effect monorepo | `stable` vs `nightly` | [34 lines](https://github.com/OmarAlex24/t3code-atlas/blob/main/everdoc.config.ts) |
+| [**Klav Atlas**](https://klav.everdoc.dev/) | [OmarAlex24/klav](https://github.com/OmarAlex24/klav) | Rust + TypeScript + Swift polyglot monorepo | `stable` vs `main` | [38 lines](https://github.com/OmarAlex24/klav-atlas/blob/main/everdoc.config.ts) |
 
 All three run on Cloudflare Pages, so each one is also a live MCP server over Streamable HTTP (`/mcp`, or `/<channel>/mcp` to pin a channel) and answers `Accept: text/markdown` with the page's Markdown:
 
 ```sh
-claude mcp add --transport http t3code https://t3code.omaralex.dev/mcp      # T3 Code's architecture as MCP tools
-curl -H "Accept: text/markdown" https://t3code.omaralex.dev/stable/reference/rpc   # the RPC reference as Markdown
+claude mcp add --transport http t3code https://t3code.everdoc.dev/mcp      # T3 Code's architecture as MCP tools
+curl -H "Accept: text/markdown" https://t3code.everdoc.dev/stable/reference/rpc   # the RPC reference as Markdown
 ```
 
 ```
@@ -118,7 +118,7 @@ jobs:
 | `site-url`, `args` | | public URL; extra CLI arguments (`--fail-on-breaking`) |
 | `cache`, `node-version` | `true`, `24` | fact cache (`.everdoc/cache`) and Node.js version |
 
-Outputs: `out-dir` (built site or report path) and `exit-code` (`pr-check`: `2` when a `--fail-on-*` gate tripped). This repository's own [docs workflow](.github/workflows/docs.yml) uses it (`uses: ./`) to publish the [Everdoc Atlas](https://everdoc.omaralex.dev/).
+Outputs: `out-dir` (built site or report path) and `exit-code` (`pr-check`: `2` when a `--fail-on-*` gate tripped). This repository's own [docs workflow](.github/workflows/docs.yml) uses it (`uses: ./`) to publish the [Everdoc Atlas](https://everdoc.dev/).
 
 ## Configure
 
@@ -133,6 +133,7 @@ export default defineConfig({
     baseUrl: "https://acme.github.io/atlas",      // canonical links, llms.txt, social cards; its path is the base path
     logo: "./docs/logo.svg",                      // optional: header logo and favicon (default: the Everdoc mark)
     ogImage: "./docs/social.png",                 // optional: replaces the generated 1200×630 social card
+    analytics: { plausible: { domain: "atlas.acme.dev" } }, // optional: cloudflare, plausible, umami, posthog
   },
   channels: {
     stable: { tag: /^v\d+\.\d+\.\d+$/ },
@@ -149,6 +150,20 @@ export default defineConfig({
 });
 ```
 
+**Page analytics (optional).** `site.analytics` adds one deferred, non-blocking script tag per configured
+provider to every page's `<head>`, and nothing when it is unset:
+
+```ts
+analytics: {
+  cloudflare: { token: "…" },                                        // Cloudflare Web Analytics beacon
+  plausible: { domain: "atlas.acme.dev", src: "https://plausible.io/js/script.js" }, // src optional
+  umami: { websiteId: "…", src: "https://cloud.umami.is/script.js" },
+  posthog: { key: "phc_…", host: "https://eu.i.posthog.com" },       // host optional (default US cloud)
+}
+```
+
+Agent and MCP traffic is measured at the edge instead (see [Deploy](#deploy)).
+
 **Brand and social cards.** Every page carries full Open Graph and Twitter Card tags. Unless `site.ogImage` is set, `everdoc build` renders a 1200×630 card into `dist/og.png` from the data: site title, repository, channel versions, workspace, entity, and flow counts, and your `site.logo`. It uses `sharp` (an optional dependency) and falls back to `dist/og.svg` where `sharp` cannot load.
 
 ## Markdown for agents
@@ -160,8 +175,8 @@ Every HTML page has a Markdown twin, and agents can ask for it by URL or by HTTP
 - **`Link` header** on pages: `Link: </atlas/llms.txt>; rel="alternate"; type="text/markdown"` (also written to `_headers` for static hosts that support it).
 
 ```sh
-curl -H "Accept: text/markdown" https://klav.omaralex.dev/stable/architecture   # the architecture page as Markdown
-curl -I -H "Accept: text/markdown" https://everdoc.omaralex.dev/              # content-type: text/markdown, vary: Accept, link: </llms.txt>
+curl -H "Accept: text/markdown" https://klav.everdoc.dev/stable/architecture   # the architecture page as Markdown
+curl -I -H "Accept: text/markdown" https://everdoc.dev/              # content-type: text/markdown, vary: Accept, link: </llms.txt>
 ```
 
 `llms.txt` indexes every Markdown page, `<channel>/llms-full.txt` holds a whole channel in one file, and `/{channel}/skill.md` exports the suggested rules as an Agent Skill. The [MCP server](#mcp) answers the same questions as tools.
@@ -210,7 +225,7 @@ everdoc serve --dir dist --base /atlas/ --port 4321                  # site + MC
 everdoc serve --dir dist --require-auth                              # token in $EVERDOC_TOKEN: Bearer or browser sign-in
 everdoc mcp --remote https://atlas.acme.dev --token-env EVERDOC_TOKEN   # MCP over stdio from a protected site
 everdoc pr-check --base origin/main --head HEAD --fail-on-breaking   # structural PR report (sticky comment), exit 2 on policy
-everdoc capture --config everdoc.config.ts                       # screenshot visual flows with Playwright (optional peer)
+everdoc capture --config everdoc.config.ts                       # screenshot visual flows (scripted, or discovered from routes) with Playwright
 ```
 
 For every `compare` pair whose channels were extracted, `everdoc extract` writes `compare/<base>...<head>/diff.json`
@@ -240,6 +255,17 @@ comes from `everdoc.json`, `<channel>/snapshot.json`, and `compare/<a>...<b>/dif
 | `/{channel}/changes`, `/{channel}/about/coverage` | Releases and commits by subsystem; extractor coverage, pairing, and diagnostics |
 | `/compare/<base>...<head>` | Structural diff explorer (severity, kind, subsystem, text), graph and doc drift, release notes |
 
+**Page weight.** Pages ship a server-rendered outline and the interactive islands fetch their datasets on demand
+from `/{channel}/data/*.json`: the architecture maps load `graph-system.json`, `graph-workspaces.json`, or
+`graph-packages.json` when they hydrate (the home map when it scrolls into view) and `edge-entities.json` only when
+an edge is opened; the env explorer renders every variable as an anchored outline and loads `env.json` at idle; the
+flows page renders the 40 top-ranked flows and loads `flows.json` on the first search, filter, or "Show all"; the
+<kbd>⌘K</kbd> palette fetches its packed `search-index.json` on first open. On T3 Code (55 workspaces, 5,500
+entities, 767 flows) that took the env reference from 2.9 MB of HTML to about 72 KB, the architecture page from
+863 KB to about 96 KB, flows from 754 KB to about 79 KB, the home page from 518 KB to about 80 KB, and the search
+index from 919 KB to 319 KB. Long reference lists use `content-visibility: auto`, and walkthrough images other
+than the active step load lazily.
+
 <kbd>⌘K</kbd> searches the channel; <kbd>c</kbd> switches channel and keeps the page. Every page has a sibling
 `.md` (`/stable/architecture.md`), and the build copies `llms.txt`, `llms-full.txt`, snapshots, diffs, the
 favicon, your logo, and the social card next to the pages.
@@ -259,6 +285,36 @@ per theme), or `steps` pointing at screenshots already in the repository. Captur
 flow sets `capture.dir` (relative to the config): then `everdoc capture` writes `<dir>/<step>.<theme>.png` there, so
 you can commit them (recompressed as `.webp` or `.jpg` if you like) and CI builds publish them without a browser.
 A `route` pattern such as `/users/:id` labels a step without opening it; reach that screen with actions.
+
+**Route discovery** needs no step list at all: a flow with `discover: { from: "routes" }` takes the UI routes
+Everdoc extracted from the code (TanStack Router, Remix, Next.js, Expo Router), so screens a release adds are
+captured on the next run:
+
+```ts
+visualFlows: [{
+  id: "screens",
+  title: "App screens",                          // the walkthrough of routes that share no prefix
+  discover: {
+    from: "routes",
+    workspaces: ["apps/web"],                     // optional: only this app's routes
+    exclude: ["/pair", "/guest"],                 // exact paths, path prefixes, or globs (`/admin/**`)
+    routeParams: { projectKey: "demo" },          // fills `/projects/$projectKey`; other parameterized routes are skipped
+    skipIfUrlMatches: ["^/login"],                // landing here means "not available": skip
+    setup: { url: "http://127.0.0.1:3000/dev-login" }, // optional, once per theme (sign in)
+    startCommand: "pnpm dev", readyUrl: "http://127.0.0.1:3000/",
+    themes: ["dark", "light"], dir: "visuals/routes",
+  },
+}],
+```
+
+`everdoc capture` extracts the channel (incrementally), normalizes every route (`stripPrefixes`, one screen per
+URL, the page over its layout), groups them by first segment (`groupBy: "prefix"`: `/settings/*` becomes a
+"Settings" walkthrough with every settings screen; `"single"` keeps one walkthrough), visits each in every theme,
+and skips, with the reason in the log and the manifest, HTTP errors, redirects, 404 and error screens, and blank
+screens (`minTextLength`, default 40 characters). It writes `<dir>/<walkthrough>/<step>.<theme>.png` and a
+deterministic `<dir>/discovered.json` (walkthroughs, steps, captions, the linked `route` entity of every step, and
+the skipped routes), which `everdoc extract` and `everdoc build` read like any other walkthrough.
+[T3 Code Atlas](https://t3code.everdoc.dev/stable/walkthroughs) uses it for every T3 Code screen besides its two scripted stories.
 `everdoc extract` copies the images, content-hashed, into `.everdoc/visuals/<channel>/` and `everdoc build` publishes them under
 `assets/visuals/`. Playwright is an optional peer dependency (`npm i -D playwright`); without a downloaded
 browser, `everdoc capture` uses the system Chrome.
@@ -319,10 +375,25 @@ about 30k tokens with `--dry-run`), and a nightly that touched a few workspaces 
 no content negotiation; agents use the `.md` twins and `everdoc mcp --remote`).
 
 **Cloudflare Pages, with live MCP and content negotiation.** The build also writes a self-contained `_worker.js`
-(no Node built-ins, no compatibility flags) and a `_routes.json` that sends pages and `/mcp` through it while
-scripts, styles, images, Markdown, and data files are served straight from the static asset server.
+(no Node built-ins, no compatibility flags) and a `_routes.json` that sends pages, `.md` files, `llms.txt`, and
+`/mcp` through it while scripts, styles, images, and data files are served straight from the static asset server.
 `npx wrangler pages deploy dist` and the site answers MCP over Streamable HTTP and `Accept: text/markdown` with
 Markdown. Set the `EVERDOC_TOKEN` secret to require a Bearer token on `/mcp` ([private deployments](docs/private-repos.md#cloudflare-pages-with-access-sso)).
+
+**Agent and MCP telemetry (optional).** The worker can record how agents use the site, after each response is
+ready (`ctx.waitUntil`, so it never delays or fails a request), with no IP address, user agent, query string,
+token, or tool argument. Each page, Markdown, `llms.txt`, and MCP request becomes one event: `surface` (`html`,
+`markdown-negotiated`, `md-file`, `llms-txt`, `mcp`), `channel` (or `root`), `mcpMethod` and `mcpTool` (for
+example `tools/call:search` and `search`), `clientFamily` (`claude`, `cursor`, `openai`, `curl`, `browser`, `bot`,
+`other`, classified from the User-Agent, which is not kept), `status`, and `durationMs`. Configure any of:
+
+| Pages setting | Sink |
+| --- | --- |
+| Analytics Engine binding `EVERDOC_ANALYTICS` | `writeDataPoint`: blobs `[surface, channel, clientFamily, mcpMethod, mcpTool]`, doubles `[status, durationMs]`, index `surface` |
+| `EVERDOC_TELEMETRY_URL` | JSON `POST` of the event to any collector |
+| `POSTHOG_KEY` (and `POSTHOG_HOST`) | PostHog `everdoc_request` events, without person profiles |
+
+With none set the worker does no extra work.
 This repository's [docs workflow](.github/workflows/docs.yml) deploys with `cloudflare/wrangler-action@v3`
 (`pages deploy <out-dir> --project-name=everdoc --branch=main`, using the `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID` secrets). For a separate atlas repository that tracks someone else's code,
@@ -357,16 +428,16 @@ Tools: `search`, `get_entity`, `list_entities`, `find_usages`, `get_flow`, `diff
 `cursor-mdc`), and `get_impact` (blast radius); resources: `docs://{channel}/{path}` for every Markdown page.
 
 Every site deployed to Cloudflare Pages is itself a remote MCP server (Streamable HTTP, stateless, no install):
-`https://t3code.omaralex.dev/mcp` for the default channel, `https://t3code.omaralex.dev/nightly/mcp` to pin one.
+`https://t3code.everdoc.dev/mcp` for the default channel, `https://t3code.everdoc.dev/nightly/mcp` to pin one.
 
 ```jsonc
 // Claude Code / any MCP client with Streamable HTTP
-{ "mcpServers": { "t3code": { "type": "http", "url": "https://t3code.omaralex.dev/mcp" } } }
+{ "mcpServers": { "t3code": { "type": "http", "url": "https://t3code.everdoc.dev/mcp" } } }
 ```
 
 ```sh
-claude mcp add --transport http t3code https://t3code.omaralex.dev/mcp   # the same, from the CLI
-everdoc mcp --remote https://t3code.omaralex.dev                         # stdio, backed by any deployed Everdoc site (static hosts too)
+claude mcp add --transport http t3code https://t3code.everdoc.dev/mcp   # the same, from the CLI
+everdoc mcp --remote https://t3code.everdoc.dev                         # stdio, backed by any deployed Everdoc site (static hosts too)
 everdoc mcp --dir .everdoc/out                                           # stdio, backed by local snapshots
 ```
 
@@ -462,7 +533,7 @@ pnpm test        # Vitest (resolves workspace packages to src/, no build needed)
 pnpm clean
 ```
 
-CI runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm test`, and an `npm pack --dry-run` of every package on every push to `main` and every pull request. Every push to `main` also rebuilds and redeploys the [Everdoc Atlas](https://everdoc.omaralex.dev/).
+CI runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm test`, and an `npm pack --dry-run` of every package on every push to `main` and every pull request. Every push to `main` also rebuilds and redeploys the [Everdoc Atlas](https://everdoc.dev/).
 
 ## License
 

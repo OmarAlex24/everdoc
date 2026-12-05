@@ -1,6 +1,6 @@
 # Everdoc documents itself: builds this repository's architecture atlas with its own action
 # (`uses: ./`, the same composite action other repositories call as OmarAlex24/everdoc@main)
-# and publishes it to Cloudflare Pages at https://everdoc.omaralex.dev/ (the `_worker.js` it
+# and publishes it to Cloudflare Pages at https://everdoc.dev/ (the `_worker.js` it
 # writes serves the live `/mcp` endpoint and `Accept: text/markdown` content negotiation).
 name: Docs
 
@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 30
     environment:
       name: cloudflare-pages
-      url: https://everdoc.omaralex.dev
+      url: https://everdoc.dev
     steps:
       - uses: actions/checkout@v4
         with:
