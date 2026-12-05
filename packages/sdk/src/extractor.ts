@@ -1,4 +1,4 @@
-import type { Diagnostic, Flow, GraphEdge, GraphNode, Id, RefEntity, RefEntityKind, SourceRef, Workspace } from "@groundtruth/ir";
+import type { Diagnostic, Flow, GraphEdge, GraphNode, Id, RefEntity, RefEntityKind, SourceRef, Workspace } from "@everdoc/ir";
 import type { ResolvedConfig } from "./config.js";
 import type { FactInput, ReadonlyFactStore } from "./facts.js";
 import type { ProgramView, StaticValue } from "./program.js";
@@ -206,7 +206,7 @@ export interface LinkCtx {
 }
 
 /**
- * A Groundtruth extractor plugin. Phases run in order — `workspace` for each
+ * An Everdoc extractor plugin. Phases run in order — `workspace` for each
  * workspace, `file` (and `sinks`) for each matching file, then `link` once —
  * and every phase is optional.
  */

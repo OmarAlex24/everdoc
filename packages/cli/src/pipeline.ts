@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
-import { loadConfig, runExtract } from "@groundtruth/engine";
+import { loadConfig, runExtract } from "@everdoc/engine";
 import { builtInExtractors } from "./extractors.js";
-import type { ResolvedConfig } from "@groundtruth/sdk";
+import type { ResolvedConfig } from "@everdoc/sdk";
 import { computeDiff, diffPath, writeJson } from "./outputs.js";
 
 export interface ExtractAllOptions {
@@ -21,7 +21,7 @@ export interface ExtractAllResult {
   lockKey: string;
 }
 
-/** `grt extract` core: one snapshot per channel, then `compare/<base>...<head>/diff.json` per configured pair. */
+/** `everdoc extract` core: one snapshot per channel, then `compare/<base>...<head>/diff.json` per configured pair. */
 export async function extractAll(options: ExtractAllOptions): Promise<ExtractAllResult> {
   const out = resolve(options.out);
   const result = await runExtract({

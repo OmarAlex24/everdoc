@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { canonicalStringify, type Snapshot } from "@groundtruth/ir";
-import type { Extractor, ResolvedRepoConfig } from "@groundtruth/sdk";
+import { canonicalStringify, type Snapshot } from "@everdoc/ir";
+import type { Extractor, ResolvedRepoConfig } from "@everdoc/sdk";
 import { loadConfig } from "./config-loader.js";
 import { extractChannel, selectExtractors, type ExtractStats } from "./extract.js";
 import { resolveChannels, writeRefsLock, type RefsLock, type RepoSource } from "./resolve.js";
@@ -14,7 +14,7 @@ export interface RunExtractOptions {
   channels?: readonly string[];
   /** Output directory; each channel writes `<out>/<channel>/snapshot.json`. */
   out: string;
-  /** Working directory for trees and caches. Defaults to `<cwd>/.gt`. */
+  /** Working directory for trees and caches. Defaults to `<cwd>/.everdoc`. */
   workDir?: string;
   cache?: boolean;
   /** Built-in extractors (custom extractors from the config are appended). */
@@ -24,7 +24,7 @@ export interface RunExtractOptions {
 
 export interface RunExtractResult {
   lock: RefsLock;
-  /** Repository git queries ran against: the local clone or Groundtruth's own mirror. */
+  /** Repository git queries ran against: the local clone or Everdoc's own mirror. */
   source: RepoSource;
   /** Git directory of `source` (the mirror for remote sources), once a channel was extracted. */
   repoDir?: string;
@@ -43,7 +43,7 @@ export function repoSource(repo: Pick<ResolvedRepoConfig, "url" | "local">, loca
 export async function runExtract(options: RunExtractOptions): Promise<RunExtractResult> {
   const { config } = await loadConfig(options.configPath);
   const source = repoSource(config.repo, options.localRepo);
-  const workDir = resolve(options.workDir ?? ".gt");
+  const workDir = resolve(options.workDir ?? ".everdoc");
   mkdirSync(workDir, { recursive: true });
   const lock = resolveChannels(config, { source, ...(options.channels ? { channels: options.channels } : {}), cwd: workDir, ...(options.log ? { log: options.log } : {}) });
   const out = resolve(options.out);

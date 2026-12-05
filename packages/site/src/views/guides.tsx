@@ -1,4 +1,4 @@
-import type { DocPage } from "@groundtruth/ir";
+import type { DocPage } from "@everdoc/ir";
 import { ChevronRightIcon, CircleCheckIcon, FileWarningIcon, LinkIcon, TriangleAlertIcon } from "lucide-react";
 import { ChipLink, SectionHeader, TextLink, Ticks } from "../components/site.js";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert.js";

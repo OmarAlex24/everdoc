@@ -1,5 +1,5 @@
-import { computeBlastRadius, entityShapes, formatTypeShape, makeEntityId, shapeReferences, refEntityKindLabel, type Hotspot, type RuleCategory, type Flow, type GraphEdge, type GraphNode, type RefEntity, type Snapshot, type SourceRef, type TypeShape, type Workspace } from "@groundtruth/ir";
-import { flowDocPath, permalink, planPages } from "@groundtruth/llms";
+import { computeBlastRadius, entityShapes, formatTypeShape, makeEntityId, shapeReferences, refEntityKindLabel, type Hotspot, type RuleCategory, type Flow, type GraphEdge, type GraphNode, type RefEntity, type Snapshot, type SourceRef, type TypeShape, type Workspace } from "@everdoc/ir";
+import { flowDocPath, permalink, planPages } from "@everdoc/llms";
 
 export const SEARCH_TYPES = ["entity", "workspace", "flow", "doc"] as const;
 export type SearchType = (typeof SEARCH_TYPES)[number];
@@ -373,7 +373,7 @@ export function cmp(a: string, b: string): number {
 export const HOTSPOT_QUERY_SCOPES = ["files", "workspaces", "entities", "co-changes", "orphans"] as const;
 export type HotspotQueryScope = (typeof HOTSPOT_QUERY_SCOPES)[number];
 
-const NO_INSIGHTS = "This snapshot has no insights; re-extract it with the current Groundtruth.";
+const NO_INSIGHTS = "This snapshot has no insights; re-extract it with the current Everdoc.";
 
 /** Bug hotspots, co-change pairs, and orphan contracts of a snapshot (all scopes, or one). */
 export function hotspotsOf(snapshot: Snapshot, channel: string, options: { scope?: HotspotQueryScope; limit?: number } = {}) {

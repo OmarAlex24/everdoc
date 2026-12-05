@@ -1,4 +1,4 @@
-import type { CommitEvidence, CommitInfo, GitRangeCommit, Id, RefEntity } from "@groundtruth/ir";
+import type { CommitEvidence, CommitInfo, GitRangeCommit, Id, RefEntity } from "@everdoc/ir";
 
 export type EvidenceCommit = CommitInfo & Partial<Pick<GitRangeCommit, "files" | "changes">>;
 

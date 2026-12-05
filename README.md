@@ -1,18 +1,29 @@
-# Groundtruth
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/everdoc-mark-dark.svg">
+    <img src="docs/assets/everdoc-mark-light.svg" width="72" height="72" alt="Everdoc">
+  </picture>
+</p>
 
-[![CI](https://github.com/OmarAlex24/groundtruth/actions/workflows/ci.yml/badge.svg)](https://github.com/OmarAlex24/groundtruth/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+<h1 align="center">Everdoc</h1>
 
-**Architecture docs that cannot lie, because they are compiled from the code.**
+<p align="center"><strong>Architecture docs that cannot lie, because they are compiled from the code.</strong></p>
 
-Groundtruth (`grt`) statically analyzes a repository and regenerates its architecture documentation on every commit, tag, or nightly. No LLM sits in the loop: every box, arrow, flag, and type you see is traced back to a line of source with a permalink.
+<p align="center">
+  <a href="https://github.com/OmarAlex24/everdoc/actions/workflows/ci.yml"><img src="https://github.com/OmarAlex24/everdoc/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/OmarAlex24/everdoc/actions/workflows/docs.yml"><img src="https://github.com/OmarAlex24/everdoc/actions/workflows/docs.yml/badge.svg" alt="Live atlas"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
 
-**See it live**, with both atlases redeployed by a scheduled workflow whenever upstream changes:
+Everdoc statically analyzes a repository and regenerates its architecture atlas on every commit, tag, or nightly: system maps, step-through flows, a full API reference, suggested engineering rules, and structural diffs between channels. No LLM sits in the loop. Every box, arrow, flag, and type is traced back to a line of source with a permalink, and every page has a Markdown twin for agents.
 
-| Showcase | Repository | Stack | Channels | Config |
+**See it live.** Each atlas is rebuilt by CI whenever its repository changes:
+
+| Atlas | Repository | Stack | Channels | Config |
 | --- | --- | --- | --- | --- |
-| [**T3 Code Atlas**](https://omaralex24.github.io/t3code-atlas/) | [pingdotgg/t3code](https://github.com/pingdotgg/t3code) | TypeScript/Effect monorepo | `stable` vs `nightly` | [34 lines](https://github.com/OmarAlex24/t3code-atlas/blob/main/groundtruth.config.ts) |
-| [**Klav Atlas**](https://omaralex24.github.io/klav-atlas/) | [OmarAlex24/klav](https://github.com/OmarAlex24/klav) | Rust + TypeScript + Swift polyglot monorepo | `stable` vs `main` | [38 lines](https://github.com/OmarAlex24/klav-atlas/blob/main/groundtruth.config.ts) |
+| [**Everdoc Atlas**](https://omaralex24.github.io/everdoc/) | [OmarAlex24/everdoc](https://github.com/OmarAlex24/everdoc) (this repo, documenting itself) | TypeScript pnpm monorepo | `nightly` | [21 lines](everdoc.config.ts) |
+| [**T3 Code Atlas**](https://omaralex24.github.io/t3code-atlas/) | [pingdotgg/t3code](https://github.com/pingdotgg/t3code) | TypeScript/Effect monorepo | `stable` vs `nightly` | [34 lines](https://github.com/OmarAlex24/t3code-atlas/blob/main/everdoc.config.ts) |
+| [**Klav Atlas**](https://omaralex24.github.io/klav-atlas/) | [OmarAlex24/klav](https://github.com/OmarAlex24/klav) | Rust + TypeScript + Swift polyglot monorepo | `stable` vs `main` | [38 lines](https://github.com/OmarAlex24/klav-atlas/blob/main/everdoc.config.ts) |
 
 ```
 source code ──► extractors ──► facts ──► canonical IR snapshot ──► renderers
@@ -26,7 +37,7 @@ source code ──► extractors ──► facts ──► canonical IR snapshot
 
 ## Why
 
-Hand-written architecture docs rot the week they are written. LLM-written docs are plausible, expensive, and occasionally invented. Groundtruth takes a third path:
+Hand-written architecture docs rot the week they are written. LLM-written docs are plausible, expensive, and occasionally invented. Everdoc takes a third path:
 
 - **Zero-LLM by default.** Static analysis only. Same commit in, byte-identical snapshot out.
 - **One canonical IR.** Workspaces, graph, flows, reference entities, docs, and history live in a single, schema-versioned, content-hashed JSON snapshot. Every output is a pure function of it.
@@ -34,34 +45,88 @@ Hand-written architecture docs rot the week they are written. LLM-written docs a
 - **Docs drift detection.** Hand-written Markdown is indexed and checked against the code: broken links, removed entities, stale signatures.
 - **Generic.** Nothing is hard-coded for a framework or a repository. Extractors are small plugins; most are declarative call-site `sinks` with no AST code at all.
 - **Polyglot.** TypeScript/JavaScript, Rust/Cargo, and Swift workspaces in one repository, wired across languages (HTTP, WASM, FFI).
-- **Machine-readable.** Ships `llms.txt`, a Markdown twin of every page, and an MCP server, so agents get the same ground truth humans do.
+- **Built for agents.** `llms.txt`, a Markdown twin of every page, HTTP content negotiation, and an MCP server, so agents get the same ground truth humans do ([below](#markdown-for-agents)).
 - **Surgical LLM, optional.** `llm: { mode: "surgical" }` adds a few content-hash-cached prose summaries on top ([below](#ai-summaries-optional)). Structure is never model-derived, and unchanged code costs zero tokens.
 
-## Quick start
+## 60-second quickstart
 
-Requires Node.js 22+, pnpm 10, and git.
+Requires Node.js 22+ and git. In the repository you want to document:
 
 ```sh
-git clone https://github.com/OmarAlex24/groundtruth && cd groundtruth
-pnpm install && pnpm build
-alias grt="node $PWD/packages/cli/bin/grt.js"
-
-cd ../your-repo                    # with a groundtruth.config.ts (below)
-grt build --out dist               # extract every channel, diff, render the site
-grt serve --dir dist               # http://127.0.0.1:4321 (MCP at /mcp)
+npx everdoc init      # inspects the repo, writes everdoc.config.ts + .github/workflows/everdoc.yml
+npx everdoc build     # extracts every channel, diffs them, renders the site into dist/
+npx everdoc serve     # http://127.0.0.1:4321 (MCP at /mcp)
 ```
 
-`grt build` reads the repository named in the config through a blobless mirror in `.gt/` (every branch and tag, commits and trees only; the analyzed files' blobs arrive in one batched fetch); pass `--local-repo <dir>` to read a local clone instead (it is never modified).
+`everdoc init` reads the `origin` remote, JS/TS workspaces (pnpm, npm, yarn, bun), Cargo workspaces, Swift apps, `README.md` and `docs/`, and your release tags, then writes a commented ~20-line config: a `stable` channel on the newest semver tag (when there is one), `nightly` on the default branch, a `stable...nightly` compare, and your GitHub Pages URL. It never overwrites an existing file unless you pass `--force`.
 
-## Configure in ~30 lines
+```sh
+everdoc init [--repo <owner/repo|.>] [--dir .] [--yes] [--site-title "Acme Atlas"] [--site-url https://acme.dev/atlas]
+             [--with-ci | --no-ci] [--with-pr-check] [--force]
+```
+
+Commit, push, and set **Settings → Pages → Source: GitHub Actions**; the generated workflow rebuilds and redeploys the atlas on every push and release tag.
+
+<details>
+<summary>From source (before the first npm release, or to hack on Everdoc)</summary>
+
+```sh
+git clone https://github.com/OmarAlex24/everdoc && cd everdoc
+pnpm install && pnpm build
+alias everdoc="node $PWD/packages/cli/bin/everdoc.js"
+cd ../your-repo && everdoc init && everdoc build && everdoc serve
+```
+
+</details>
+
+`everdoc build` reads the repository named in the config through a blobless mirror in `.everdoc/` (every branch and tag, commits and trees only; the analyzed files' blobs arrive in one batched fetch). With `repo: "."` (what `init` writes) it reads the local clone instead, which is never modified.
+
+## GitHub Action
+
+The repository root is a composite action. It builds Everdoc from the ref you pin, restores the per-file fact cache, runs `everdoc build`, and outputs the site directory:
+
+```yaml
+jobs:
+  atlas:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, pages: write, id-token: write }
+    environment: { name: github-pages, url: "${{ steps.deploy.outputs.page_url }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }          # tags and history: channels, releases, diff evidence
+      - uses: OmarAlex24/everdoc@main
+        id: everdoc
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: "${{ steps.everdoc.outputs.out-dir }}" }
+      - uses: actions/deploy-pages@v4
+        id: deploy
+```
+
+| Input | Default | |
+| --- | --- | --- |
+| `command` | `build` | `build` (static atlas) or `pr-check` (structural PR report, see [`everdoc init --with-pr-check`](packages/cli/templates/everdoc-pr-check.yml)) |
+| `config` | `everdoc.config.ts` | config file |
+| `out` | `site.outDir` (`dist`) | `build`: output directory; `pr-check`: report file |
+| `base` | path of `site.baseUrl` | `build`: base path; `pr-check`: base ref (`origin/<PR base>`) |
+| `site-url`, `args` | | public URL; extra CLI arguments (`--fail-on-breaking`) |
+| `cache`, `node-version` | `true`, `24` | fact cache (`.everdoc/cache`) and Node.js version |
+
+Outputs: `out-dir` (built site or report path) and `exit-code` (`pr-check`: `2` when a `--fail-on-*` gate tripped). This repository's own [docs workflow](.github/workflows/docs.yml) uses it (`uses: ./`) to publish the [Everdoc Atlas](https://omaralex24.github.io/everdoc/).
+
+## Configure
 
 ```ts
-// groundtruth.config.ts
-import { defineConfig } from "@groundtruth/sdk";
+// everdoc.config.ts
+import { defineConfig } from "@everdoc/sdk";
 
 export default defineConfig({
-  repo: { url: "https://github.com/acme/app" },
-  site: { title: "Acme Atlas", baseUrl: "https://acme.github.io/atlas" },
+  repo: { url: "https://github.com/acme/app" },   // or "." for the repository holding this file
+  site: {
+    title: "Acme Atlas",
+    baseUrl: "https://acme.github.io/atlas",      // canonical links, llms.txt, social cards; its path is the base path
+    logo: "./docs/logo.svg",                      // optional: header logo and favicon (default: the Everdoc mark)
+    ogImage: "./docs/social.png",                 // optional: replaces the generated 1200×630 social card
+  },
   channels: {
     stable: { tag: /^v\d+\.\d+\.\d+$/ },
     nightly: { branch: "main" },
@@ -77,11 +142,27 @@ export default defineConfig({
 });
 ```
 
+**Brand and social cards.** Every page carries full Open Graph and Twitter Card tags. Unless `site.ogImage` is set, `everdoc build` renders a 1200×630 card into `dist/og.png` from the data: site title, repository, channel versions, workspace, entity, and flow counts, and your `site.logo`. It uses `sharp` (an optional dependency) and falls back to `dist/og.svg` where `sharp` cannot load.
+
+## Markdown for agents
+
+Every HTML page has a Markdown twin, and agents can ask for it by URL or by HTTP header:
+
+- **`<head>` links on every page:** `<link rel="alternate" type="text/markdown" href="…/stable/architecture.md">` for the exact page (the site root points at the default channel's home), `<link rel="alternate" type="text/plain" href="…/llms.txt">`, and a clean `<link rel="canonical">` (`https://acme.dev/atlas/`, never `index.html`).
+- **Content negotiation** in both `everdoc serve` and the Cloudflare `_worker.js`: a page requested with `Accept: text/markdown` (preferred over `text/html`, or `text/plain` without `text/html`) is answered with its `.md` sibling as `text/markdown; charset=utf-8`, with `Vary: Accept`. The root answers with `<default channel>/index.md`. Browsers keep getting HTML.
+- **`Link` header** on pages: `Link: </atlas/llms.txt>; rel="alternate"; type="text/markdown"` (also written to `_headers` for static hosts that support it).
+
+```sh
+curl -H "Accept: text/markdown" https://atlas.acme.dev/stable/architecture   # the architecture page as Markdown
+```
+
+`llms.txt` indexes every Markdown page, `<channel>/llms-full.txt` holds a whole channel in one file, and `/{channel}/skill.md` exports the suggested rules as an Agent Skill. The [MCP server](#mcp) answers the same questions as tools.
+
 ## Benchmark: T3 Code
 
-`grt build` on [pingdotgg/t3code](https://github.com/pingdotgg/t3code), with the [t3code-atlas config](https://github.com/OmarAlex24/t3code-atlas/blob/main/groundtruth.config.ts): `stable` = `v0.1.13`, `nightly` = `v0.1.14-nightly.20261204.5734`. Measured on an 8-vCPU AMD EPYC VM (16 GB RAM, Node 24, git 2.43), 2026-12-04.
+`everdoc build` on [pingdotgg/t3code](https://github.com/pingdotgg/t3code), with the [t3code-atlas config](https://github.com/OmarAlex24/t3code-atlas/blob/main/everdoc.config.ts): `stable` = `v0.1.13`, `nightly` = `v0.1.14-nightly.20261204.5734`. Measured on an 8-vCPU AMD EPYC VM (16 GB RAM, Node 24, git 2.43), 2026-12-04.
 
-| | Cold (empty `.gt/`) | Warm (same commits) |
+| | Cold (empty `.everdoc/`) | Warm (same commits) |
 | --- | --- | --- |
 | Clone + extract both channels + diff | 62.1 s | 22.5 s |
 | Modules parsed | 7,484 (stable reuses 3,018 of nightly's) | 0 (every module from the fact cache) |
@@ -100,30 +181,31 @@ export default defineConfig({
 - **Output:** 1,825 files (89 MB): 897 HTML pages, 886 `.md` siblings, `llms.txt` (18 KB), `llms-full.txt` (150 KB / 166 KB), two 6.4 MB snapshots.
 - **Deterministic:** snapshots from the cached run and a `--no-cache` run are byte-identical.
 
-Per-file analysis is cached by git blob SHA (`.gt/cache/facts/<packHash>/<blobSha>.json`), so a new nightly only re-parses the files that changed, and channels share their cache.
+Per-file analysis is cached by git blob SHA (`.everdoc/cache/facts/<packHash>/<blobSha>.json`), so a new nightly only re-parses the files that changed, and channels share their cache.
 
 ## CLI
 
 ```sh
-grt resolve --config groundtruth.config.ts --print-key          # channels → commits → cache key (refs.lock.json)
-grt extract --config groundtruth.config.ts --out .gt/out         # one snapshot.json per channel (+ compare diffs)
-grt extract --local-repo ../app --channel stable                 # read a local clone (never modified)
-grt doctor .gt/out/stable/snapshot.json                          # validation + coverage report
-grt diff .gt/out/stable/snapshot.json .gt/out/nightly/snapshot.json --repo ../app --markdown diff.md
-grt llms --dir .gt/out --site-url https://example.com/atlas       # llms.txt, <channel>/llms-full.txt, <channel>/**/*.md
-grt mcp --dir .gt/out                                            # MCP over stdio (or --remote https://example.com/atlas)
-grt build --config groundtruth.config.ts --out dist              # extract + diff + llms + (optional) summaries + static site
-grt summarize --dry-run                                          # summary slots, cache hits, estimated tokens (no calls)
-grt build --config groundtruth.config.ts --base /atlas/ --out dist   # site served from a sub-path (GitHub Pages)
-grt build --skip-extract --data-dir .gt/out --out dist           # render existing snapshots only
-grt serve --dir dist --base /atlas/ --port 4321                  # site + MCP at http://127.0.0.1:4321/atlas/mcp
-grt serve --dir dist --require-auth                              # token in $GROUNDTRUTH_TOKEN: Bearer or browser sign-in
-grt mcp --remote https://atlas.acme.dev --token-env GROUNDTRUTH_TOKEN   # MCP over stdio from a protected site
-grt pr-check --base origin/main --head HEAD --fail-on-breaking   # structural PR report (sticky comment), exit 2 on policy
-grt capture --config groundtruth.config.ts                       # screenshot visual flows with Playwright (optional peer)
+everdoc init --yes --with-pr-check                                    # config + GitHub Pages and PR check workflows
+everdoc resolve --config everdoc.config.ts --print-key          # channels → commits → cache key (refs.lock.json)
+everdoc extract --config everdoc.config.ts --out .everdoc/out         # one snapshot.json per channel (+ compare diffs)
+everdoc extract --local-repo ../app --channel stable                 # read a local clone (never modified)
+everdoc doctor .everdoc/out/stable/snapshot.json                          # validation + coverage report
+everdoc diff .everdoc/out/stable/snapshot.json .everdoc/out/nightly/snapshot.json --repo ../app --markdown diff.md
+everdoc llms --dir .everdoc/out --site-url https://example.com/atlas       # llms.txt, <channel>/llms-full.txt, <channel>/**/*.md
+everdoc mcp --dir .everdoc/out                                            # MCP over stdio (or --remote https://example.com/atlas)
+everdoc build --config everdoc.config.ts --out dist              # extract + diff + llms + (optional) summaries + static site
+everdoc summarize --dry-run                                          # summary slots, cache hits, estimated tokens (no calls)
+everdoc build --config everdoc.config.ts --base /atlas/ --out dist   # site served from a sub-path (GitHub Pages)
+everdoc build --skip-extract --data-dir .everdoc/out --out dist           # render existing snapshots only
+everdoc serve --dir dist --base /atlas/ --port 4321                  # site + MCP at http://127.0.0.1:4321/atlas/mcp
+everdoc serve --dir dist --require-auth                              # token in $EVERDOC_TOKEN: Bearer or browser sign-in
+everdoc mcp --remote https://atlas.acme.dev --token-env EVERDOC_TOKEN   # MCP over stdio from a protected site
+everdoc pr-check --base origin/main --head HEAD --fail-on-breaking   # structural PR report (sticky comment), exit 2 on policy
+everdoc capture --config everdoc.config.ts                       # screenshot visual flows with Playwright (optional peer)
 ```
 
-For every `compare` pair whose channels were extracted, `grt extract` writes `compare/<base>...<head>/diff.json`
+For every `compare` pair whose channels were extracted, `everdoc extract` writes `compare/<base>...<head>/diff.json`
 (`--skip-diff` to opt out). Diffs cite commits from the full `base..head` git range: a commit is linked to an
 entity change when its patch mentions the entity (or a changed field) in the entity's file.
 
@@ -134,8 +216,8 @@ breaking, adding one is notable, and changes in tests, tooling, or schemas alone
 
 ## Static site
 
-`grt build` renders every channel and compare pair into a static site (Astro + React islands). Everything on it
-comes from `groundtruth.json`, `<channel>/snapshot.json`, and `compare/<a>...<b>/diff.json`.
+`everdoc build` renders every channel and compare pair into a static site (Astro + React islands). Everything on it
+comes from `everdoc.json`, `<channel>/snapshot.json`, and `compare/<a>...<b>/diff.json`.
 
 | Route | What it shows |
 | --- | --- |
@@ -150,9 +232,9 @@ comes from `groundtruth.json`, `<channel>/snapshot.json`, and `compare/<a>...<b>
 | `/{channel}/changes`, `/{channel}/about/coverage` | Releases and commits by subsystem; extractor coverage, pairing, and diagnostics |
 | `/compare/<base>...<head>` | Structural diff explorer (severity, kind, subsystem, text), graph and doc drift, release notes |
 
-<kbd>⌘K</kbd> searches the channel; <kbd>c</kbd> switches channel and keeps the page. Every page with a Markdown
-counterpart has a sibling `.md` (`/stable/architecture.md`), and the build copies `llms.txt`, `llms-full.txt`,
-snapshots, and diffs next to the pages.
+<kbd>⌘K</kbd> searches the channel; <kbd>c</kbd> switches channel and keeps the page. Every page has a sibling
+`.md` (`/stable/architecture.md`), and the build copies `llms.txt`, `llms-full.txt`, snapshots, diffs, the
+favicon, your logo, and the social card next to the pages.
 
 **Insights and rules** are computed at extraction, with no model: hotspots and co-change pairs from the last
 2,000 non-merge commits (fix and revert subjects, fixes within 48 hours of an earlier fix, pairs changed together in
@@ -160,18 +242,18 @@ at least 3 commits with ≥ 50% confidence, flagged hidden when no import connec
 violations from the IR, and a 3–5 step reading order from the dependency layers. Rules turn those facts into
 durable constraints ("98.2% of RPCs (270/275) are paired with handlers — do not leave new RPCs unhandled"), each
 with its confidence and citations; `/{channel}/rules.md`, `/{channel}/skill.md`, and `/{channel}/insights.md` are
-the Markdown versions. `computeBlastRadius(snapshot, id)` (from `@groundtruth/ir`) answers what a change to a
+the Markdown versions. `computeBlastRadius(snapshot, id)` (from `@everdoc/ir`) answers what a change to a
 workspace or entity reaches.
 
-**Visual walkthroughs** come from `visualFlows` in the config: either `capture` blocks that `grt capture` replays
+**Visual walkthroughs** come from `visualFlows` in the config: either `capture` blocks that `everdoc capture` replays
 in a browser (it starts `startCommand`, waits for `readyUrl`, runs click/fill/press/wait actions, and saves 2x PNGs
-per theme), or `steps` pointing at screenshots already in the repository. Captures go to `.gt/captures` unless a
-flow sets `capture.dir` (relative to the config): then `grt capture` writes `<dir>/<step>.<theme>.png` there, so
+per theme), or `steps` pointing at screenshots already in the repository. Captures go to `.everdoc/captures` unless a
+flow sets `capture.dir` (relative to the config): then `everdoc capture` writes `<dir>/<step>.<theme>.png` there, so
 you can commit them (recompressed as `.webp` or `.jpg` if you like) and CI builds publish them without a browser.
 A `route` pattern such as `/users/:id` labels a step without opening it; reach that screen with actions.
-`grt extract` copies the images, content-hashed, into `.gt/visuals/<channel>/` and `grt build` publishes them under
+`everdoc extract` copies the images, content-hashed, into `.everdoc/visuals/<channel>/` and `everdoc build` publishes them under
 `assets/visuals/`. Playwright is an optional peer dependency (`npm i -D playwright`); without a downloaded
-browser, `grt capture` uses the system Chrome.
+browser, `everdoc capture` uses the system Chrome.
 
 **Architecture diagrams** are drawn by a deterministic, dependency-free layout engine
 (`packages/site/src/lib/diagram.ts`), not from raw coordinates:
@@ -186,12 +268,13 @@ browser, `grt capture` uses the system Chrome.
 - Hovering a node or edge spotlights its neighborhood and dims the rest; clicking an edge opens what it carries.
 
 `--base /repo-name/` builds for a GitHub Pages project site: every link, asset, data fetch, and `llms.txt` URL
-stays under the base (the e2e suite link-checks a `--base` build). `--site-url` (default `site.baseUrl`) sets
-canonical links and the absolute links in `llms.txt`.
+stays under the base (the e2e suite link-checks a `--base` build). Without `--base`, the path of `site.baseUrl`
+is the base. `--site-url` (default `site.baseUrl`) sets canonical links, `og:image`, and the absolute links in
+`llms.txt`.
 
 ## AI summaries (optional)
 
-`@groundtruth/summarize` writes four kinds of plain-English summaries, never raw code dumps:
+`@everdoc/summarize` writes four kinds of plain-English summaries, never raw code dumps:
 
 | Slot | What | Shown on |
 | --- | --- | --- |
@@ -201,7 +284,7 @@ canonical links and the absolute links in `llms.txt`.
 | `compare` | TL;DR of each channel diff | Top of `/compare/<base>...<head>` |
 
 Each summary is keyed by `hash(normalized IR slice + prompt version + provider:model)` in
-`.gt/cache/summaries.json`, so a slice that did not change costs zero tokens, and the result is written to
+`.everdoc/cache/summaries.json`, so a slice that did not change costs zero tokens, and the result is written to
 `<data-dir>/summaries.json`: an overlay next to the snapshots, which are never modified. The site drops any entry
 whose snapshot or diff hash no longer matches, and labels the rest `AI summary · cached`.
 
@@ -216,24 +299,27 @@ llm: {
 },
 ```
 
-`grt build` summarizes only with `mode: "surgical"` and a key; otherwise it prints why it skipped and the build
-stays fully deterministic. `grt summarize` runs the step on its own (`--dry-run` estimates tokens without calls).
+`everdoc build` summarizes only with `mode: "surgical"` and a key; otherwise it prints why it skipped and the build
+stays fully deterministic. `everdoc summarize` runs the step on its own (`--dry-run` estimates tokens without calls).
 Providers are called with native `fetch` (no SDKs). On T3 Code, a cold run is 84 unique summaries (estimated at
 about 30k tokens with `--dry-run`), and a nightly that touched a few workspaces re-summarizes only those.
 
 ## Deploy
 
-**GitHub Pages, no secrets.** [`t3code-atlas/.github/workflows/docs.yml`](https://github.com/OmarAlex24/t3code-atlas/blob/main/.github/workflows/docs.yml)
+**GitHub Pages, no secrets.** In the repository itself, `everdoc init` writes a workflow that runs the
+[GitHub Action](#github-action) and deploys with `actions/deploy-pages`. For a separate atlas repository that tracks
+someone else's code, [`t3code-atlas/.github/workflows/docs.yml`](https://github.com/OmarAlex24/t3code-atlas/blob/main/.github/workflows/docs.yml)
 is a complete template: a seconds-long `check` job resolves the newest tags with `git ls-remote`, hashes them with
-Groundtruth's `HEAD` and the config, and stops if that key was already deployed; otherwise `build` runs
-`grt build --base /<repo>/`, validates with `grt doctor`, and `deploy` publishes with `actions/deploy-pages`.
+Everdoc's `HEAD` and the config, and stops if that key was already deployed; otherwise `build` runs
+`everdoc build --base /<repo>/`, validates with `everdoc doctor`, and `deploy` publishes with `actions/deploy-pages`.
 It passes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and `GEMINI_API_KEY` from repository secrets when they exist, so
 adding one secret and `llm: { mode: "surgical" }` turns on cached summaries.
 
-**Cloudflare Pages, with live MCP.** The build also writes a self-contained `_worker.js` (no Node built-ins, no
-compatibility flags) and a `_routes.json` that limits it to `/mcp` and `/{channel}/mcp`; every other request is
-served as a static file. `npx wrangler pages deploy dist` and the site answers MCP over Streamable HTTP. Set the
-`GROUNDTRUTH_TOKEN` secret to require a Bearer token on `/mcp` ([private deployments](docs/private-repos.md#cloudflare-pages-with-access-sso)).
+**Cloudflare Pages, with live MCP and content negotiation.** The build also writes a self-contained `_worker.js`
+(no Node built-ins, no compatibility flags) and a `_routes.json` that sends pages and `/mcp` through it while
+scripts, styles, images, Markdown, and data files are served straight from the static asset server.
+`npx wrangler pages deploy dist` and the site answers MCP over Streamable HTTP and `Accept: text/markdown` with
+Markdown. Set the `EVERDOC_TOKEN` secret to require a Bearer token on `/mcp` ([private deployments](docs/private-repos.md#cloudflare-pages-with-access-sso)).
 
 ## Private repositories
 
@@ -245,12 +331,12 @@ Private code gets the same atlas without publishing anything you do not choose t
   the repository the config lives in, read-only.
 - **Privacy:** `privacy: { stripSourceLinks, redactEnvDefaults: "secrets", noindex }` removes links to the git host,
   redacts secret env defaults before anything is written, and keeps search engines out.
-- **Access:** `grt serve --require-auth` (Bearer token or browser sign-in, open `/healthz`), a
-  [Docker image](docker/Dockerfile), and a Cloudflare `_worker.js` that enforces `GROUNDTRUTH_TOKEN` on `/mcp`
+- **Access:** `everdoc serve --require-auth` (Bearer token or browser sign-in, open `/healthz`), a
+  [Docker image](docker/Dockerfile), and a Cloudflare `_worker.js` that enforces `EVERDOC_TOKEN` on `/mcp`
   (or everywhere), alongside Cloudflare Access SSO ([workflow template](templates/private-docs-cloudflare.yml)).
-- **PR diff gate:** `grt pr-check` posts one sticky comment per PR with breaking changes (field-level), notable API
+- **PR diff gate:** `everdoc pr-check` posts one sticky comment per PR with breaking changes (field-level), notable API
   changes, new layer violations, and docs drift, and exits `2` when a `--fail-on-*` policy trips
-  ([workflow template](templates/pr-check.yml)).
+  (`everdoc init --with-pr-check` writes the [workflow](packages/cli/templates/everdoc-pr-check.yml)).
 
 ## MCP
 
@@ -259,20 +345,20 @@ Tools: `search`, `get_entity`, `list_entities`, `find_usages`, `get_flow`, `diff
 `cursor-mdc`), and `get_impact` (blast radius); resources: `docs://{channel}/{path}` for every Markdown page.
 
 ```sh
-grt mcp --remote https://omaralex24.github.io/t3code-atlas   # stdio, backed by any deployed Groundtruth site
-grt mcp --dir .gt/out                                        # stdio, backed by local snapshots
+everdoc mcp --remote https://omaralex24.github.io/t3code-atlas   # stdio, backed by any deployed Everdoc site
+everdoc mcp --dir .everdoc/out                                        # stdio, backed by local snapshots
 ```
 
 ```jsonc
 // Claude Code / any MCP client
-{ "mcpServers": { "t3code": { "command": "grt", "args": ["mcp", "--remote", "https://omaralex24.github.io/t3code-atlas"] } } }
+{ "mcpServers": { "t3code": { "command": "everdoc", "args": ["mcp", "--remote", "https://omaralex24.github.io/t3code-atlas"] } } }
 ```
 
-`grt serve` mounts the Streamable HTTP endpoint locally. To serve MCP from your own Worker or Pages Function:
+`everdoc serve` mounts the Streamable HTTP endpoint locally. To serve MCP from your own Worker or Pages Function:
 
 ```ts
 // Cloudflare Pages Function at functions/[[path]].ts: serves /mcp and /{channel}/mcp
-import { createMcpFetchHandler, createRemoteDataSource } from "@groundtruth/mcp";
+import { createMcpFetchHandler, createRemoteDataSource } from "@everdoc/mcp";
 
 const handler = createMcpFetchHandler(createRemoteDataSource("https://example.com/atlas"));
 export const onRequest = ({ request }: { request: Request }) => handler(request);
@@ -300,13 +386,13 @@ JS/TS modules (Cargo's `target/` and Rust/Swift tests are skipped).
   their callers, and TS `fetch`/axios calls are paired with Rust routes, so the system map draws
   TypeScript → WASM, Swift → Rust, and web → server edges.
 
-The Rust packs (`@groundtruth/extractors-rust`) read code with a small built-in parser: no native or
+The Rust packs (`@everdoc/extractors-rust`) read code with a small built-in parser: no native or
 WebAssembly dependencies.
 
 ## Writing an extractor
 
 ```ts
-import { defineExtractor } from "@groundtruth/sdk";
+import { defineExtractor } from "@everdoc/sdk";
 
 export default defineExtractor({
   name: "electron-ipc",
@@ -329,7 +415,7 @@ export default defineExtractor({
 Extractors emit **facts**; a `link` phase turns facts into IR entities, nodes, edges, and flows. Fixture tests assert determinism:
 
 ```ts
-import { assertSnapshotDeterministic } from "@groundtruth/sdk";
+import { assertSnapshotDeterministic } from "@everdoc/sdk";
 
 await assertSnapshotDeterministic(() => analyze("fixtures/electron-app"));
 ```
@@ -338,17 +424,17 @@ await assertSnapshotDeterministic(() => analyze("fixtures/electron-app"));
 
 | Package | Purpose |
 | --- | --- |
-| [`@groundtruth/ir`](packages/ir) | Canonical IR types (`schemaVersion: 1`), `canonicalStringify`, SHA-256 content/shape hashing, `normalizeTypeShape`, stable ID builders, permalinks, and a strict runtime `validateSnapshot`. |
-| [`@groundtruth/sdk`](packages/sdk) | `defineConfig` + `resolveConfig`, the extractor plugin API (`defineExtractor`, `Sink`, phase contexts), an in-memory `FactStore`, and fixture-test helpers (`assertSnapshotDeterministic`). |
-| [`@groundtruth/engine`](packages/engine) | Deterministic pipeline: channel resolution (`refs.lock.json`), read-only materialization (blobless mirror, one batched blob fetch), git-blob-keyed fact cache, oxc parsing, cross-module constant evaluation, sink matching with wrapper following, contract ↔ handler ↔ caller pairing, workspace roles/runtimes, package families, curated graph views, flows, docs drift, and history. |
-| [`@groundtruth/extractors-js`](packages/extractors-js) | Generic JS/TS packs: workspaces, CLI (`@effect/cli`, commander, yargs, citty), env, RPC (`@effect/rpc`, method registries, tRPC), HTTP (Effect platform, express, hono, fastify, elysia), Electron IPC, MCP (Effect AI, MCP SDK), schemas (Effect Schema, zod, TS unions), file-based routes, events, and spawned processes. |
-| [`@groundtruth/extractors-rust`](packages/extractors-rust) | Generic Rust/Cargo packs and polyglot glue: Cargo and Swift/Xcode workspace discovery, crate import edges, clap CLIs, axum/actix-web/rocket routes, serde schemas and tagged wire protocols, env vars, MCP tools, process spawns, and wasm-bindgen/uniffi/C ABI bridges with TS and Swift callers. |
-| [`@groundtruth/diff`](packages/diff) | `diffSnapshots(base, head)` → `SnapshotDiff`: ID/rename/move matching, ref-resolving field-level shape diffs, contravariant-input / covariant-output breaking rules, graph + layer-violation and docs-drift diffs, commit/PR evidence, subsystem release notes. |
-| [`@groundtruth/llms`](packages/llms) | Deterministic `llms.txt`, `llms-full.txt`, the Markdown mirror of the site, and the `groundtruth.json` manifest. Depends only on the IR and owns the page plan the site follows. |
-| [`@groundtruth/mcp`](packages/mcp) | MCP server (official SDK) over stdio or stateless Streamable HTTP (`Request → Response`), backed by a directory or a deployed site. |
-| [`@groundtruth/site`](packages/site) | Static Astro site with React islands: semantic architecture diagrams (swimlanes or layers, bundled edges, protocol pills, hover spotlight, edge inspector, delta overlay on `@xyflow/react`), SVG sequence diagrams, grouped reference pages with type-shape trees, guides with drift banners, the diff explorer, `⌘K`, `.md` siblings, optional AI summary callouts, and the Cloudflare `_worker.js`. |
-| [`@groundtruth/summarize`](packages/summarize) | Optional summaries overlay: overview, workspace/family, key-flow, and compare TL;DR prose from normalized IR slices; content-hash cache; Anthropic, OpenAI (or compatible), and Gemini over `fetch`; per-run token budget. |
-| [`groundtruth`](packages/cli) (`grt`) | `grt resolve`, `extract`, `diff`, `llms`, `mcp`, `build`, `summarize`, `serve`, `doctor`. |
+| [`@everdoc/ir`](packages/ir) | Canonical IR types (`schemaVersion: 1`), `canonicalStringify`, SHA-256 content/shape hashing, `normalizeTypeShape`, stable ID builders, permalinks, and a strict runtime `validateSnapshot`. |
+| [`@everdoc/sdk`](packages/sdk) | `defineConfig` + `resolveConfig`, the extractor plugin API (`defineExtractor`, `Sink`, phase contexts), an in-memory `FactStore`, and fixture-test helpers (`assertSnapshotDeterministic`). |
+| [`@everdoc/engine`](packages/engine) | Deterministic pipeline: channel resolution (`refs.lock.json`), read-only materialization (blobless mirror, one batched blob fetch), git-blob-keyed fact cache, oxc parsing, cross-module constant evaluation, sink matching with wrapper following, contract ↔ handler ↔ caller pairing, workspace roles/runtimes, package families, curated graph views, flows, docs drift, and history. |
+| [`@everdoc/extractors-js`](packages/extractors-js) | Generic JS/TS packs: workspaces, CLI (`@effect/cli`, commander, yargs, citty), env, RPC (`@effect/rpc`, method registries, tRPC), HTTP (Effect platform, express, hono, fastify, elysia), Electron IPC, MCP (Effect AI, MCP SDK), schemas (Effect Schema, zod, TS unions), file-based routes, events, and spawned processes. |
+| [`@everdoc/extractors-rust`](packages/extractors-rust) | Generic Rust/Cargo packs and polyglot glue: Cargo and Swift/Xcode workspace discovery, crate import edges, clap CLIs, axum/actix-web/rocket routes, serde schemas and tagged wire protocols, env vars, MCP tools, process spawns, and wasm-bindgen/uniffi/C ABI bridges with TS and Swift callers. |
+| [`@everdoc/diff`](packages/diff) | `diffSnapshots(base, head)` → `SnapshotDiff`: ID/rename/move matching, ref-resolving field-level shape diffs, contravariant-input / covariant-output breaking rules, graph + layer-violation and docs-drift diffs, commit/PR evidence, subsystem release notes. |
+| [`@everdoc/llms`](packages/llms) | Deterministic `llms.txt`, `llms-full.txt`, the Markdown mirror of the site, and the `everdoc.json` manifest. Depends only on the IR and owns the page plan the site follows. |
+| [`@everdoc/mcp`](packages/mcp) | MCP server (official SDK) over stdio or stateless Streamable HTTP (`Request → Response`), backed by a directory or a deployed site. |
+| [`@everdoc/site`](packages/site) | Static Astro site with React islands: semantic architecture diagrams (swimlanes or layers, bundled edges, protocol pills, hover spotlight, edge inspector, delta overlay on `@xyflow/react`), SVG sequence diagrams, grouped reference pages with type-shape trees, guides with drift banners, the diff explorer, `⌘K`, `.md` siblings and content negotiation, social cards, optional AI summary callouts, and the Cloudflare `_worker.js`. |
+| [`@everdoc/summarize`](packages/summarize) | Optional summaries overlay: overview, workspace/family, key-flow, and compare TL;DR prose from normalized IR slices; content-hash cache; Anthropic, OpenAI (or compatible), and Gemini over `fetch`; per-run token budget. |
+| [`everdoc`](packages/cli) (bin `everdoc`) | `everdoc init`, `resolve`, `extract`, `diff`, `llms`, `mcp`, `build`, `summarize`, `serve`, `capture`, `pr-check`, `doctor`. |
 
 ## Development
 
@@ -360,7 +446,7 @@ pnpm test        # Vitest (resolves workspace packages to src/, no build needed)
 pnpm clean
 ```
 
-CI runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, and `pnpm test` on every push to `main` and every pull request.
+CI runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm test`, and an `npm pack --dry-run` of every package on every push to `main` and every pull request. Every push to `main` also rebuilds and redeploys the [Everdoc Atlas](https://omaralex24.github.io/everdoc/).
 
 ## License
 

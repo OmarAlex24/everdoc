@@ -9,7 +9,7 @@ import {
   type Id,
   type Insights,
   type Snapshot,
-} from "@groundtruth/ir";
+} from "@everdoc/ir";
 import { parseConventional, type ChangeRecord } from "./history.js";
 
 /** Non-merge commits analyzed for hotspots and co-change pairs, newest first from the snapshot commit. */

@@ -1,17 +1,30 @@
 {
-  "name": "@groundtruth/mcp",
+  "name": "@everdoc/mcp",
   "version": "0.1.0",
-  "description": "Channel-aware Model Context Protocol server over Groundtruth snapshots and diffs (stdio and stateless Streamable HTTP)",
+  "description": "Channel-aware Model Context Protocol server over Everdoc snapshots and diffs (stdio and stateless Streamable HTTP)",
   "license": "MIT",
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OmarAlex24/groundtruth.git",
+    "url": "git+https://github.com/OmarAlex24/everdoc.git",
     "directory": "packages/mcp"
   },
+  "homepage": "https://github.com/OmarAlex24/everdoc/tree/main/packages/mcp#readme",
+  "bugs": {
+    "url": "https://github.com/OmarAlex24/everdoc/issues"
+  },
+  "keywords": [
+    "everdoc",
+    "architecture",
+    "documentation",
+    "static-analysis",
+    "llms-txt",
+    "mcp",
+    "model-context-protocol"
+  ],
   "exports": {
     ".": {
-      "@groundtruth/source": "./src/index.ts",
+      "@everdoc/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
@@ -26,6 +39,9 @@
   "engines": {
     "node": ">=22"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
@@ -33,9 +49,9 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@groundtruth/diff": "workspace:^",
-    "@groundtruth/ir": "workspace:^",
-    "@groundtruth/llms": "workspace:^",
+    "@everdoc/diff": "workspace:^",
+    "@everdoc/ir": "workspace:^",
+    "@everdoc/llms": "workspace:^",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^4.6.7"
   }

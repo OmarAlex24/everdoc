@@ -28,7 +28,7 @@ export interface CompareSummary extends SummaryText {
 }
 
 /**
- * `summaries.json`: optional prose layered over snapshots and diffs by `@groundtruth/summarize`.
+ * `summaries.json`: optional prose layered over snapshots and diffs by `@everdoc/summarize`.
  * Snapshots never contain model output; renderers drop entries whose hashes no longer match.
  */
 export interface SummariesOverlay {

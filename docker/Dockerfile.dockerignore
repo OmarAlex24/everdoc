@@ -9,8 +9,8 @@
 **/*.log
 .git
 .github
-.gt
-.groundtruth
+.everdoc
+.everdoc
 **/.env
 **/.env.*
 !**/.env.example

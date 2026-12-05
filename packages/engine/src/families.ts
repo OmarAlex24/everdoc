@@ -1,4 +1,4 @@
-import type { Id, Workspace } from "@groundtruth/ir";
+import type { Id, Workspace } from "@everdoc/ir";
 
 export interface Family {
   /** Shared name stem, e.g. `provider` for `provider-*`. */

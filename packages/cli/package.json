@@ -1,21 +1,35 @@
 {
-  "name": "groundtruth",
+  "name": "everdoc",
   "version": "0.1.0",
-  "description": "Groundtruth CLI (grt): extract deterministic architecture snapshots, diff channels, export llms.txt/Markdown, build the static site, and serve it with MCP",
+  "description": "Everdoc CLI: onboard a repository in a minute (everdoc init), extract deterministic architecture snapshots, diff channels, export llms.txt/Markdown, build the static site, and serve it with MCP",
   "license": "MIT",
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OmarAlex24/groundtruth.git",
+    "url": "git+https://github.com/OmarAlex24/everdoc.git",
     "directory": "packages/cli"
   },
+  "homepage": "https://github.com/OmarAlex24/everdoc/tree/main/packages/cli#readme",
+  "bugs": {
+    "url": "https://github.com/OmarAlex24/everdoc/issues"
+  },
+  "keywords": [
+    "everdoc",
+    "architecture",
+    "documentation",
+    "static-analysis",
+    "llms-txt",
+    "mcp",
+    "cli",
+    "atlas",
+    "github-pages"
+  ],
   "bin": {
-    "groundtruth": "./bin/grt.js",
-    "grt": "./bin/grt.js"
+    "everdoc": "./bin/everdoc.js"
   },
   "exports": {
     ".": {
-      "@groundtruth/source": "./src/index.ts",
+      "@everdoc/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
@@ -26,10 +40,14 @@
   "files": [
     "bin",
     "dist",
-    "src"
+    "src",
+    "templates"
   ],
   "engines": {
     "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -38,16 +56,16 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@groundtruth/diff": "workspace:^",
-    "@groundtruth/engine": "workspace:^",
-    "@groundtruth/extractors-js": "workspace:^",
-    "@groundtruth/extractors-rust": "workspace:^",
-    "@groundtruth/ir": "workspace:^",
-    "@groundtruth/llms": "workspace:^",
-    "@groundtruth/mcp": "workspace:^",
-    "@groundtruth/sdk": "workspace:^",
-    "@groundtruth/site": "workspace:^",
-    "@groundtruth/summarize": "workspace:^"
+    "@everdoc/diff": "workspace:^",
+    "@everdoc/engine": "workspace:^",
+    "@everdoc/extractors-js": "workspace:^",
+    "@everdoc/extractors-rust": "workspace:^",
+    "@everdoc/ir": "workspace:^",
+    "@everdoc/llms": "workspace:^",
+    "@everdoc/mcp": "workspace:^",
+    "@everdoc/sdk": "workspace:^",
+    "@everdoc/site": "workspace:^",
+    "@everdoc/summarize": "workspace:^"
   },
   "peerDependencies": {
     "playwright": ">=1.40.0"

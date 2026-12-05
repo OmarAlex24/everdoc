@@ -33,9 +33,9 @@ const capture = () => {
 };
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), "grt-prcheck-"));
+  root = mkdtempSync(join(tmpdir(), "everdoc-prcheck-"));
   repo = join(root, "repo");
-  work = join(root, ".gt");
+  work = join(root, ".everdoc");
   cpSync(FIXTURE_DIR, repo, { recursive: true });
   writeFileSync(join(repo, "packages/contracts/src/rpc.ts"), RPC_BASE);
   git("init", "-q", "-b", "main");
@@ -63,15 +63,15 @@ afterAll(() => {
   if (root) rmSync(root, { recursive: true, force: true });
 });
 
-describe("grt pr-check on a feature branch", () => {
+describe("everdoc pr-check on a feature branch", () => {
   it("exits 2 with --fail-on-breaking and writes the sticky PR comment", async () => {
     const out = join(root, "pr-check.md");
     const run = capture();
-    const code = await main(["pr-check", "--local-repo", repo, "--config", join(repo, "groundtruth.config.ts"), "--work-dir", work, "--fail-on-breaking", "--out", out], run.io);
+    const code = await main(["pr-check", "--local-repo", repo, "--config", join(repo, "everdoc.config.ts"), "--work-dir", work, "--fail-on-breaking", "--out", out], run.io);
     expect(code, run.text()).toBe(2);
-    expect(run.text()).toContain("grt pr-check: --fail-on-breaking: 1 found");
+    expect(run.text()).toContain("everdoc pr-check: --fail-on-breaking: 1 found");
     sample = readFileSync(out, "utf8");
-    expect(sample.startsWith(`${PR_CHECK_MARKER}\n## ❌ Groundtruth PR check: 1 policy gate failed`)).toBe(true);
+    expect(sample.startsWith(`${PR_CHECK_MARKER}\n## ❌ Everdoc PR check: 1 policy gate failed`)).toBe(true);
     expect(sample).toContain("| Breaking | Notable | Patch | Layer Violations | Broken / Stale Docs | Graph Delta |");
     // Breaking change with its field-level diff and a permalink at the head commit.
     expect(sample).toContain("### Breaking changes (1)");
@@ -93,11 +93,11 @@ describe("grt pr-check on a feature branch", () => {
 
   it("exits 0 without --fail-on-* gates (report only) and defaults the base to main", async () => {
     const run = capture();
-    const code = await main(["pr-check", "--local-repo", repo, "--config", join(repo, "groundtruth.config.ts"), "--work-dir", work, "--quiet"], run.io);
+    const code = await main(["pr-check", "--local-repo", repo, "--config", join(repo, "everdoc.config.ts"), "--work-dir", work, "--quiet"], run.io);
     expect(code).toBe(0);
     const report = run.text();
     expect(report.startsWith(PR_CHECK_MARKER)).toBe(true);
-    expect(report).toContain("## ⚠️ Groundtruth PR check: passed with findings");
+    expect(report).toContain("## ⚠️ Everdoc PR check: passed with findings");
     expect(report).toContain("`main` (");
     expect(report).toContain("**Policy:** report only");
   }, 120_000);
@@ -105,7 +105,7 @@ describe("grt pr-check on a feature branch", () => {
   it("trips the layer-violation and broken-docs gates and emits JSON", async () => {
     const out = join(root, "pr-check.json");
     const run = capture();
-    const code = await main(["pr-check", "--local-repo", repo, "--config", join(repo, "groundtruth.config.ts"), "--work-dir", work, "--base", "main", "--head", "HEAD", "--format", "json", "--out", out, "--fail-on-layer-violation", "--fail-on-broken-docs", "--quiet"], run.io);
+    const code = await main(["pr-check", "--local-repo", repo, "--config", join(repo, "everdoc.config.ts"), "--work-dir", work, "--base", "main", "--head", "HEAD", "--format", "json", "--out", out, "--fail-on-layer-violation", "--fail-on-broken-docs", "--quiet"], run.io);
     expect(code).toBe(2);
     const report = JSON.parse(readFileSync(out, "utf8")) as { status: string; gates: Array<{ name: string; tripped: boolean; count: number }>; summary: Record<string, number> };
     expect(report.status).toBe("fail");
@@ -119,14 +119,14 @@ describe("grt pr-check on a feature branch", () => {
 
   it("reuses the git-blob fact cache across runs and exits 0 when nothing changed", async () => {
     const lines: string[] = [];
-    const result = await runPrCheck({ localRepo: repo, configPath: join(repo, "groundtruth.config.ts"), base: "HEAD", head: "HEAD", workDir: work, log: (line) => lines.push(line) });
+    const result = await runPrCheck({ localRepo: repo, configPath: join(repo, "everdoc.config.ts"), base: "HEAD", head: "HEAD", workDir: work, log: (line) => lines.push(line) });
     expect(lines.join("\n")).toMatch(/\(\d+ cached, 0 parsed\)/);
     expect(result.diff.identical).toBe(true);
-    expect(renderPrCheckMarkdown(result)).toContain("## ✅ Groundtruth PR check: no architectural risk found");
+    expect(renderPrCheckMarkdown(result)).toContain("## ✅ Everdoc PR check: no architectural risk found");
   }, 120_000);
 
   it("keeps huge reports under GitHub's comment limit with '… and N more'", async () => {
-    const result = (await runPrCheck({ localRepo: repo, configPath: join(repo, "groundtruth.config.ts"), base: "main", workDir: work })) as PrCheckResult;
+    const result = (await runPrCheck({ localRepo: repo, configPath: join(repo, "everdoc.config.ts"), base: "main", workDir: work })) as PrCheckResult;
     const notable = result.diff.entities.find((change) => !change.breaking && change.severity === "notable");
     expect(notable).toBeDefined();
     const huge: PrCheckResult = { ...result, diff: { ...result.diff, entities: [...result.diff.entities, ...Array.from({ length: 5000 }, (_, index) => ({ ...(notable as NonNullable<typeof notable>), id: `env-var:GENERATED_${index}`, name: `GENERATED_VARIABLE_WITH_A_LONG_NAME_${index}` }))] } };

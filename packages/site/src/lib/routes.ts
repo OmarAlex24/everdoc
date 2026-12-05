@@ -1,4 +1,4 @@
-import { REF_ENTITY_KINDS, type RefEntityKind } from "@groundtruth/ir";
+import { REF_ENTITY_KINDS, type RefEntityKind } from "@everdoc/ir";
 import { channelContext, comparePair, type ChannelContext } from "./context.js";
 import type { SiteData } from "./data.js";
 
@@ -81,9 +81,9 @@ export function channelRoutes(ctx: ChannelContext): SiteRoute[] {
   add("insights", "insights");
   add("rules", "rules");
   // The index always exists (an empty state explains how to add walkthroughs); the sidebar lists it only when there are some.
-  routes.push({ path: `${channel}/walkthroughs`, kind: "walkthroughs", channel });
-  for (const flow of snapshot.visualFlows ?? []) routes.push({ path: `${channel}/walkthroughs/${flow.id}`, kind: "walkthrough", channel, param: flow.id });
-  routes.push({ path: `${channel}/reference`, kind: "reference", channel });
+  add("walkthroughs", "walkthroughs");
+  for (const flow of snapshot.visualFlows ?? []) add(`walkthroughs/${flow.id}`, "walkthrough", flow.id);
+  add("reference", "reference");
   for (const section of REFERENCE_SECTIONS) {
     const total = section.kinds.reduce((sum, kind) => sum + (counts.get(kind) ?? 0), 0);
     if (section.optional && total === 0) continue;
@@ -92,7 +92,8 @@ export function channelRoutes(ctx: ChannelContext): SiteRoute[] {
   for (const key of plan.rpcNamespaces.keys()) add(`reference/rpc/${key}`, "rpc-namespace", key);
   for (const key of plan.httpGroups.keys()) add(`reference/http/${key}`, "http-group", key);
   for (const key of plan.schemaModules.keys()) add(`reference/schemas/${key}`, "schema-group", key);
-  routes.push({ path: `${channel}/guides`, kind: "guides", channel });
+  // The guides index Markdown lists the channel's docs (rendered by the site, which owns the doc slugs).
+  add("guides", "guides", undefined, "guides.md");
   for (const name of [...ctx.docSlugs.values()].sort()) add(`guides/${name}`, "guide", name, `guides/${name}.md`);
   add("changes", "changes");
   add("about/coverage", "coverage");
@@ -124,7 +125,7 @@ export function planSite(data: SiteData, base = "/"): SitePlan {
 
 function computePlan(data: SiteData, base: string): SitePlan {
   const routes: SiteRoute[] = [];
-  const dataFiles = ["groundtruth.json", "llms.txt"];
+  const dataFiles = ["everdoc.json", "llms.txt"];
   const jsonFiles: string[] = [];
   const assetFiles: string[] = [];
   const first = data.channels[0];

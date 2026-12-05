@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { canonicalStringify, SUMMARIES_FILE, type ChannelSummaries, type Snapshot, type SnapshotDiff, type SummariesOverlay } from "@groundtruth/ir";
-import type { LlmConfig } from "@groundtruth/sdk";
+import { canonicalStringify, SUMMARIES_FILE, type ChannelSummaries, type Snapshot, type SnapshotDiff, type SummariesOverlay } from "@everdoc/ir";
+import type { LlmConfig } from "@everdoc/sdk";
 import { complete, ProviderError, type ResolvedLlm } from "./providers.js";
 import { channelJobs, compareJob, INSTRUCTIONS, PROMPT_VERSION, SYSTEM_PROMPT, type SummaryJob } from "./slices.js";
 
@@ -17,9 +17,9 @@ interface CacheFile {
 }
 
 export interface SummarizeOptions {
-  /** Output directory of `grt extract` (`<channel>/snapshot.json`, `compare/<pair>/diff.json`). */
+  /** Output directory of `everdoc extract` (`<channel>/snapshot.json`, `compare/<pair>/diff.json`). */
   dataDir: string;
-  /** Content-hash cache, e.g. `.gt/cache/summaries.json`. */
+  /** Content-hash cache, e.g. `.everdoc/cache/summaries.json`. */
   cacheFile: string;
   llm: ResolvedLlm;
   /** `llm.budget` of the config. */

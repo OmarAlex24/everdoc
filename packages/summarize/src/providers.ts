@@ -2,7 +2,7 @@
  * Provider-agnostic chat completion over native `fetch` (no SDKs): Anthropic Messages, OpenAI
  * (or any OpenAI-compatible) Chat Completions, and Gemini `generateContent`.
  */
-import type { LlmConfig, LlmProvider } from "@groundtruth/sdk";
+import type { LlmConfig, LlmProvider } from "@everdoc/sdk";
 
 export const DEFAULT_MODELS: Record<LlmProvider, string> = {
   anthropic: "claude-haiku-5-5",

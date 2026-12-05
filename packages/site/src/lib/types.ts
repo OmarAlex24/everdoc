@@ -2,7 +2,7 @@
  * Serializable view models passed from Astro pages to React islands. Everything here is
  * plain JSON: islands never see the raw snapshot.
  */
-import type { TypeShape } from "@groundtruth/ir";
+import type { TypeShape } from "@everdoc/ir";
 import type { DiffMark, Protocol } from "./protocol.js";
 
 export interface LinkRef {

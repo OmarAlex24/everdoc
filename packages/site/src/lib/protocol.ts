@@ -1,4 +1,4 @@
-import type { EdgeKind, RefEntityKind } from "@groundtruth/ir";
+import type { EdgeKind, RefEntityKind } from "@everdoc/ir";
 
 /** The semantic protocol palette shared by maps, flow lifelines, reference badges, and filters. */
 export const PROTOCOLS = ["rpc", "http", "ipc", "mcp", "cli", "event", "spawn", "route", "import"] as const;

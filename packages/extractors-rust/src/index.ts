@@ -1,11 +1,11 @@
 /**
- * @groundtruth/extractors-rust — generic extractor packs for Rust/Cargo repositories and the
+ * @everdoc/extractors-rust — generic extractor packs for Rust/Cargo repositories and the
  * polyglot glue around them: Cargo and Swift/Xcode workspace discovery, clap CLIs, axum /
  * actix-web / rocket HTTP routes, serde schemas and wire protocols, env vars, MCP tools,
  * process spawns, and wasm-bindgen / uniffi / C ABI bridges to TypeScript and Swift.
  * Everything is read with a small built-in Rust parser: no native or WebAssembly dependencies.
  */
-import type { Extractor } from "@groundtruth/sdk";
+import type { Extractor } from "@everdoc/sdk";
 import { cargoWorkspacesExtractor } from "./cargo.js";
 import { rustCliExtractor } from "./cli.js";
 import { rustEnvExtractor } from "./env.js";

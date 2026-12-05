@@ -1,5 +1,5 @@
 {
-  "name": "groundtruth",
+  "name": "everdoc-monorepo",
   "private": true,
   "description": "Zero-LLM auto-regenerating architecture maps, flows, references, and channel diffs from code",
   "license": "MIT",
@@ -12,7 +12,8 @@
     "build": "pnpm -r --workspace-concurrency=1 run build",
     "typecheck": "pnpm -r run typecheck && tsc -p tsconfig.json",
     "test": "vitest run",
-    "clean": "pnpm -r run clean"
+    "clean": "pnpm -r run clean",
+    "pack:check": "node scripts/check-pack.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

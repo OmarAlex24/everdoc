@@ -47,7 +47,7 @@ export type Attributes = Record<string, string | number | boolean>;
 export interface RefEntityBase<K extends RefEntityKind> {
   id: Id;
   kind: K;
-  /** Display name, e.g. `grt build`, `DATABASE_URL`, `GET /api/users/:id`. */
+  /** Display name, e.g. `everdoc build`, `DATABASE_URL`, `GET /api/users/:id`. */
   name: string;
   /** Primary definition site. */
   source: SourceRef;
@@ -62,7 +62,7 @@ export interface RefEntityBase<K extends RefEntityKind> {
 }
 
 export interface CliCommandEntity extends RefEntityBase<"cli-command"> {
-  /** Full command path, e.g. `["grt", "build"]`. */
+  /** Full command path, e.g. `["everdoc", "build"]`. */
   command: string[];
   flags: CliFlag[];
   args: Field[];

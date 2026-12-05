@@ -1,5 +1,5 @@
-import { computeShapeHash, makeEntityId, type Id, type SchemaEntity, type TypeShape } from "@groundtruth/ir";
-import { defineExtractor, type ReadonlyFactStore } from "@groundtruth/sdk";
+import { computeShapeHash, makeEntityId, type Id, type SchemaEntity, type TypeShape } from "@everdoc/ir";
+import { defineExtractor, type ReadonlyFactStore } from "@everdoc/sdk";
 import { derives, parseRust } from "./parse.js";
 import { RUST_FILES } from "./program.js";
 import { rustIndex } from "./resolve.js";

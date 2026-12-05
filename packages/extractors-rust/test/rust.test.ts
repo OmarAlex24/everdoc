@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defaultExclusion, detectFamilies, languageOfPath, mergeWorkspaces } from "@groundtruth/engine";
-import { makeEntityId, type RefEntity, type Workspace } from "@groundtruth/ir";
-import { createMemoryFactStore, resolveConfig, type EntityLink, type Extractor, type Fact, type FileImportInput } from "@groundtruth/sdk";
+import { defaultExclusion, detectFamilies, languageOfPath, mergeWorkspaces } from "@everdoc/engine";
+import { makeEntityId, type RefEntity, type Workspace } from "@everdoc/ir";
+import { createMemoryFactStore, resolveConfig, type EntityLink, type Extractor, type Fact, type FileImportInput } from "@everdoc/sdk";
 import picomatch from "picomatch";
 import { describe, expect, it } from "vitest";
 import { classifyCrate, lex, parseCargoManifest, parseRust, rustExtractors, rustIndex } from "../src/index.js";

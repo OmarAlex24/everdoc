@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { extname, isAbsolute, join, resolve } from "node:path";
-import { hashContent, VISUAL_THEMES, type Diagnostic, type Id, type RefEntity, type VisualFlow, type VisualFlowStep, type VisualImage, type VisualTheme } from "@groundtruth/ir";
-import type { VisualFlowConfig } from "@groundtruth/sdk";
+import { hashContent, VISUAL_THEMES, type Diagnostic, type Id, type RefEntity, type VisualFlow, type VisualFlowStep, type VisualImage, type VisualTheme } from "@everdoc/ir";
+import type { VisualFlowConfig } from "@everdoc/sdk";
 import { git, readBlobs } from "./git.js";
 
-/** `<workDir>/captures/manifest.json`: screenshots written by `grt capture`. */
+/** `<workDir>/captures/manifest.json`: screenshots written by `everdoc capture`. */
 export const CAPTURE_MANIFEST = "manifest.json";
 /** Captures recorded without `--channel` apply to every channel that has none of its own. */
 export const ANY_CHANNEL = "*";
@@ -46,7 +46,7 @@ const MIME_EXT: Record<string, string> = { ".png": "png", ".webp": "webp", ".jpg
  * Copies every configured screenshot into `<workDir>/visuals/<channel>/<flowId>/` under a
  * content-hashed name and returns the snapshot's `visualFlows`. Static images are read from the
  * channel's commit when committed to the repository (so each channel shows its own screens), else
- * from `configDir`; captured flows read `grt capture`'s manifest. Missing images and unknown linked
+ * from `configDir`; captured flows read `everdoc capture`'s manifest. Missing images and unknown linked
  * entities become diagnostics, never failures.
  */
 export async function ingestVisualFlows(options: IngestVisualsOptions): Promise<VisualFlow[]> {
@@ -75,7 +75,7 @@ export async function ingestVisualFlows(options: IngestVisualsOptions): Promise<
     const steps: VisualFlowStep[] = [];
     const captured = flow.capture ? (flow.capture.dir !== undefined ? capturedInDir(resolve(options.configDir, flow.capture.dir), options.channel, flow.capture.steps) : manifestCaptures(manifest, flow.id, options.channel, options.workDir)) : undefined;
     if (flow.capture && !captured) {
-      options.report({ code: "visual/not-captured", severity: "info", message: `Visual flow "${flow.id}" has no screenshots yet; run \`grt capture\`` });
+      options.report({ code: "visual/not-captured", severity: "info", message: `Visual flow "${flow.id}" has no screenshots yet; run \`everdoc capture\`` });
       continue;
     }
     const configured = flow.capture
@@ -119,7 +119,7 @@ export async function ingestVisualFlows(options: IngestVisualsOptions): Promise<
 
 type CapturedSteps = Record<string, Partial<Record<VisualTheme, string>>>;
 
-/** Absolute paths of a flow's screenshots recorded in `grt capture`'s manifest (this channel's, else the shared ones). */
+/** Absolute paths of a flow's screenshots recorded in `everdoc capture`'s manifest (this channel's, else the shared ones). */
 function manifestCaptures(manifest: CaptureManifest, flowId: string, channel: string, workDir: string): CapturedSteps | undefined {
   const steps = manifest.flows[flowId]?.[channel] ?? manifest.flows[flowId]?.[ANY_CHANNEL];
   if (!steps) return undefined;

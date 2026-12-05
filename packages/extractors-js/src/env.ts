@@ -1,5 +1,5 @@
-import { makeEntityId, type EnvVarEntity, type Id, type SourceRef, type TypeShape } from "@groundtruth/ir";
-import { defineExtractor, looksSecret, staticString, unwrapPipe, type StaticValue } from "@groundtruth/sdk";
+import { makeEntityId, type EnvVarEntity, type Id, type SourceRef, type TypeShape } from "@everdoc/ir";
+import { defineExtractor, looksSecret, staticString, unwrapPipe, type StaticValue } from "@everdoc/sdk";
 import { callAt, EFFECT_MODULES, namespaceCall, sinkData, text } from "./util.js";
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;

@@ -30,7 +30,7 @@ export interface GraphNode {
   kind: GraphNodeKind;
   label: string;
   workspace?: Id;
-  /** Configured group (see `groups` in the Groundtruth config). */
+  /** Configured group (see `groups` in the Everdoc config). */
   group?: string;
   runtime?: Runtime;
   role?: Role;

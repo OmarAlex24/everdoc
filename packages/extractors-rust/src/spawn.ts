@@ -1,5 +1,5 @@
-import { makeEntityId, type ExternalProcessEntity, type SourceRef } from "@groundtruth/ir";
-import { defineExtractor } from "@groundtruth/sdk";
+import { makeEntityId, type ExternalProcessEntity, type SourceRef } from "@everdoc/ir";
+import { defineExtractor } from "@everdoc/sdk";
 import type { Token } from "./lexer.js";
 import { inSkipped, parseRust, readPath, splitTopLevel, stringLiteral, strExpr, type RustFile, type StrExpr } from "./parse.js";
 import { RUST_FILES } from "./program.js";

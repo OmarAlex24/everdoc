@@ -1,18 +1,32 @@
 {
-  "name": "@groundtruth/sdk",
+  "name": "@everdoc/sdk",
   "version": "0.1.0",
-  "description": "Groundtruth SDK: config schema, extractor plugin interfaces, fact store, and fixture testing helpers",
+  "description": "Everdoc SDK: config schema, extractor plugin interfaces, fact store, and fixture testing helpers",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OmarAlex24/groundtruth.git",
+    "url": "git+https://github.com/OmarAlex24/everdoc.git",
     "directory": "packages/sdk"
   },
+  "homepage": "https://github.com/OmarAlex24/everdoc/tree/main/packages/sdk#readme",
+  "bugs": {
+    "url": "https://github.com/OmarAlex24/everdoc/issues"
+  },
+  "keywords": [
+    "everdoc",
+    "architecture",
+    "documentation",
+    "static-analysis",
+    "llms-txt",
+    "mcp",
+    "config",
+    "plugin"
+  ],
   "exports": {
     ".": {
-      "@groundtruth/source": "./src/index.ts",
+      "@everdoc/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
@@ -20,9 +34,15 @@
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
-  "files": ["dist", "src"],
+  "files": [
+    "dist",
+    "src"
+  ],
   "engines": {
     "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -31,6 +51,6 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@groundtruth/ir": "workspace:^"
+    "@everdoc/ir": "workspace:^"
   }
 }

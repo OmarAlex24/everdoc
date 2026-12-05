@@ -1,7 +1,8 @@
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
-import { createDirectoryDataSource, createMcpFetchHandler } from "@groundtruth/mcp";
+import { createDirectoryDataSource, createMcpFetchHandler } from "@everdoc/mcp";
+import { isPagePath, llmsLinkHeader, markdownCandidates, MARKDOWN_TYPE, prefersMarkdown } from "@everdoc/site";
 import { createTokenAuth, isHttps, loginPage, safeEqual, safeNext, type TokenAuth } from "./auth.js";
 
 const TYPES: Record<string, string> = {
@@ -62,12 +63,14 @@ async function readForm(req: IncomingMessage): Promise<URLSearchParams | undefin
   return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
 }
 
-function siteTitle(root: string): string {
+/** Title and default channel from the site's `everdoc.json`. */
+function siteInfo(root: string): { title: string; defaultChannel?: string } {
   try {
-    const manifest = JSON.parse(readFileSync(join(root, "groundtruth.json"), "utf8")) as { title?: unknown };
-    return typeof manifest.title === "string" && manifest.title.trim() !== "" ? manifest.title : "Groundtruth";
+    const manifest = JSON.parse(readFileSync(join(root, "everdoc.json"), "utf8")) as { title?: unknown; channels?: Array<{ name?: unknown }> };
+    const channel = manifest.channels?.[0]?.name;
+    return { title: typeof manifest.title === "string" && manifest.title.trim() !== "" ? manifest.title : "Everdoc", ...(typeof channel === "string" ? { defaultChannel: channel } : {}) };
   } catch {
-    return "Groundtruth";
+    return { title: "Everdoc" };
   }
 }
 
@@ -124,7 +127,7 @@ async function gate(req: IncomingMessage, res: ServerResponse, url: URL, relativ
   if (!isMcp && read && /text\/html/i.test(String(req.headers.accept ?? ""))) {
     res.writeHead(302, { location: `${loginPath}?next=${encodeURIComponent(url.pathname + url.search)}`, ...noStore }).end();
   } else {
-    res.writeHead(401, { "content-type": "application/json; charset=utf-8", "www-authenticate": 'Bearer realm="groundtruth"', ...noStore });
+    res.writeHead(401, { "content-type": "application/json; charset=utf-8", "www-authenticate": 'Bearer realm="everdoc"', ...noStore });
     res.end(`${JSON.stringify({ error: "unauthorized", message: "Send Authorization: Bearer <token>" })}\n`);
   }
   return true;
@@ -172,8 +175,9 @@ async function sendResponse(res: ServerResponse, response: Response): Promise<vo
 }
 
 /**
- * Serves a built Groundtruth site: static files with clean URLs and proper Markdown/JSON
- * content types, plus the MCP Streamable HTTP endpoint at `<base>mcp` and `<base><channel>/mcp`.
+ * Serves a built Everdoc site: static files with clean URLs and proper Markdown/JSON
+ * content types, Markdown for agents (pages requested with `Accept: text/markdown` get their
+ * `.md` sibling; pages link `llms.txt`), plus the MCP Streamable HTTP endpoint at `<base>mcp` and `<base><channel>/mcp`.
  * `GET /healthz` always answers `{ "ok": true }`. With `token`, every other request is authenticated.
  */
 export function serveSite(options: ServeOptions): Promise<Server> {
@@ -184,7 +188,8 @@ export function serveSite(options: ServeOptions): Promise<Server> {
   const host = options.host ?? "127.0.0.1";
   const token = options.token?.trim() || undefined;
   const auth = token ? createTokenAuth(token) : undefined;
-  const title = siteTitle(root);
+  const { title, defaultChannel } = siteInfo(root);
+  const link = llmsLinkHeader(base);
   const server = createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url ?? "/", `http://${req.headers.host ?? `${host}:${options.port}`}`);
@@ -211,7 +216,13 @@ export function serveSite(options: ServeOptions): Promise<Server> {
           res.writeHead(405, { allow: "GET, HEAD" }).end();
           return;
         }
-        const file = resolveStaticFile(root, relative);
+        let file = resolveStaticFile(root, relative);
+        // Markdown for agents: a page requested with `Accept: text/markdown` is answered with its `.md` sibling.
+        const page = file !== undefined && file.endsWith(".html") && isPagePath(relative.slice(1));
+        if (page && prefersMarkdown(req.headers.accept)) {
+          const markdown = markdownCandidates(relative.slice(1), defaultChannel).map((candidate) => resolveStaticFile(root, `/${candidate}`)).find((candidate) => candidate !== undefined);
+          if (markdown) file = markdown;
+        }
         if (!file) {
           const notFound = resolveStaticFile(root, "/404");
           res.writeHead(404, { "content-type": "text/html; charset=utf-8" });
@@ -220,11 +231,14 @@ export function serveSite(options: ServeOptions): Promise<Server> {
           return;
         }
         const stat = statSync(file);
+        const vary = [...(page ? ["Accept"] : []), ...(auth ? ["Authorization", "Cookie"] : [])].join(", ");
         res.writeHead(200, {
-          "content-type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream",
+          "content-type": page && file.endsWith(".txt") ? MARKDOWN_TYPE : (TYPES[extname(file).toLowerCase()] ?? "application/octet-stream"),
           "content-length": stat.size,
           "cache-control": file.includes(`${sep}_astro${sep}`) ? `${auth ? "private" : "public"}, max-age=31536000, immutable` : auth ? "private, no-cache" : "no-cache",
-          ...(auth ? { "x-robots-tag": "noindex, nofollow", vary: "Authorization, Cookie" } : {}),
+          ...(page ? { link } : {}),
+          ...(vary ? { vary } : {}),
+          ...(auth ? { "x-robots-tag": "noindex, nofollow" } : {}),
           ...(file.endsWith(".json") ? { "access-control-allow-origin": "*" } : {}),
         });
         if (req.method === "HEAD") res.end();

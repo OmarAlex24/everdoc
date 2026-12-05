@@ -1,4 +1,4 @@
-import type { Role, Runtime, Workspace } from "@groundtruth/ir";
+import type { Role, Runtime, Workspace } from "@everdoc/ir";
 
 /** Evidence gathered per workspace for role/runtime classification. */
 export interface WorkspaceEvidence {

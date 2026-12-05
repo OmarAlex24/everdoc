@@ -1,4 +1,4 @@
-import { REF_ENTITY_KINDS, refEntityKindLabel, repoWebUrl, type CommitEvidence, type EntityChange, type NoteItem, type Snapshot, type SnapshotDiff } from "@groundtruth/ir";
+import { REF_ENTITY_KINDS, refEntityKindLabel, repoWebUrl, type CommitEvidence, type EntityChange, type NoteItem, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
 import { capitalize, code, shortSha, table } from "./plan.js";
 
 export interface DiffMarkdownOptions {

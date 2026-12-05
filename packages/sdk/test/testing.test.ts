@@ -1,4 +1,4 @@
-import { computeSnapshotContentHash, makeEntityId, SnapshotValidationError, type Snapshot } from "@groundtruth/ir";
+import { computeSnapshotContentHash, makeEntityId, SnapshotValidationError, type Snapshot } from "@everdoc/ir";
 import { describe, expect, it } from "vitest";
 import { assertSnapshotDeterministic, NondeterministicSnapshotError } from "../src/index.js";
 
@@ -10,7 +10,7 @@ function makeSnapshot(envNames: string[], generatedAt = new Date().toISOString()
       repo: { url: "https://github.com/acme/acme", name: "acme/acme" },
       commit: "abc123",
       generatedAt,
-      generator: { name: "groundtruth", version: "0.0.0-test" },
+      generator: { name: "everdoc", version: "0.0.0-test" },
     },
     workspaces: [],
     graph: { nodes: [], edges: [], views: [] },

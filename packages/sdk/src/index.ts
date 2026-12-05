@@ -1,5 +1,5 @@
 /**
- * @groundtruth/sdk — everything needed to configure Groundtruth and to write
+ * @everdoc/sdk — everything needed to configure Everdoc and to write
  * extractor plugins and their fixture tests.
  */
 export * from "./config.js";

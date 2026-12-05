@@ -1,5 +1,5 @@
-import { makeEntityId, type Id, type IpcChannelEntity, type IpcDirection, type SourceRef, type TypeShape } from "@groundtruth/ir";
-import { defineExtractor, type EntityLink, type StaticValue } from "@groundtruth/sdk";
+import { makeEntityId, type Id, type IpcChannelEntity, type IpcDirection, type SourceRef, type TypeShape } from "@everdoc/ir";
+import { defineExtractor, type EntityLink, type StaticValue } from "@everdoc/sdk";
 import { shapeContext } from "./schemas.js";
 import { sinkData, str, toShape } from "./util.js";
 

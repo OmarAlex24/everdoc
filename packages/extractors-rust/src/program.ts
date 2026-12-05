@@ -1,4 +1,4 @@
-import { defineExtractor } from "@groundtruth/sdk";
+import { defineExtractor } from "@everdoc/sdk";
 import type { Token } from "./lexer.js";
 import { armArrow, armBody, collectCalls, enclosingFn, inSkipped, parseRust, readPath, strExpr, type CallRef, type RustFile, type StrExpr } from "./parse.js";
 import { rustIndex } from "./resolve.js";

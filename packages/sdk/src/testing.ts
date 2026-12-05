@@ -3,7 +3,7 @@ import {
   canonicalStringify,
   type Snapshot,
   type ValidateSnapshotOptions,
-} from "@groundtruth/ir";
+} from "@everdoc/ir";
 
 export interface AssertSnapshotDeterministicOptions extends ValidateSnapshotOptions {
   /** How many times to run `produce`. Defaults to 3. Must be at least 2. */

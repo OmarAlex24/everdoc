@@ -1,5 +1,5 @@
-import { makeEntityId, type CliCommandEntity, type CliFlag, type Field, type SourceRef, type TypeShape } from "@groundtruth/ir";
-import { defineExtractor, type Fact } from "@groundtruth/sdk";
+import { makeEntityId, type CliCommandEntity, type CliFlag, type Field, type SourceRef, type TypeShape } from "@everdoc/ir";
+import { defineExtractor, type Fact } from "@everdoc/sdk";
 import type { Token } from "./lexer.js";
 import { derives, mergedAttrArgs, parseRust, renameCase, stringLiteral, strExpr, tokensText, type AttrArgs, type FieldDecl, type StrExpr } from "./parse.js";
 import { RUST_FILES } from "./program.js";

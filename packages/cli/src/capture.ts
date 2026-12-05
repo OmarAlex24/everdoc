@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { ANY_CHANNEL, CAPTURE_EXTENSIONS, CAPTURE_MANIFEST, readCaptureManifest } from "@groundtruth/engine";
-import type { ResolvedConfig, VisualCaptureConfig, VisualCaptureStep, VisualThemeName } from "@groundtruth/sdk";
+import { ANY_CHANNEL, CAPTURE_EXTENSIONS, CAPTURE_MANIFEST, readCaptureManifest } from "@everdoc/engine";
+import type { ResolvedConfig, VisualCaptureConfig, VisualCaptureStep, VisualThemeName } from "@everdoc/sdk";
 
-/** The slice of Playwright's API `grt capture` uses (kept local so Playwright stays an optional peer). */
+/** The slice of Playwright's API `everdoc capture` uses (kept local so Playwright stays an optional peer). */
 interface PwLocator {
   screenshot(options: { path: string; animations?: "disabled" }): Promise<unknown>;
 }
@@ -30,7 +30,7 @@ export interface PlaywrightModule {
   chromium: { launch(options: { headless: boolean; channel?: string; executablePath?: string }): Promise<PwBrowser> };
 }
 
-export const PLAYWRIGHT_MISSING = "grt capture needs Playwright, an optional dependency: install it next to Groundtruth (`npm i -D playwright` or `pnpm add -D playwright`), then `npx playwright install chromium`";
+export const PLAYWRIGHT_MISSING = "everdoc capture needs Playwright, an optional dependency: install it next to Everdoc (`npm i -D playwright` or `pnpm add -D playwright`), then `npx playwright install chromium`";
 
 /** Loads `playwright` (or `playwright-core`) on demand; a clear error when neither is installed. */
 export async function loadPlaywright(): Promise<PlaywrightModule> {
@@ -72,10 +72,10 @@ const DEFAULT_READY_TIMEOUT = 60_000;
 const SETTLE_MS = 250;
 
 /**
- * `grt capture`: for every visual flow with a `capture` block, boots `startCommand` (terminated on
+ * `everdoc capture`: for every visual flow with a `capture` block, boots `startCommand` (terminated on
  * success, failure, or Ctrl-C), waits for `readyUrl`, replays each step's actions in every
  * configured theme (`prefers-color-scheme`), and writes 2x PNGs under `<workDir>/captures/` plus a
- * manifest that `grt extract` and `grt build` ingest automatically. A flow with `capture.dir`
+ * manifest that `everdoc extract` and `everdoc build` ingest automatically. A flow with `capture.dir`
  * writes `<dir>[/<channel>]/<step>.<theme>.png` next to the config instead, for committing.
  */
 export async function runCapture(options: CaptureOptions): Promise<CaptureResult> {
@@ -161,9 +161,9 @@ async function runStep(page: PwPage, capture: VisualCaptureConfig, step: VisualC
   else await page.screenshot({ path: file, fullPage: step.fullPage ?? false, animations: "disabled" });
 }
 
-/** Chromium from Playwright's download, else the system Chrome, else `GROUNDTRUTH_CHROMIUM` (an executable path). */
+/** Chromium from Playwright's download, else the system Chrome, else `EVERDOC_CHROMIUM` (an executable path). */
 async function launch(playwright: PlaywrightModule): Promise<PwBrowser> {
-  const executablePath = process.env["GROUNDTRUTH_CHROMIUM"];
+  const executablePath = process.env["EVERDOC_CHROMIUM"];
   const attempts: Array<{ headless: boolean; channel?: string; executablePath?: string }> = executablePath ? [{ headless: true, executablePath }] : [{ headless: true }, { headless: true, channel: "chrome" }];
   let last: unknown;
   for (const attempt of attempts) {
@@ -173,7 +173,7 @@ async function launch(playwright: PlaywrightModule): Promise<PwBrowser> {
       last = error;
     }
   }
-  throw new Error(`Playwright could not start Chromium (run \`npx playwright install chromium\`, or set GROUNDTRUTH_CHROMIUM to a Chrome executable): ${(last as Error).message.split("\n")[0]}`);
+  throw new Error(`Playwright could not start Chromium (run \`npx playwright install chromium\`, or set EVERDOC_CHROMIUM to a Chrome executable): ${(last as Error).message.split("\n")[0]}`);
 }
 
 interface RunningApp {

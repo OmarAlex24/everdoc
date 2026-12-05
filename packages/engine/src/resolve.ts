@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { canonicalStringify, hashValue } from "@groundtruth/ir";
-import type { ResolvedChannel, ResolvedConfig } from "@groundtruth/sdk";
+import { canonicalStringify, hashValue } from "@everdoc/ir";
+import type { ResolvedChannel, ResolvedConfig } from "@everdoc/sdk";
 import { commitDate, isGitRepo, localTags, remoteTags, resolveLocalRef, resolveRemoteRef, type RefInfo } from "./git.js";
 import { configureGitAuth } from "./repo.js";
 

@@ -1,4 +1,4 @@
-import type { EntityChange, RefEntityKind, SnapshotDiff } from "@groundtruth/ir";
+import type { EntityChange, RefEntityKind, SnapshotDiff } from "@everdoc/ir";
 import type { SiteData } from "./data.js";
 import { channelContext } from "./context.js";
 import type { DiffMark } from "./protocol.js";

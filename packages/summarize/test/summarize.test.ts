@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Snapshot, SnapshotDiff, SummariesOverlay } from "@groundtruth/ir";
+import type { Snapshot, SnapshotDiff, SummariesOverlay } from "@everdoc/ir";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildSnapshot } from "../../ir/test/fixture.js";
 import { channelJobs, cleanSummary, resolveLlm, summarize, type ResolvedLlm } from "../src/index.js";
@@ -59,9 +59,9 @@ let root: string;
 let dataDir: string;
 let cacheFile: string;
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "grt-summarize-"));
+  root = mkdtempSync(join(tmpdir(), "everdoc-summarize-"));
   dataDir = join(root, "out");
-  cacheFile = join(root, ".gt", "cache", "summaries.json");
+  cacheFile = join(root, ".everdoc", "cache", "summaries.json");
   for (const [channel, snapshot] of [
     ["stable", stable],
     ["nightly", nightly],

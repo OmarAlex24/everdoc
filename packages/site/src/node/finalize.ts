@@ -1,9 +1,11 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { canonicalStringify } from "@groundtruth/ir";
-import { buildSiteManifest, renderLlmsFullTxt, renderLlmsTxt, SITE_MANIFEST_FILE } from "@groundtruth/llms";
+import { canonicalStringify } from "@everdoc/ir";
+import { buildSiteManifest, renderLlmsFullTxt, renderLlmsTxt, SITE_MANIFEST_FILE } from "@everdoc/llms";
+import { brandAsset, faviconSvg } from "../lib/brand.js";
 import { normalizeBase } from "../lib/context.js";
+import { llmsLinkHeader } from "../lib/negotiate.js";
 import { loadSiteData, type SiteData } from "../lib/data.js";
 import { planSite } from "../lib/routes.js";
 
@@ -15,9 +17,13 @@ export interface FinalizeOptions {
   visualsRoot?: string;
   /** Prebundled Cloudflare worker (defaults to this package's `dist/worker.js`). */
   workerPath?: string;
+  /** Project logo file to publish as `logo.<ext>` (URLs are linked, not copied). */
+  logo?: string;
+  /** Social image file to publish as `og.<ext>` (URLs are linked, not copied). */
+  ogImage?: string;
   /**
-   * Route every request through `_worker.js` (its `GROUNDTRUTH_PROTECT_ALL` bearer check) instead
-   * of only the MCP paths. Defaults to `GROUNDTRUTH_PROTECT_ALL=true` in the build environment.
+   * Route every request through `_worker.js` (its `EVERDOC_PROTECT_ALL` bearer check) instead
+   * of only the MCP paths. Defaults to `EVERDOC_PROTECT_ALL=true` in the build environment.
    */
   protectAll?: boolean;
   log?: (message: string) => void;
@@ -32,7 +38,10 @@ export interface FinalizeResult {
   noindex?: true;
 }
 
-const WORKER_BASE = "/__GROUNDTRUTH_BASE__/";
+const WORKER_BASE = "/__EVERDOC_BASE__/";
+const WORKER_DEFAULT_CHANNEL = "__EVERDOC_DEFAULT_CHANNEL__";
+/** Static files the worker never needs to see (pages and the MCP endpoint still go through it). */
+const STATIC_PATTERNS = ["_astro/*", "assets/*", "*.md", "*.txt", "*.json", "*.png", "*.svg", "*.webp", "*.jpg"];
 
 function defaultWorkerPath(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), "../../dist/worker.js");
@@ -40,9 +49,10 @@ function defaultWorkerPath(): string {
 
 /**
  * Completes an Astro build: copies the data files the site and MCP clients read
- * (`groundtruth.json`, `llms.txt`, `<channel>/snapshot.json`, `<channel>/llms-full.txt`,
- * `compare/<pair>/diff.json`; JSON minified), and writes the Cloudflare Pages
- * `_worker.js` + `_routes.json` (live `/mcp`) and `_headers` (Markdown content types), and a
+ * (`everdoc.json`, `llms.txt`, `<channel>/snapshot.json`, `<channel>/llms-full.txt`,
+ * `compare/<pair>/diff.json`; JSON minified) and the brand images (`favicon.svg`, `logo.<ext>`,
+ * `og.<ext>`), and writes the Cloudflare Pages `_worker.js` + `_routes.json` (live `/mcp` and
+ * Markdown content negotiation), `_headers` (Markdown content types, `Link` to `llms.txt`), and a
  * Disallow-all `robots.txt` when a snapshot was extracted with `privacy.noindex`.
  */
 export function finalizeSite(options: FinalizeOptions, data: SiteData = loadSiteData(options.dataDir)): FinalizeResult {
@@ -80,29 +90,31 @@ export function finalizeSite(options: FinalizeOptions, data: SiteData = loadSite
     assetFiles++;
   }
   if (missing.length > 0) {
-    throw new Error(`groundtruth: ${missing.length} walkthrough screenshot(s) not found${options.visualsRoot ? ` in ${options.visualsRoot}` : " (no visuals directory given)"}, e.g. ${missing[0]}; run grt extract with the same --work-dir`);
+    throw new Error(`everdoc: ${missing.length} walkthrough screenshot(s) not found${options.visualsRoot ? ` in ${options.visualsRoot}` : " (no visuals directory given)"}, e.g. ${missing[0]}; run everdoc extract with the same --work-dir`);
   }
+  write("favicon.svg", faviconSvg());
+  for (const asset of [brandAsset("logo", options.logo), brandAsset("og", options.ogImage)]) if (asset?.file) copyFileSync(asset.source, join(out, asset.file));
   const workerPath = options.workerPath ?? defaultWorkerPath();
   let worker = false;
   if (existsSync(workerPath)) {
-    write("_worker.js", readFileSync(workerPath, "utf8").split(WORKER_BASE).join(base));
-    const protectAll = options.protectAll ?? process.env["GROUNDTRUTH_PROTECT_ALL"] === "true";
-    write("_routes.json", `${JSON.stringify({ version: 1, include: protectAll ? [`${base}*`] : [`${base}mcp`, `${base}*/mcp`], exclude: [] }, null, 2)}\n`);
+    write("_worker.js", readFileSync(workerPath, "utf8").split(WORKER_BASE).join(base).split(WORKER_DEFAULT_CHANNEL).join(data.channels[0]?.name ?? ""));
+    const protectAll = options.protectAll ?? process.env["EVERDOC_PROTECT_ALL"] === "true";
+    write("_routes.json", `${JSON.stringify({ version: 1, include: [`${base}*`], exclude: protectAll ? [] : STATIC_PATTERNS.map((pattern) => `${base}${pattern}`) }, null, 2)}\n`);
     worker = true;
   } else {
-    options.log?.(`groundtruth: ${workerPath} not found (build @groundtruth/site first); skipping the Cloudflare MCP worker`);
+    options.log?.(`everdoc: ${workerPath} not found (build @everdoc/site first); skipping the Cloudflare MCP worker`);
   }
   const noindex = data.channels.some((channel) => channel.snapshot.meta.privacy?.noindex === true);
   write(
     "_headers",
-    [...(noindex ? [`${base}*`, "  X-Robots-Tag: noindex, nofollow"] : []), `${base}*.md`, "  Content-Type: text/markdown; charset=utf-8", `${base}llms.txt`, "  Content-Type: text/plain; charset=utf-8", `${base}*/llms-full.txt`, "  Content-Type: text/plain; charset=utf-8", `${base}*.json`, "  Access-Control-Allow-Origin: *", ""].join("\n"),
+    [`${base}*`, `  Link: ${llmsLinkHeader(base)}`, ...(noindex ? ["  X-Robots-Tag: noindex, nofollow"] : []), `${base}*.md`, "  Content-Type: text/markdown; charset=utf-8", `${base}llms.txt`, "  Content-Type: text/plain; charset=utf-8", `${base}*/llms-full.txt`, "  Content-Type: text/plain; charset=utf-8", `${base}*.json`, "  Access-Control-Allow-Origin: *", ""].join("\n"),
   );
   // robots.txt is only honored at the host root; with a non-root base it is still written for proxies that serve it.
   if (noindex) write("robots.txt", "User-agent: *\nDisallow: /\n");
   return { dataFiles, assetFiles, worker, ...(noindex ? { noindex: true as const } : {}) };
 }
 
-/** Fallback content for a data file missing from the data directory (e.g. `grt extract` without `--llms`). */
+/** Fallback content for a data file missing from the data directory (e.g. `everdoc extract` without `--llms`). */
 function generated(data: SiteData, file: string, base: string): string {
   const channels = data.channels.map((channel) => ({ name: channel.name, label: channel.label, snapshot: channel.snapshot }));
   const ctx = { title: data.manifest.title, channels, diffs: data.diffs, basePath: base, ...(data.manifest.siteUrl ? { siteUrl: data.manifest.siteUrl } : {}) };

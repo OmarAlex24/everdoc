@@ -1,6 +1,6 @@
 import { posix } from "node:path";
-import { makeEntityId, type EventEntity, type ExternalProcessEntity, type SourceRef, type SpawnMethod } from "@groundtruth/ir";
-import { defineExtractor, staticPattern, staticString, type ProgramView, type StaticValue } from "@groundtruth/sdk";
+import { makeEntityId, type EventEntity, type ExternalProcessEntity, type SourceRef, type SpawnMethod } from "@everdoc/ir";
+import { defineExtractor, staticPattern, staticString, type ProgramView, type StaticValue } from "@everdoc/sdk";
 import { EFFECT_MODULES, sinkData } from "./util.js";
 
 const EMITTER_MODULES = ["events", "node:events", "eventemitter3", "mitt", "emittery", "tiny-emitter"];

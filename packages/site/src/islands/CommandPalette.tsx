@@ -97,10 +97,10 @@ export default function CommandPalette({ indexUrl, channelLabel, switches }: Com
     };
     const onOpen = () => setOpen(true);
     window.addEventListener("keydown", onKey);
-    window.addEventListener("gt:open-search", onOpen);
+    window.addEventListener("everdoc:open-search", onOpen);
     return () => {
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("gt:open-search", onOpen);
+      window.removeEventListener("everdoc:open-search", onOpen);
     };
   }, []);
 

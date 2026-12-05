@@ -1,4 +1,4 @@
-import type { SnapshotDiff } from "@groundtruth/ir";
+import type { SnapshotDiff } from "@everdoc/ir";
 import { ArrowRightIcon, FileTextIcon, FileWarningIcon, GitCommitHorizontalIcon, TriangleAlertIcon } from "lucide-react";
 import { DiffBadge, MoreLink, PageHeader, SectionHeader, StatGrid, TextLink, externalRender } from "../components/site.js";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert.js";

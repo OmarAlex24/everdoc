@@ -1,4 +1,4 @@
-import { HTTP_METHODS, type Field, type HttpMethod } from "@groundtruth/ir";
+import { HTTP_METHODS, type Field, type HttpMethod } from "@everdoc/ir";
 import { staticPattern, staticString, type ProgramView, type StaticValue } from "./program.js";
 
 /**

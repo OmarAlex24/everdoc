@@ -1,4 +1,4 @@
-import { remoteWebUrl } from "@groundtruth/ir";
+import { remoteWebUrl } from "@everdoc/ir";
 import { checkExtractor, type Extractor } from "./extractor.js";
 
 /** Repository to analyze: a remote to fetch, a local clone to read, or both. */
@@ -18,7 +18,7 @@ export interface RepoConfig {
   /**
    * Environment variable holding an access token for a private HTTPS remote. Sent as an
    * `Authorization` header for that host only, never written to disk or logs. Without it,
-   * `GROUNDTRUTH_GIT_TOKEN`, `GITHUB_TOKEN` (GitHub hosts), or `GITLAB_TOKEN` (GitLab hosts) is
+   * `EVERDOC_GIT_TOKEN`, `GITHUB_TOKEN` (GitHub hosts), or `GITLAB_TOKEN` (GitLab hosts) is
    * used when an anonymous fetch is refused.
    */
   tokenEnv?: string;
@@ -48,6 +48,16 @@ export interface SiteConfig {
   baseUrl?: string;
   /** Output directory, relative to the config file. Defaults to `dist`. */
   outDir?: string;
+  /**
+   * Header logo and favicon: an `.svg`, `.png`, `.webp`, or `.jpg` file (relative to the config
+   * file) or an http(s) URL. Defaults to the Everdoc mark.
+   */
+  logo?: string;
+  /**
+   * Social preview image (`og:image`), 1200×630 recommended: a `.png`, `.jpg`, or `.webp` file
+   * (relative to the config file) or an http(s) URL. Defaults to a card generated at build time.
+   */
+  ogImage?: string;
 }
 
 interface ChannelCommon {
@@ -176,7 +186,7 @@ export interface VisualCaptureStep {
   fullPage?: boolean;
 }
 
-/** Mode A: capture live screens with Playwright (`grt capture`). */
+/** Mode A: capture live screens with Playwright (`everdoc capture`). */
 export interface VisualCaptureConfig {
   /** Shell command that starts the app (terminated when the capture ends). */
   startCommand?: string;
@@ -189,10 +199,10 @@ export interface VisualCaptureConfig {
   /** Color schemes to capture (`prefers-color-scheme`). Default `["light"]`. */
   themes?: VisualThemeName[];
   /**
-   * Directory, relative to the config file, that `grt capture` writes this flow's screenshots to
+   * Directory, relative to the config file, that `everdoc capture` writes this flow's screenshots to
    * (`<step>.<theme>.png`) and builds read them from. Commit it to publish captures from CI without
    * a browser; screenshots may be recompressed in place as `.webp` or `.jpg`. Default: the work
-   * directory (`.gt/captures`), which only builds on the capturing machine see.
+   * directory (`.everdoc/captures`), which only builds on the capturing machine see.
    */
   dir?: string;
   steps: VisualCaptureStep[];
@@ -219,8 +229,8 @@ export interface VisualFlowConfig {
   steps?: VisualStaticStep[];
 }
 
-/** The `groundtruth.config.ts` schema. */
-export interface GroundtruthConfig {
+/** The `everdoc.config.ts` schema. */
+export interface EverdocConfig {
   /**
    * The repository: `"owner/repo"` (GitHub), a remote URL (HTTPS or SSH), a local path (`"."` for
    * the repository holding this config; relative paths start with `.` or `/`), or a {@link RepoConfig}.
@@ -241,7 +251,7 @@ export interface GroundtruthConfig {
   extractors?: ExtractorsConfig;
   llm?: LlmConfig;
   privacy?: PrivacyConfig;
-  /** Screenshot walkthroughs (`grt capture` or pre-captured images). */
+  /** Screenshot walkthroughs (`everdoc capture` or pre-captured images). */
   visualFlows?: VisualFlowConfig[];
 }
 
@@ -306,7 +316,8 @@ export type ResolvedChannel =
 /** A config with every default applied and every cross-reference checked. */
 export interface ResolvedConfig {
   repo: ResolvedRepoConfig;
-  site: { title: string; description?: string; baseUrl?: string; outDir: string };
+  /** `logo` and `ogImage` are absolute paths (or URLs) once loaded by the engine. */
+  site: { title: string; description?: string; baseUrl?: string; outDir: string; logo?: string; ogImage?: string };
   /** Sorted by name. */
   channels: ResolvedChannel[];
   compare: Array<{ base: string; head: string; title: string }>;
@@ -338,10 +349,10 @@ export const DEFAULT_DOCS_INCLUDE: readonly string[] = ["**/*.md", "**/*.mdx"];
 export const DEFAULT_MAX_KEY_FLOWS = 12;
 
 /**
- * Identity helper that gives `groundtruth.config.ts` full type checking and
+ * Identity helper that gives `everdoc.config.ts` full type checking and
  * editor completion.
  */
-export function defineConfig(config: GroundtruthConfig): GroundtruthConfig {
+export function defineConfig(config: EverdocConfig): EverdocConfig {
   return config;
 }
 
@@ -356,13 +367,15 @@ export class ConfigError extends Error {
   readonly issues: ConfigIssue[];
 
   constructor(issues: ConfigIssue[]) {
-    super(`Invalid Groundtruth config:\n${issues.map((issue) => `  ${issue.path}: ${issue.message}`).join("\n")}`);
+    super(`Invalid Everdoc config:\n${issues.map((issue) => `  ${issue.path}: ${issue.message}`).join("\n")}`);
     this.name = "ConfigError";
     this.issues = issues;
   }
 }
 
 const CHANNEL_NAME = /^[a-z][a-z0-9-]*$/;
+const LOGO_FILE = /\.(?:svg|png|webp|jpe?g)$/i;
+const OG_IMAGE_FILE = /\.(?:png|webp|jpe?g)$/i;
 const VISUAL_ID = /^[a-z0-9][a-z0-9-]*$/;
 const VISUAL_IMAGE = /\.(?:png|webp|jpe?g)$/i;
 
@@ -370,7 +383,7 @@ const VISUAL_IMAGE = /\.(?:png|webp|jpe?g)$/i;
  * Validates a config and applies defaults. Collects every problem before
  * throwing a single {@link ConfigError}, so users fix their config in one pass.
  */
-export function resolveConfig(config: GroundtruthConfig): ResolvedConfig {
+export function resolveConfig(config: EverdocConfig): ResolvedConfig {
   const issues: ConfigIssue[] = [];
   const issue = (path: string, message: string) => issues.push({ path, message });
 
@@ -571,6 +584,15 @@ export function resolveConfig(config: GroundtruthConfig): ResolvedConfig {
     }
   });
 
+  // site
+  if (config.site?.baseUrl !== undefined && !/^https?:\/\/[^/]+/.test(config.site.baseUrl)) issue("site.baseUrl", "must be an http(s) URL");
+  for (const [key, pattern, formats] of [["logo", LOGO_FILE, ".svg, .png, .webp, or .jpg"], ["ogImage", OG_IMAGE_FILE, ".png, .webp, or .jpg"]] as const) {
+    const value = config.site?.[key];
+    if (value === undefined) continue;
+    if (typeof value !== "string" || value.trim() === "") issue(`site.${key}`, "must be a file path or an http(s) URL");
+    else if (!/^https?:\/\//i.test(value.trim()) && !pattern.test(value.trim())) issue(`site.${key}`, `"${value}" must be a ${formats} file or an http(s) URL`);
+  }
+
   if (issues.length > 0) throw new ConfigError(issues);
 
   const name = spec.name ?? derivedName;
@@ -587,6 +609,8 @@ export function resolveConfig(config: GroundtruthConfig): ResolvedConfig {
       ...(config.site?.description ? { description: config.site.description } : {}),
       ...(config.site?.baseUrl ? { baseUrl: config.site.baseUrl.replace(/\/+$/, "") } : {}),
       outDir: config.site?.outDir ?? "dist",
+      ...(config.site?.logo ? { logo: config.site.logo.trim() } : {}),
+      ...(config.site?.ogImage ? { ogImage: config.site.ogImage.trim() } : {}),
     },
     channels,
     compare,

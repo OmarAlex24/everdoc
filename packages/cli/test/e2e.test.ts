@@ -2,11 +2,11 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
-import { runExtract } from "@groundtruth/engine";
-import { jsExtractors } from "@groundtruth/extractors-js";
-import { validateSnapshot, type RefEntity, type Snapshot, type SnapshotDiff } from "@groundtruth/ir";
-import { assertSnapshotDeterministic } from "@groundtruth/sdk";
-import { buildMapView, channelContext, layoutDiagram, loadSiteData } from "@groundtruth/site";
+import { runExtract } from "@everdoc/engine";
+import { jsExtractors } from "@everdoc/extractors-js";
+import { validateSnapshot, type RefEntity, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
+import { assertSnapshotDeterministic } from "@everdoc/sdk";
+import { buildMapView, channelContext, layoutDiagram, loadSiteData } from "@everdoc/site";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { main, serveSite } from "../src/index.js";
 import { createFixtureRepo } from "./fixture-repo.js";
@@ -18,7 +18,7 @@ let nightly: Snapshot;
 let snapshotPath: string;
 
 const extract = (out: string, cache = true) =>
-  runExtract({ configPath: join(repo, "groundtruth.config.ts"), localRepo: repo, out: join(dirname(repo), out), workDir: join(dirname(repo), ".gt"), cache, extractors: jsExtractors });
+  runExtract({ configPath: join(repo, "everdoc.config.ts"), localRepo: repo, out: join(dirname(repo), out), workDir: join(dirname(repo), ".everdoc"), cache, extractors: jsExtractors });
 
 const entity = <K extends RefEntity["kind"]>(kind: K, name: string) =>
   snapshot.entities.find((item) => item.kind === kind && item.name === name) as Extract<RefEntity, { kind: K }> | undefined;
@@ -200,7 +200,7 @@ describe("generic fixture repository (express + zod + commander + MCP SDK + Elec
     await assertSnapshotDeterministic(async () => (await extract(`out-${run++}`)).channels[1]?.snapshot as Snapshot, { runs: 2 });
   }, 120_000);
 
-  it("grt doctor reports coverage for the snapshot", async () => {
+  it("everdoc doctor reports coverage for the snapshot", async () => {
     const out: string[] = [];
     const code = await main(["doctor", snapshotPath], { out: (text) => out.push(text), err: (text) => out.push(text) });
     expect(code).toBe(0);
@@ -208,10 +208,10 @@ describe("generic fixture repository (express + zod + commander + MCP SDK + Elec
     expect(out.join("\n")).toMatch(/http with handler\s+4\/4/);
   });
 
-  it("grt resolve prints a deterministic cache key", async () => {
+  it("everdoc resolve prints a deterministic cache key", async () => {
     const keys: string[] = [];
     for (let i = 0; i < 2; i++) {
-      await main(["resolve", "--config", join(repo, "groundtruth.config.ts"), "--local-repo", repo, "--print-key"], { out: (text) => keys.push(text), err: () => {} });
+      await main(["resolve", "--config", join(repo, "everdoc.config.ts"), "--local-repo", repo, "--print-key"], { out: (text) => keys.push(text), err: () => {} });
     }
     expect(keys[0]).toMatch(/^[0-9a-f]{32}$/);
     expect(keys[0]).toBe(keys[1]);
@@ -228,11 +228,11 @@ describe("Phase 2 outputs: diffs, llms.txt, Markdown", () => {
   beforeAll(async () => {
     out = join(dirname(repo), "out-phase2");
     const { io: sink, lines } = io();
-    const code = await main(["extract", "--config", join(repo, "groundtruth.config.ts"), "--local-repo", repo, "--out", out, "--work-dir", join(dirname(repo), ".gt"), "--llms", "--site-url", "https://acme.dev/atlas", "--quiet"], sink);
+    const code = await main(["extract", "--config", join(repo, "everdoc.config.ts"), "--local-repo", repo, "--out", out, "--work-dir", join(dirname(repo), ".everdoc"), "--llms", "--site-url", "https://acme.dev/atlas", "--quiet"], sink);
     expect(code, lines.join("\n")).toBe(0);
   }, 120_000);
 
-  it("grt extract writes compare/<base>...<head>/diff.json with git range evidence", () => {
+  it("everdoc extract writes compare/<base>...<head>/diff.json with git range evidence", () => {
     const diff = JSON.parse(readFileSync(join(out, "compare", "stable...nightly", "diff.json"), "utf8")) as SnapshotDiff;
     expect(diff.base).toMatchObject({ channel: "stable", ref: "v1.1.0" });
     expect(diff.head).toMatchObject({ channel: "nightly", ref: "main" });
@@ -245,7 +245,7 @@ describe("Phase 2 outputs: diffs, llms.txt, Markdown", () => {
     expect(diff.headline).toBe("+1 env var · 1 feature");
   });
 
-  it("grt extract --llms writes llms.txt, llms-full.txt, the Markdown tree, and the manifest", () => {
+  it("everdoc extract --llms writes llms.txt, llms-full.txt, the Markdown tree, and the manifest", () => {
     const llms = readFileSync(join(out, "llms.txt"), "utf8");
     expect(llms.startsWith("# Acme\n")).toBe(true);
     expect(llms).toContain("- [stable (v1.1.0)](https://acme.dev/atlas/stable/index.md)");
@@ -254,29 +254,29 @@ describe("Phase 2 outputs: diffs, llms.txt, Markdown", () => {
     for (const path of ["stable/index.md", "stable/architecture.md", "stable/reference/cli.md", "stable/reference/env.md", "stable/flows.md", "nightly/about/coverage.md", "compare/stable...nightly.md"]) {
       expect(existsSync(join(out, path)), path).toBe(true);
     }
-    expect(JSON.parse(readFileSync(join(out, "groundtruth.json"), "utf8"))).toMatchObject({ generator: "groundtruth", siteUrl: "https://acme.dev/atlas", channels: [{ name: "stable" }, { name: "nightly" }], compare: [{ base: "stable", head: "nightly" }] });
+    expect(JSON.parse(readFileSync(join(out, "everdoc.json"), "utf8"))).toMatchObject({ generator: "everdoc", siteUrl: "https://acme.dev/atlas", channels: [{ name: "stable" }, { name: "nightly" }], compare: [{ base: "stable", head: "nightly" }] });
   });
 
-  it("grt diff compares two snapshot files and writes JSON and Markdown", async () => {
+  it("everdoc diff compares two snapshot files and writes JSON and Markdown", async () => {
     const { io: sink, lines } = io();
-    const code = await main(["diff", join(out, "stable", "snapshot.json"), join(out, "nightly", "snapshot.json"), "--repo", repo, "--config", join(repo, "groundtruth.config.ts"), "--out", join(out, "d.json"), "--markdown", join(out, "d.md"), "--quiet"], sink);
+    const code = await main(["diff", join(out, "stable", "snapshot.json"), join(out, "nightly", "snapshot.json"), "--repo", repo, "--config", join(repo, "everdoc.config.ts"), "--out", join(out, "d.json"), "--markdown", join(out, "d.md"), "--quiet"], sink);
     expect(code, lines.join("\n")).toBe(0);
     expect(lines[0]).toBe("stable → nightly: +1 env var · 1 feature");
     expect(readFileSync(join(out, "d.json"), "utf8")).toBe(readFileSync(join(out, "compare", "stable...nightly", "diff.json"), "utf8"));
     expect(readFileSync(join(out, "d.md"), "utf8")).toContain("# stable → nightly");
   });
 
-  it("grt llms regenerates byte-identical outputs", async () => {
+  it("everdoc llms regenerates byte-identical outputs", async () => {
     const before = readFileSync(join(out, "llms.txt"), "utf8");
     const page = readFileSync(join(out, "stable", "reference", "env.md"), "utf8");
     const { io: sink, lines } = io();
-    expect(await main(["llms", "--dir", out, "--config", join(repo, "groundtruth.config.ts"), "--site-url", "https://acme.dev/atlas"], sink), lines.join("\n")).toBe(0);
+    expect(await main(["llms", "--dir", out, "--config", join(repo, "everdoc.config.ts"), "--site-url", "https://acme.dev/atlas"], sink), lines.join("\n")).toBe(0);
     expect(readFileSync(join(out, "llms.txt"), "utf8")).toBe(before);
     expect(readFileSync(join(out, "stable", "reference", "env.md"), "utf8")).toBe(page);
   });
 });
 
-describe("Phase 3: grt build and grt serve", () => {
+describe("Phase 3: everdoc build and everdoc serve", () => {
   let site: string;
   let server: Server | undefined;
   let origin: string;
@@ -284,7 +284,7 @@ describe("Phase 3: grt build and grt serve", () => {
   beforeAll(async () => {
     site = join(dirname(repo), "site");
     const lines: string[] = [];
-    const code = await main(["build", "--config", join(repo, "groundtruth.config.ts"), "--local-repo", repo, "--out", site, "--work-dir", join(dirname(repo), ".gt-build"), "--quiet"], { out: (text) => lines.push(text), err: (text) => lines.push(text) });
+    const code = await main(["build", "--config", join(repo, "everdoc.config.ts"), "--local-repo", repo, "--out", site, "--work-dir", join(dirname(repo), ".everdoc-build"), "--quiet"], { out: (text) => lines.push(text), err: (text) => lines.push(text) });
     expect(code, lines.join("\n")).toBe(0);
     expect(lines.join("\n")).toMatch(/site: \d+ pages, \d+ \.md/);
     server = await serveSite({ dir: site, port: 0 });
@@ -294,8 +294,8 @@ describe("Phase 3: grt build and grt serve", () => {
 
   afterAll(() => server?.close());
 
-  it("grt build writes the static site with .md siblings, data files, and the Cloudflare MCP worker", () => {
-    for (const path of ["index.html", "stable.html", "stable/architecture.html", "stable/flows.html", "stable/reference/cli.html", "stable/reference/env.html", "stable/guides.html", "stable/about/coverage.html", "compare/stable...nightly.html", "stable/index.md", "stable/architecture.md", "compare/stable...nightly.md", "stable/search-index.json", "stable/flows.json", "llms.txt", "groundtruth.json", "stable/snapshot.json", "nightly/llms-full.txt", "compare/stable...nightly/diff.json", "compare/stable...nightly/changes.json", "_worker.js", "_routes.json", "_headers"]) {
+  it("everdoc build writes the static site with .md siblings, data files, and the Cloudflare MCP worker", () => {
+    for (const path of ["index.html", "stable.html", "stable/architecture.html", "stable/flows.html", "stable/reference/cli.html", "stable/reference/env.html", "stable/guides.html", "stable/about/coverage.html", "compare/stable...nightly.html", "stable/index.md", "stable/architecture.md", "compare/stable...nightly.md", "stable/search-index.json", "stable/flows.json", "llms.txt", "everdoc.json", "stable/snapshot.json", "nightly/llms-full.txt", "compare/stable...nightly/diff.json", "compare/stable...nightly/changes.json", "_worker.js", "_routes.json", "_headers"]) {
       expect(existsSync(join(site, path)), path).toBe(true);
     }
     const home = readFileSync(join(site, "stable.html"), "utf8");
@@ -303,7 +303,7 @@ describe("Phase 3: grt build and grt serve", () => {
     expect(home).not.toMatch(/t3code|T3 Code/i);
   });
 
-  it("grt build renders the coss ui shell with its theme tokens and component classes compiled", () => {
+  it("everdoc build renders the coss ui shell with its theme tokens and component classes compiled", () => {
     const home = readFileSync(join(site, "stable.html"), "utf8");
     for (const slot of ["frame", "frame-panel", "badge", "card"]) expect(home, slot).toContain(`data-slot="${slot}"`);
     const css = readdirSync(join(site, "_astro"))
@@ -317,7 +317,7 @@ describe("Phase 3: grt build and grt serve", () => {
     for (const selector of [".bg-sidebar", ".bg-muted\\/72", ".rounded-2xl", ".shadow-xs\\/5"]) expect(css, selector).toContain(selector);
   });
 
-  it("grt build renders insights, suggested rules with exports, blast radius, and the walkthrough storyboard", () => {
+  it("everdoc build renders insights, suggested rules with exports, blast radius, and the walkthrough storyboard", () => {
     for (const path of ["stable/insights.html", "stable/rules.html", "stable/insights.md", "stable/rules.md", "stable/skill.md", "stable/walkthroughs.html", "stable/walkthroughs/find-a-user.html", "nightly/walkthroughs/find-a-user.html"]) {
       expect(existsSync(join(site, path)), path).toBe(true);
     }
@@ -342,13 +342,13 @@ describe("Phase 3: grt build and grt serve", () => {
     expect(readFileSync(join(site, "llms.txt"), "utf8")).toContain("](/stable/skill.md)");
   });
 
-  it("grt build output has no broken links", () => {
+  it("everdoc build output has no broken links", () => {
     const report = checkSiteLinks(site, "/");
     expect(report.problems).toEqual([]);
     expect(report.checked).toBeGreaterThan(1000);
   });
 
-  it("grt serve serves clean URLs, Markdown, and JSON with the right content types", async () => {
+  it("everdoc serve serves clean URLs, Markdown, and JSON with the right content types", async () => {
     const get = (path: string) => fetch(`${origin}${path}`);
     const page = await get("/stable/architecture");
     expect(page.status).toBe(200);
@@ -364,14 +364,14 @@ describe("Phase 3: grt build and grt serve", () => {
     expect((await get("/%2e%2e/%2e%2e/etc/passwd")).status).toBe(404);
   });
 
-  it("grt serve mounts the MCP endpoint at /mcp and /<channel>/mcp", async () => {
+  it("everdoc serve mounts the MCP endpoint at /mcp and /<channel>/mcp", async () => {
     const rpc = async (path: string, body: unknown) => {
       const response = await fetch(`${origin}${path}`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify(body) });
       expect(response.status).toBe(200);
       return (await response.json()) as { result: Record<string, unknown> };
     };
     const init = await rpc("/mcp", { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "1" } } });
-    expect(init.result["serverInfo"]).toMatchObject({ name: "groundtruth" });
+    expect(init.result["serverInfo"]).toMatchObject({ name: "everdoc" });
     const tools = await rpc("/nightly/mcp", { jsonrpc: "2.0", id: 2, method: "tools/list" });
     expect((tools.result["tools"] as Array<{ name: string }>).map((tool) => tool.name)).toContain("search");
   });
@@ -387,7 +387,7 @@ describe("non-root --base (GitHub Pages project site)", () => {
     site = join(dirname(repo), "site-base");
     const lines: string[] = [];
     // No trailing slash on purpose: the base is normalized everywhere.
-    const code = await main(["build", "--config", join(repo, "groundtruth.config.ts"), "--local-repo", repo, "--out", site, "--work-dir", join(dirname(repo), ".gt-base"), "--base", "/t3code-atlas", "--quiet"], { out: (text) => lines.push(text), err: (text) => lines.push(text) });
+    const code = await main(["build", "--config", join(repo, "everdoc.config.ts"), "--local-repo", repo, "--out", site, "--work-dir", join(dirname(repo), ".everdoc-base"), "--base", "/t3code-atlas", "--quiet"], { out: (text) => lines.push(text), err: (text) => lines.push(text) });
     expect(code, lines.join("\n")).toBe(0);
     server = await serveSite({ dir: site, port: 0, base });
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -403,7 +403,7 @@ describe("non-root --base (GitHub Pages project site)", () => {
     expect(readFileSync(join(site, "compare", "stable...nightly.html"), "utf8")).toContain('href="/t3code-atlas/compare/stable...nightly.md"');
     expect(readFileSync(join(site, "llms.txt"), "utf8")).toContain("](/t3code-atlas/stable/index.md)");
     expect(JSON.parse(readFileSync(join(site, "stable", "search-index.json"), "utf8"))).toMatchObject({ base: "/t3code-atlas/stable/" });
-    expect(JSON.parse(readFileSync(join(site, "_routes.json"), "utf8"))).toMatchObject({ include: ["/t3code-atlas/mcp", "/t3code-atlas/*/mcp"] });
+    expect(JSON.parse(readFileSync(join(site, "_routes.json"), "utf8"))).toMatchObject({ include: ["/t3code-atlas/*"] });
   });
 
   it("prefixes walkthrough screenshots with the base, and they resolve", async () => {
@@ -419,7 +419,7 @@ describe("non-root --base (GitHub Pages project site)", () => {
     expect(readdirSync(join(site, "assets", "visuals", "stable", "find-a-user"))).toHaveLength(4);
   });
 
-  it("grt serve --base serves pages, data, and MCP under the base and redirects the rest", async () => {
+  it("everdoc serve --base serves pages, data, and MCP under the base and redirects the rest", async () => {
     const get = (path: string) => fetch(`${origin}${path}`, { redirect: "manual" });
     for (const path of ["/t3code-atlas/", "/t3code-atlas/stable/architecture", "/t3code-atlas/compare/stable...nightly", "/t3code-atlas/llms.txt", "/t3code-atlas/stable/search-index.json", "/t3code-atlas/compare/stable...nightly/changes.json"]) {
       expect((await get(path)).status, path).toBe(200);

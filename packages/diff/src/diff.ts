@@ -15,7 +15,7 @@ import {
   type SchemaEntity,
   type Snapshot,
   type SnapshotDiff,
-} from "@groundtruth/ir";
+} from "@everdoc/ir";
 import { compareEntities, entityTier, roleLookup, signatureHash, type Tier } from "./entities.js";
 import { EvidenceIndex, type EvidenceCommit } from "./evidence.js";
 import { buildReleaseNotes, countChange, countCommit, emptyCounts, formatHeadline } from "./notes.js";
@@ -25,7 +25,7 @@ import { compare, diffDocs, diffFlows, diffGraph } from "./structure.js";
 export interface DiffOptions {
   /**
    * Commits between the two snapshots, newest first: `collectGitRangeCommits(...)` from
-   * `@groundtruth/engine` for full `base..head` evidence. Defaults to `head.history.commits`
+   * `@everdoc/engine` for full `base..head` evidence. Defaults to `head.history.commits`
    * (commits since the head channel's previous release).
    */
   commits?: readonly EvidenceCommit[];

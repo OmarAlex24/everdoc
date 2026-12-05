@@ -1,4 +1,4 @@
-import { makeEntityId, type GraphEdge, type GraphNode, type GraphView, type Id, type Snapshot, type SourceRef } from "@groundtruth/ir";
+import { makeEntityId, type GraphEdge, type GraphNode, type GraphView, type Id, type Snapshot, type SourceRef } from "@everdoc/ir";
 import type { ChannelContext } from "./context.js";
 import { edgeProtocol, type Protocol } from "./protocol.js";
 import type { EntityRef, LinkRef, MapEdge, MapNode, MapView, NodeDelta } from "./types.js";

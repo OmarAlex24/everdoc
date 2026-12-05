@@ -1,4 +1,4 @@
-import { diffLinkOptions, renderDiffMarkdown } from "@groundtruth/llms";
+import { diffLinkOptions, renderDiffMarkdown } from "@everdoc/llms";
 import { comparePair } from "../../lib/context.js";
 import { data, routes } from "../../lib/page.js";
 

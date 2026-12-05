@@ -1,5 +1,5 @@
 ---
-import { renderAgentsRulesMarkdown, renderCursorRuleMdc, renderSkillMarkdown } from "@groundtruth/llms";
+import { renderAgentsRulesMarkdown, renderCursorRuleMdc, renderSkillMarkdown } from "@everdoc/llms";
 import Layout from "../../components/Layout.astro";
 import RulesExplorer from "../../islands/RulesExplorer.tsx";
 import { ruleViews } from "../../lib/insights.js";
@@ -16,7 +16,7 @@ const rules = ruleViews(ctx);
 const exports = [
   { label: "Copy AGENTS.md", target: "AGENTS.md", text: renderAgentsRulesMarkdown(ctx.snapshot) },
   { label: "Copy SKILL.md", target: ".claude/skills/<name>/SKILL.md", text: renderSkillMarkdown(ctx.snapshot) },
-  { label: "Copy .cursor/rules", target: ".cursor/rules/groundtruth.mdc", text: renderCursorRuleMdc(ctx.snapshot) },
+  { label: "Copy .cursor/rules", target: ".cursor/rules/everdoc.mdc", text: renderCursorRuleMdc(ctx.snapshot) },
 ];
 ---
 

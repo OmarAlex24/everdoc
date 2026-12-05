@@ -1,4 +1,4 @@
-import type { RefEntity } from "@groundtruth/ir";
+import type { RefEntity } from "@everdoc/ir";
 
 export interface EntityGroup {
   title: string;

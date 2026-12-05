@@ -1,5 +1,5 @@
-import { formatTypeShape, type RefEntity, type TypeShape } from "@groundtruth/ir";
-import { slug } from "@groundtruth/llms";
+import { formatTypeShape, type RefEntity, type TypeShape } from "@everdoc/ir";
+import { slug } from "@everdoc/llms";
 import { ArrowRightIcon, ChevronRightIcon, LinkIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { ChipLink, DiffBadge, EvidenceLink, Facts, KindBadge, SectionHeader, SourceLink, TextLink, Ticks } from "../components/site.js";

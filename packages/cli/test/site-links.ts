@@ -17,7 +17,7 @@ export interface LinkReport {
 const ENTITIES: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", "#39": "'", "#x27": "'", "#34": '"' };
 const decode = (text: string) => text.replace(/&(amp|quot|apos|lt|gt|#39|#x27|#34);/g, (_, name: string) => ENTITIES[name] ?? "");
 
-/** Endpoints served by `grt serve` and the Cloudflare worker, not by static files. */
+/** Endpoints served by `everdoc serve` and the Cloudflare worker, not by static files. */
 const DYNAMIC = /^\/(?:[a-z][a-z0-9-]*\/)?mcp$/;
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -62,7 +62,7 @@ function propLinks(value: unknown, linky: boolean, out: string[]): void {
  * Checks every link a built site can follow, straight from disk: HTML attributes and island
  * props, JSON `h`/`href` values (search index, flows, changes), Markdown and llms.txt links,
  * and CSS `url()`s (not text that merely looks like a path, such as code samples). Each local link must stay under `base`, resolve to a file the way
- * `grt serve` (and GitHub Pages) resolves clean URLs, and point at an existing `#fragment`.
+ * `everdoc serve` (and GitHub Pages) resolves clean URLs, and point at an existing `#fragment`.
  * Links to `siteUrl` are treated as local.
  */
 export function checkSiteLinks(root: string, base: string, options: { siteUrl?: string } = {}): LinkReport {
@@ -106,7 +106,7 @@ export function checkSiteLinks(root: string, base: string, options: { siteUrl?: 
       for (const match of text.matchAll(/\]\(([^)\s]+)\)/g)) links.push(match[1] as string);
     } else if (ext === ".css") {
       for (const match of text.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)) links.push(match[1] as string);
-    } else if (ext === ".json" && !/(^|\/)(snapshot|diff|groundtruth)\.json$/.test(file)) {
+    } else if (ext === ".json" && !/(^|\/)(snapshot|diff|everdoc)\.json$/.test(file)) {
       const data = JSON.parse(text) as { base?: unknown };
       jsonLinks(data, typeof data.base === "string" ? data.base : "", links);
     }

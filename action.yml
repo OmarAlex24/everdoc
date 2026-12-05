@@ -1,0 +1,122 @@
+name: Everdoc
+description: Compile a zero-LLM architecture atlas (site, llms.txt, Markdown, MCP data) or a structural PR diff report from your code.
+author: OmarAlex24
+branding:
+  icon: book-open
+  color: gray-dark
+
+inputs:
+  command:
+    description: "build: the static atlas (default). pr-check: a structural diff of the PR against its base branch."
+    default: build
+  config:
+    description: Path to everdoc.config.ts (default ./everdoc.config.ts; pr-check also runs without one).
+    default: ""
+  out:
+    description: "build: output directory (default: the config's site.outDir, dist). pr-check: report file (default .everdoc/pr-check.md)."
+    default: ""
+  base:
+    description: "build: base path the site is served from (default: the path of site.baseUrl). pr-check: base ref (default origin/<PR base branch>)."
+    default: ""
+  site-url:
+    description: "build: public URL of the site (default: site.baseUrl)."
+    default: ""
+  args:
+    description: Extra arguments for the everdoc command, e.g. "--fail-on-breaking" for pr-check.
+    default: ""
+  cache:
+    description: Restore and save the per-file fact cache (.everdoc/cache), so unchanged files are never parsed twice.
+    default: "true"
+  node-version:
+    description: Node.js version to run Everdoc with (22 or newer).
+    default: "24"
+
+outputs:
+  out-dir:
+    description: "build: absolute path of the built site. pr-check: path of the Markdown report."
+    value: ${{ steps.run.outputs.out }}
+  exit-code:
+    description: "pr-check: 0 when clean, 2 when a --fail-on-* gate tripped."
+    value: ${{ steps.run.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    # Everdoc runs from this action's own checkout (the ref in `uses:`), so the version is pinned by that ref.
+    - name: Install Everdoc
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        version="$(node -p "require('./package.json').packageManager.split('@')[1]")"
+        npx --yes "pnpm@$version" install --frozen-lockfile
+        npx --yes "pnpm@$version" build
+        echo "EVERDOC_BIN=$PWD/packages/cli/bin/everdoc.js" >> "$GITHUB_ENV"
+
+    - name: Restore the fact cache
+      if: inputs.cache == 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: .everdoc/cache
+        key: everdoc-facts-${{ inputs.command }}-${{ github.sha }}
+        restore-keys: |
+          everdoc-facts-${{ inputs.command }}-
+          everdoc-facts-
+
+    - name: everdoc ${{ inputs.command }}
+      id: run
+      shell: bash
+      env:
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_OUT: ${{ inputs.out }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_SITE_URL: ${{ inputs.site-url }}
+        INPUT_ARGS: ${{ inputs.args }}
+      run: |
+        set -euo pipefail
+        args=()
+        [ -n "$INPUT_CONFIG" ] && args+=(--config "$INPUT_CONFIG")
+        read -r -a extra <<< "$INPUT_ARGS" || true
+        case "$INPUT_COMMAND" in
+          build)
+            [ -n "$INPUT_OUT" ] && args+=(--out "$INPUT_OUT")
+            [ -n "$INPUT_BASE" ] && args+=(--base "$INPUT_BASE")
+            [ -n "$INPUT_SITE_URL" ] && args+=(--site-url "$INPUT_SITE_URL")
+            log="$RUNNER_TEMP/everdoc-build.log"
+            node "$EVERDOC_BIN" build "${args[@]}" "${extra[@]}" | tee "$log"
+            out="$(sed -n 's/^site: .* → //p' "$log" | tail -n 1)"
+            [ -n "$out" ] || { echo "::error::everdoc build did not report an output directory"; exit 1; }
+            echo "out=$out" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Everdoc atlas"
+              grep -E '^(site|llms|extract \+ diff|done)' "$log" | sed 's/^/- /'
+            } >> "$GITHUB_STEP_SUMMARY"
+            ;;
+          pr-check)
+            out="${INPUT_OUT:-.everdoc/pr-check.md}"
+            base="${INPUT_BASE:-origin/${GITHUB_BASE_REF:-main}}"
+            set +e
+            node "$EVERDOC_BIN" pr-check --base "$base" --head HEAD --out "$out" "${args[@]}" "${extra[@]}"
+            code=$?
+            set -e
+            echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+            echo "out=$(realpath -m "$out")" >> "$GITHUB_OUTPUT"
+            [ -f "$out" ] && cat "$out" >> "$GITHUB_STEP_SUMMARY"
+            [ "$code" -le 2 ] || exit "$code"
+            ;;
+          *)
+            echo "::error::Unknown command \"$INPUT_COMMAND\" (expected build or pr-check)"
+            exit 1
+            ;;
+        esac
+
+    - name: Save the fact cache
+      if: always() && inputs.cache == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: .everdoc/cache
+        key: everdoc-facts-${{ inputs.command }}-${{ github.sha }}

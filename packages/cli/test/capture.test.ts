@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { imageSize, visualsDir } from "@groundtruth/engine";
-import type { Snapshot } from "@groundtruth/ir";
+import { imageSize, visualsDir } from "@everdoc/engine";
+import type { Snapshot } from "@everdoc/ir";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isRoutePattern } from "../src/capture.js";
 import { loadPlaywright, main, PLAYWRIGHT_MISSING, runCapture } from "../src/index.js";
@@ -21,7 +21,7 @@ const page = (body) => \`<!doctype html><html><head><meta charset="utf-8"><style
 </style></head><body><main>\${body}</main></body></html>\`;
 createServer((req, res) => {
   res.setHeader("content-type", "text/html; charset=utf-8");
-  if (req.url === "/about") return res.end(page("<h1>About</h1><p>Groundtruth capture fixture.</p>"));
+  if (req.url === "/about") return res.end(page("<h1>About</h1><p>Everdoc capture fixture.</p>"));
   if (req.url !== "/") { res.statusCode = 404; return res.end(page("<h1>Not found</h1>")); }
   res.end(page('<h1>Home</h1><button id="open" onclick="document.getElementById(\\'panel\\').classList.add(\\'open\\')">Open</button><div id="panel">Panel</div>'));
 }).listen(Number(process.argv[2]), "127.0.0.1");
@@ -46,17 +46,17 @@ let workDir: string;
 let port: number;
 
 beforeAll(async () => {
-  root = mkdtempSync(join(tmpdir(), "grt-capture-"));
+  root = mkdtempSync(join(tmpdir(), "everdoc-capture-"));
   repo = join(root, "repo");
-  workDir = join(root, ".gt");
+  workDir = join(root, ".everdoc");
   port = await freePort();
   mkdirSync(join(repo, "src"), { recursive: true });
   writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "capture-app", version: "1.0.0" }));
   writeFileSync(join(repo, "src/index.ts"), "export const app = 1;\n");
   writeFileSync(join(repo, "server.mjs"), SERVER);
   writeFileSync(
-    join(repo, "groundtruth.config.ts"),
-    `import { defineConfig } from "@groundtruth/sdk";
+    join(repo, "everdoc.config.ts"),
+    `import { defineConfig } from "@everdoc/sdk";
 export default defineConfig({
   repo: ".",
   channels: { main: { branch: "main" } },
@@ -112,11 +112,11 @@ describe("route patterns", () => {
   });
 });
 
-describe("grt capture (Playwright)", () => {
+describe("everdoc capture (Playwright)", () => {
   it("loads Playwright on demand, with an install hint when it is missing", async () => {
     expect(typeof (await loadPlaywright()).chromium.launch).toBe("function");
     expect(PLAYWRIGHT_MISSING).toMatch(/npm i -D playwright/);
-    const { config } = await (await import("@groundtruth/engine")).loadConfig(join(repo, "groundtruth.config.ts"));
+    const { config } = await (await import("@everdoc/engine")).loadConfig(join(repo, "everdoc.config.ts"));
     await expect(runCapture({ config, workDir: join(root, "unused"), playwright: async () => Promise.reject(new Error(PLAYWRIGHT_MISSING)) })).rejects.toThrow(/optional dependency/);
   });
 
@@ -125,7 +125,7 @@ describe("grt capture (Playwright)", () => {
     mkdirSync(join(repo, "screens/committed"), { recursive: true });
     writeFileSync(join(repo, "screens/committed/home.light.webp"), "stale");
     const lines: string[] = [];
-    const code = await main(["capture", "--config", join(repo, "groundtruth.config.ts"), "--work-dir", workDir], { out: (text) => lines.push(text), err: (text) => lines.push(text) });
+    const code = await main(["capture", "--config", join(repo, "everdoc.config.ts"), "--work-dir", workDir], { out: (text) => lines.push(text), err: (text) => lines.push(text) });
     expect(code, lines.join("\n")).toBe(0);
     expect(lines.join("\n")).toMatch(/capture: 8 screenshots of 2 visual flows → .*manifest\.json, .*screens\/committed/);
     const shot = (step: string, theme: string) => join(workDir, "captures", "_all", "tour", `${step}.${theme}.png`);
@@ -158,10 +158,10 @@ describe("grt capture (Playwright)", () => {
     await expect(fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2000) })).rejects.toThrow();
   }, 120_000);
 
-  it("feeds grt extract: the snapshot gets the captured storyboard with hashed assets", async () => {
+  it("feeds everdoc extract: the snapshot gets the captured storyboard with hashed assets", async () => {
     const out = join(root, "out");
     const lines: string[] = [];
-    const code = await main(["extract", "--config", join(repo, "groundtruth.config.ts"), "--local-repo", repo, "--out", out, "--work-dir", workDir, "--quiet"], { out: (text) => lines.push(text), err: (text) => lines.push(text) });
+    const code = await main(["extract", "--config", join(repo, "everdoc.config.ts"), "--local-repo", repo, "--out", out, "--work-dir", workDir, "--quiet"], { out: (text) => lines.push(text), err: (text) => lines.push(text) });
     expect(code, lines.join("\n")).toBe(0);
     const snapshot = JSON.parse(readFileSync(join(out, "main", "snapshot.json"), "utf8")) as Snapshot;
     const [flow, committed] = snapshot.visualFlows ?? [];

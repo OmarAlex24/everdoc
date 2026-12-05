@@ -1,5 +1,5 @@
-import { HTTP_METHODS, makeEntityId, type Field, type HttpRouteEntity, type RouteEntity } from "@groundtruth/ir";
-import { defineExtractor, staticString } from "@groundtruth/sdk";
+import { HTTP_METHODS, makeEntityId, type Field, type HttpRouteEntity, type RouteEntity } from "@everdoc/ir";
+import { defineExtractor, staticString } from "@everdoc/sdk";
 import { sinkData } from "./util.js";
 
 interface Framework {

@@ -1,9 +1,9 @@
 /**
- * @groundtruth/extractors-js — generic, dependency-auto-detected extractor packs
+ * @everdoc/extractors-js — generic, dependency-auto-detected extractor packs
  * for JavaScript/TypeScript repositories. Every pack is driven by standard
  * library APIs and conventions; none is specific to a single project.
  */
-import type { Extractor } from "@groundtruth/sdk";
+import type { Extractor } from "@everdoc/sdk";
 import { cliExtractor } from "./cli.js";
 import { envExtractor } from "./env.js";
 import { eventsExtractor } from "./events.js";

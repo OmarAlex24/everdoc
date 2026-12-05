@@ -1,4 +1,4 @@
-import { rankFlows } from "@groundtruth/llms";
+import { rankFlows } from "@everdoc/llms";
 import type { ChannelContext } from "./context.js";
 import { REFERENCE_SECTIONS } from "./routes.js";
 import type { SearchIndex, SearchItem } from "./types.js";

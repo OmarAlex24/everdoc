@@ -24,7 +24,7 @@ describe("git token injection", () => {
     const header = env[`GIT_CONFIG_VALUE_${index}`] as string;
     expect(header).toBe(`Authorization: Basic ${Buffer.from(`x-access-token:${TOKEN}`).toString("base64")}`);
     // git itself sees the header for that host only.
-    const dir = mkdtempSync(join(tmpdir(), "grt-auth-"));
+    const dir = mkdtempSync(join(tmpdir(), "everdoc-auth-"));
     try {
       expect(git(dir, ["config", "--get-urlmatch", "http.extraheader", "https://github.example.com/org/repo"]).trim()).toBe(header);
       expect(git(dir, ["config", "--get-urlmatch", "http.extraheader", "https://evil.example.com/org/repo"], { allowFailure: true }).trim()).toBe("");
@@ -79,13 +79,13 @@ describe("in-repo mode (repo: \".\")", () => {
   const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", HOME: root, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } }).toString();
 
   beforeAll(() => {
-    root = realpathSync(mkdtempSync(join(tmpdir(), "grt-inrepo-")));
+    root = realpathSync(mkdtempSync(join(tmpdir(), "everdoc-inrepo-")));
     repo = join(root, "private-app");
     mkdirSync(join(repo, "tools"), { recursive: true });
     run(root, "init", "-q", "-b", "trunk", repo);
     writeFileSync(join(repo, "package.json"), '{ "name": "private-app" }\n');
-    writeFileSync(join(repo, "groundtruth.config.ts"), 'export default { repo: "." };\n');
-    writeFileSync(join(repo, "tools", "groundtruth.config.ts"), 'export default { repo: { local: "..", name: "Private App" }, site: { title: "Atlas" } };\n');
+    writeFileSync(join(repo, "everdoc.config.ts"), 'export default { repo: "." };\n');
+    writeFileSync(join(repo, "tools", "everdoc.config.ts"), 'export default { repo: { local: "..", name: "Private App" }, site: { title: "Atlas" } };\n');
     run(repo, "add", "-A");
     run(repo, "commit", "-q", "-m", "init");
   });
@@ -94,7 +94,7 @@ describe("in-repo mode (repo: \".\")", () => {
 
   it("reads the git root and the SSH origin for permalinks", async () => {
     run(repo, "remote", "add", "origin", "git@github.com:acme/private-app.git");
-    const { config } = await loadConfig(join(repo, "groundtruth.config.ts"));
+    const { config } = await loadConfig(join(repo, "everdoc.config.ts"));
     expect(config.repo).toStrictEqual({ url: "git@github.com:acme/private-app.git", name: "acme/private-app", webUrl: "https://github.com/acme/private-app", local: repo });
     expect(config.site.title).toBe("acme/private-app");
     run(repo, "remote", "remove", "origin");
@@ -102,7 +102,7 @@ describe("in-repo mode (repo: \".\")", () => {
 
   it("drops credentials from an HTTPS origin and resolves paths against the config file", async () => {
     run(repo, "remote", "add", "origin", `https://x-access-token:${TOKEN}@github.com/acme/private-app.git`);
-    const { config } = await loadConfig(join(repo, "tools", "groundtruth.config.ts"));
+    const { config } = await loadConfig(join(repo, "tools", "everdoc.config.ts"));
     expect(config.repo).toStrictEqual({ url: "https://github.com/acme/private-app.git", name: "Private App", webUrl: "https://github.com/acme/private-app", local: repo });
     expect(config.site.title).toBe("Atlas");
     expect(JSON.stringify(config)).not.toContain(TOKEN);
@@ -111,7 +111,7 @@ describe("in-repo mode (repo: \".\")", () => {
 
   it("falls back to the directory name without a remote, leaving the clone untouched", async () => {
     const before = [run(repo, "status", "--porcelain"), run(repo, "branch", "--show-current"), run(repo, "rev-parse", "HEAD")];
-    const { config } = await loadConfig(join(repo, "groundtruth.config.ts"));
+    const { config } = await loadConfig(join(repo, "everdoc.config.ts"));
     expect(config.repo).toStrictEqual({ url: "", name: "private-app", local: repo });
     expect([run(repo, "status", "--porcelain"), run(repo, "branch", "--show-current"), run(repo, "rev-parse", "HEAD")]).toEqual(before);
   });

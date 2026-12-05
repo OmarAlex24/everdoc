@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeEntityId, type Diagnostic, type RefEntity } from "@groundtruth/ir";
+import { makeEntityId, type Diagnostic, type RefEntity } from "@everdoc/ir";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { analyzeChanges, classifyCommit, CODE_FILE, imageSize, ingestVisualFlows, readChangeLog, visualsDir, type ChangeRecord } from "../src/index.js";
 import { makePng } from "./png.js";
@@ -107,7 +107,7 @@ describe("git change log and visual flow ingestion", () => {
     execFileSync("git", args, { cwd: repo, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z", GIT_CONFIG_NOSYSTEM: "1", HOME: root } }).trim();
 
   beforeAll(() => {
-    root = mkdtempSync(join(tmpdir(), "grt-visuals-"));
+    root = mkdtempSync(join(tmpdir(), "everdoc-visuals-"));
     repo = join(root, "repo");
     mkdirSync(join(repo, "docs/screens"), { recursive: true });
     writeFileSync(join(repo, "a.ts"), "export const a = 1;\n");
@@ -134,7 +134,7 @@ describe("git change log and visual flow ingestion", () => {
   });
 
   it("copies repository and config-relative screenshots under content-hashed names", async () => {
-    const workDir = join(root, ".gt");
+    const workDir = join(root, ".everdoc");
     const diagnostics: Diagnostic[] = [];
     const route: RefEntity = { id: makeEntityId("route", "/settings"), kind: "route", name: "/settings", path: "/settings", source: { path: "a.ts" } };
     const flows = await ingestVisualFlows({
@@ -174,7 +174,7 @@ describe("git change log and visual flow ingestion", () => {
     expect(readFileSync(join(visualsDir(workDir, "stable"), home?.images.light?.path as string)).equals(readFileSync(join(repo, "docs/screens/home-light.png")))).toBe(true);
     expect(diagnostics.map((diagnostic) => diagnostic.code).sort()).toEqual(["visual/missing-image", "visual/not-captured", "visual/unknown-entity"]);
 
-    // grt capture's manifest feeds capture flows; stale assets are replaced.
+    // everdoc capture's manifest feeds capture flows; stale assets are replaced.
     mkdirSync(join(workDir, "captures", "_all", "live"), { recursive: true });
     writeFileSync(join(workDir, "captures", "_all", "live", "x.dark.png"), makePng(32, 20));
     writeFileSync(join(workDir, "captures", "manifest.json"), JSON.stringify({ version: 1, flows: { live: { "*": { x: { dark: "captures/_all/live/x.dark.png" } } } } }));
@@ -184,7 +184,7 @@ describe("git change log and visual flow ingestion", () => {
   });
 
   it("reads committed captures from capture.dir: recompressed copies first, a channel's own folder over the shared one", async () => {
-    const workDir = join(root, ".gt-dir");
+    const workDir = join(root, ".everdoc-dir");
     const dir = join(root, "visuals", "live");
     mkdirSync(join(dir, "nightly"), { recursive: true });
     const webp = Buffer.alloc(30);

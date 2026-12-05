@@ -2,7 +2,7 @@
  * Serializable view models for the insights, rules, blast radius, and walkthrough UI: plain JSON
  * with resolved hrefs, so islands never see the raw snapshot.
  */
-import { computeBlastRadius, formatPercent, VISUAL_THEMES, type CommitRef, type ContractProtocol, type Hotspot, type Id, type RuleEvidence, type VisualFlow, type VisualImage } from "@groundtruth/ir";
+import { computeBlastRadius, formatPercent, VISUAL_THEMES, type CommitRef, type ContractProtocol, type Hotspot, type Id, type RuleEvidence, type VisualFlow, type VisualImage } from "@everdoc/ir";
 import type { ChannelContext } from "./context.js";
 import { commitUrl, prUrl } from "./diff.js";
 import { visualAssetPath } from "./routes.js";

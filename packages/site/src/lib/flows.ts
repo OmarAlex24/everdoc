@@ -1,5 +1,5 @@
-import { formatTypeShape, type Flow, type FlowStep, type RefEntity, type TypeShape } from "@groundtruth/ir";
-import { isKeyFlow, rankFlows } from "@groundtruth/llms";
+import { formatTypeShape, type Flow, type FlowStep, type RefEntity, type TypeShape } from "@everdoc/ir";
+import { isKeyFlow, rankFlows } from "@everdoc/llms";
 import type { ChannelContext } from "./context.js";
 import { edgeProtocol, entityProtocol, type DiffMark } from "./protocol.js";
 import type { FlowListItem, SequenceLifeline, SequenceModel, SequenceStep, StepKind } from "./types.js";

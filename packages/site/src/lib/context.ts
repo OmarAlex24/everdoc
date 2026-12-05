@@ -1,5 +1,5 @@
-import { repoWebUrl, type ChannelSummaries, type DocPage, type EntityChange, type GraphEdge, type GraphNode, type Id, type RefEntity, type Snapshot, type SnapshotDiff, type SourceRef, type Workspace } from "@groundtruth/ir";
-import { comparePagePath, permalink, planPages, renderMarkdownPages, slug, type PagePlan } from "@groundtruth/llms";
+import { repoWebUrl, type ChannelSummaries, type DocPage, type EntityChange, type GraphEdge, type GraphNode, type Id, type RefEntity, type Snapshot, type SnapshotDiff, type SourceRef, type Workspace } from "@everdoc/ir";
+import { comparePagePath, permalink, planPages, renderMarkdownPages, slug, type PagePlan } from "@everdoc/llms";
 import type { SiteData } from "./data.js";
 
 /** Normalizes a base path to `/` or `/prefix/`. */

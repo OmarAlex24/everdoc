@@ -1,4 +1,4 @@
-import type { TypeShape } from "@groundtruth/ir";
+import type { TypeShape } from "@everdoc/ir";
 import type { ChannelContext } from "./context.js";
 
 /** Field name shared by every object member of a union whose type is a literal in each (e.g. `_tag`, `type`). */

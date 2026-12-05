@@ -1,4 +1,4 @@
-import { makeEntityId, type HttpMethod, type HttpRouteEntity, type Id, type SourceRef } from "@groundtruth/ir";
+import { makeEntityId, type HttpMethod, type HttpRouteEntity, type Id, type SourceRef } from "@everdoc/ir";
 import {
   DYNAMIC_SEGMENT,
   clientPathFromPattern,
@@ -13,7 +13,7 @@ import {
   staticString,
   type SinkFactData,
   type TraceCall,
-} from "@groundtruth/sdk";
+} from "@everdoc/sdk";
 import type { Token } from "./lexer.js";
 import { attrArgs, collectCalls, enclosingFn, inSkipped, parseRust, readPath, splitTopLevel, stringLiteral, strExpr, type CallRef, type RustFile, type StrExpr } from "./parse.js";
 import { RUST_FILES } from "./program.js";

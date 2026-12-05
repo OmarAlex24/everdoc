@@ -1,5 +1,5 @@
-import { makeEntityId, type Field, type McpPromptEntity, type McpResourceEntity, type McpToolEntity, type SourceRef, type TypeShape } from "@groundtruth/ir";
-import { defineExtractor, getEntry, staticPattern, type ProgramView, type StaticValue } from "@groundtruth/sdk";
+import { makeEntityId, type Field, type McpPromptEntity, type McpResourceEntity, type McpToolEntity, type SourceRef, type TypeShape } from "@everdoc/ir";
+import { defineExtractor, getEntry, staticPattern, type ProgramView, type StaticValue } from "@everdoc/sdk";
 import { shapeContext } from "./schemas.js";
 import { callAt, sinkData, str, text, toShape, type ShapeContext } from "./util.js";
 

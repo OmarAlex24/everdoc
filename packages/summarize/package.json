@@ -1,18 +1,31 @@
 {
-  "name": "@groundtruth/summarize",
+  "name": "@everdoc/summarize",
   "version": "0.1.0",
-  "description": "Optional, provider-agnostic, content-hash-cached human summaries for Groundtruth snapshots and diffs (overview, workspaces, key flows, compare TL;DRs) as a summaries.json overlay",
+  "description": "Optional, provider-agnostic, content-hash-cached human summaries for Everdoc snapshots and diffs (overview, workspaces, key flows, compare TL;DRs) as a summaries.json overlay",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OmarAlex24/groundtruth.git",
+    "url": "git+https://github.com/OmarAlex24/everdoc.git",
     "directory": "packages/summarize"
   },
+  "homepage": "https://github.com/OmarAlex24/everdoc/tree/main/packages/summarize#readme",
+  "bugs": {
+    "url": "https://github.com/OmarAlex24/everdoc/issues"
+  },
+  "keywords": [
+    "everdoc",
+    "architecture",
+    "documentation",
+    "static-analysis",
+    "llms-txt",
+    "mcp",
+    "summaries"
+  ],
   "exports": {
     ".": {
-      "@groundtruth/source": "./src/index.ts",
+      "@everdoc/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
@@ -27,6 +40,9 @@
   "engines": {
     "node": ">=22"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
@@ -34,8 +50,8 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@groundtruth/ir": "workspace:^",
-    "@groundtruth/llms": "workspace:^",
-    "@groundtruth/sdk": "workspace:^"
+    "@everdoc/ir": "workspace:^",
+    "@everdoc/llms": "workspace:^",
+    "@everdoc/sdk": "workspace:^"
   }
 }

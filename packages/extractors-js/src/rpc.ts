@@ -1,5 +1,5 @@
-import { makeEntityId, type Id, type RpcEntity, type SourceRef, type TypeShape } from "@groundtruth/ir";
-import { defineExtractor, getEntry, staticString, type LinkCtx, type ProgramView, type StaticValue } from "@groundtruth/sdk";
+import { makeEntityId, type Id, type RpcEntity, type SourceRef, type TypeShape } from "@everdoc/ir";
+import { defineExtractor, getEntry, staticString, type LinkCtx, type ProgramView, type StaticValue } from "@everdoc/sdk";
 import { shapeContext } from "./schemas.js";
 import { namespaceOf, sinkData, text, toShape } from "./util.js";
 

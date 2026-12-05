@@ -1,4 +1,4 @@
-import { makeEntityId, type CliCommandEntity, type CliFlag, type Field, type Id, type SourceRef, type TypeShape } from "@groundtruth/ir";
+import { makeEntityId, type CliCommandEntity, type CliFlag, type Field, type Id, type SourceRef, type TypeShape } from "@everdoc/ir";
 import {
   alternatives,
   defineExtractor,
@@ -8,7 +8,7 @@ import {
   type LinkCtx,
   type ProgramView,
   type StaticValue,
-} from "@groundtruth/sdk";
+} from "@everdoc/sdk";
 import { callAt, namespaceCall, sinkData, str, text } from "./util.js";
 
 const EFFECT_CLI = ["@effect/cli", "effect/cli", "effect/unstable/cli", "effect"];

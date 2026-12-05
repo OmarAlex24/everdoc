@@ -205,7 +205,7 @@ export function buildSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
       channel: "stable",
       committedAt: "2026-11-01T12:00:00Z",
       generatedAt: "2026-11-02T08:30:00.000Z",
-      generator: { name: "groundtruth", version: "0.1.0" },
+      generator: { name: "everdoc", version: "0.1.0" },
       durationMs: 1234,
     },
     workspaces: [

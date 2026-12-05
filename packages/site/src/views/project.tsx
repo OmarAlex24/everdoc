@@ -1,4 +1,4 @@
-import { REF_ENTITY_KINDS, refEntityKindLabel, type Snapshot } from "@groundtruth/ir";
+import { REF_ENTITY_KINDS, refEntityKindLabel, type Snapshot } from "@everdoc/ir";
 import { ArrowUpRightIcon, ChevronRightIcon, TagIcon } from "lucide-react";
 import { EvidenceLink, ExternalLink, Meter, ProtocolDot, SectionHeader, SourceLink, StatGrid, TextLink } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";

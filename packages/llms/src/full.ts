@@ -1,4 +1,4 @@
-import { formatTypeShape, REF_ENTITY_KINDS, type GraphEdge, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape } from "@groundtruth/ir";
+import { formatTypeShape, REF_ENTITY_KINDS, type GraphEdge, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape } from "@everdoc/ir";
 import { capitalize, cmp, code, kindCounts, kindTitle, oneLine, planPages, shortName, shortSha, sourceLabel } from "./plan.js";
 
 const SIG = { maxDepth: 1, maxItems: 6, maxLength: 140 } as const;
@@ -28,7 +28,7 @@ export function renderLlmsFullTxt(snapshot: Snapshot, diff?: SnapshotDiff): stri
   const out: string[] = [];
 
   out.push(`# ${meta.repo.name} (${meta.channel ?? "snapshot"}: ${meta.ref ?? shortSha(meta.commit)})`, "");
-  out.push(`> Groundtruth snapshot of ${meta.repo.url} at commit ${meta.commit}${meta.committedAt ? ` (${meta.committedAt})` : ""}. Compiled from source by static analysis; no LLM. Content hash ${snapshot.contentHash}.`, "");
+  out.push(`> Everdoc snapshot of ${meta.repo.url} at commit ${meta.commit}${meta.committedAt ? ` (${meta.committedAt})` : ""}. Compiled from source by static analysis; no LLM. Content hash ${snapshot.contentHash}.`, "");
   out.push(`Counts: ${snapshot.workspaces.length} workspaces, ${snapshot.flows.length} flows, ${snapshot.docs.length} docs, ${REF_ENTITY_KINDS.filter((kind) => counts.get(kind)).map((kind) => `${counts.get(kind)} ${kindTitle(kind, counts.get(kind))}`).join(", ")}.`, "");
   out.push("Conventions: `name*` = required; `name?` = optional; `=value` = default; locations are `path:line` relative to the repository root.", "");
 

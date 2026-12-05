@@ -102,7 +102,7 @@ export default function RulesExplorer({ rules, exports, rawHref, skillHref }: { 
         <Empty className="py-12">
           <EmptyHeader>
             <EmptyTitle>No rules yet</EmptyTitle>
-            <EmptyDescription>Rules come from insights computed at extraction. Re-extract this channel with the current Groundtruth to generate them.</EmptyDescription>
+            <EmptyDescription>Rules come from insights computed at extraction. Re-extract this channel with the current Everdoc to generate them.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (

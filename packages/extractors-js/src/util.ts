@@ -1,4 +1,4 @@
-import { makeEntityId, type Field, type Id, type SourceRef, type TypeShape } from "@groundtruth/ir";
+import { makeEntityId, type Field, type Id, type SourceRef, type TypeShape } from "@everdoc/ir";
 import {
   type CallSite,
   foldCandidates,
@@ -10,7 +10,7 @@ import {
   type ProgramView,
   type SinkFactData,
   type StaticValue,
-} from "@groundtruth/sdk";
+} from "@everdoc/sdk";
 
 export const EFFECT_MODULES = ["effect", "@effect/*", "effect/**"] as const;
 

@@ -1,5 +1,5 @@
-import { makeEntityId, type RpcEntity, type TypeShape } from "@groundtruth/ir";
-import { defineExtractor, type Fact } from "@groundtruth/sdk";
+import { makeEntityId, type RpcEntity, type TypeShape } from "@everdoc/ir";
+import { defineExtractor, type Fact } from "@everdoc/sdk";
 import { derives, parseRust } from "./parse.js";
 import { RUST_FILES } from "./program.js";
 import { rustIndex, type CrateInfo, type RustIndex } from "./resolve.js";

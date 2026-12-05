@@ -1,18 +1,32 @@
 {
-  "name": "@groundtruth/engine",
+  "name": "@everdoc/engine",
   "version": "0.1.0",
-  "description": "Groundtruth engine: deterministic, zero-LLM static extraction pipeline (channels, file walking, parsing, constant evaluation, linking, graph, flows, docs, history)",
+  "description": "Everdoc engine: deterministic, zero-LLM static extraction pipeline (channels, file walking, parsing, constant evaluation, linking, graph, flows, docs, history)",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OmarAlex24/groundtruth.git",
+    "url": "git+https://github.com/OmarAlex24/everdoc.git",
     "directory": "packages/engine"
   },
+  "homepage": "https://github.com/OmarAlex24/everdoc/tree/main/packages/engine#readme",
+  "bugs": {
+    "url": "https://github.com/OmarAlex24/everdoc/issues"
+  },
+  "keywords": [
+    "everdoc",
+    "architecture",
+    "documentation",
+    "static-analysis",
+    "llms-txt",
+    "mcp",
+    "engine",
+    "git"
+  ],
   "exports": {
     ".": {
-      "@groundtruth/source": "./src/index.ts",
+      "@everdoc/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
@@ -27,6 +41,9 @@
   "engines": {
     "node": ">=22"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
@@ -34,8 +51,8 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@groundtruth/ir": "workspace:^",
-    "@groundtruth/sdk": "workspace:^",
+    "@everdoc/ir": "workspace:^",
+    "@everdoc/sdk": "workspace:^",
     "jiti": "^2.7.0",
     "oxc-parser": "^0.161.0",
     "oxc-resolver": "^11.25.0",

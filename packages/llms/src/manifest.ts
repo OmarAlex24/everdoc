@@ -1,15 +1,15 @@
 import type { LlmsTxtContext } from "./llms-txt.js";
 
 /** File name of the site manifest written next to the channel directories. */
-export const SITE_MANIFEST_FILE = "groundtruth.json";
+export const SITE_MANIFEST_FILE = "everdoc.json";
 
 /**
- * Index of a generated Groundtruth output directory or static site: which channels
+ * Index of a generated Everdoc output directory or static site: which channels
  * and compare pairs exist. Lets readers (the MCP server, the site) discover data
  * over plain HTTP, where directories cannot be listed.
  */
 export interface SiteManifest {
-  generator: "groundtruth";
+  generator: "everdoc";
   version: 1;
   title: string;
   siteUrl?: string;
@@ -23,7 +23,7 @@ export interface SiteManifest {
 export function buildSiteManifest(ctx: LlmsTxtContext): SiteManifest {
   const first = ctx.channels[0]?.snapshot.meta.repo;
   const manifest: SiteManifest = {
-    generator: "groundtruth",
+    generator: "everdoc",
     version: 1,
     title: ctx.title,
     channels: ctx.channels.map((channel) => {

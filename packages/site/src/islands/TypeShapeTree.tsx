@@ -1,4 +1,4 @@
-import type { Field, TypeShape } from "@groundtruth/ir";
+import type { Field, TypeShape } from "@everdoc/ir";
 import type { ReactNode } from "react";
 import { unionDiscriminant } from "../lib/shape.js";
 

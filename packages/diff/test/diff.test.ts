@@ -1,4 +1,4 @@
-import { canonicalStringify, makeEntityId, type GitRangeCommit, type RefEntity, type SnapshotDiff } from "@groundtruth/ir";
+import { canonicalStringify, makeEntityId, type GitRangeCommit, type RefEntity, type SnapshotDiff } from "@everdoc/ir";
 import { describe, expect, it } from "vitest";
 import { changedEntityPaths, diffSnapshots } from "../src/index.js";
 import { cli, doc, env, lit, makeSnapshot, num, obj, ref, rpc, schema, str, ws } from "./helpers.js";

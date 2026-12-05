@@ -1,4 +1,4 @@
-import { canonicalStringify, formatTypeShape, normalizeTypeShape, type DiffSeverity, type Field, type FieldChange, type ObjectShape, type TypeShape } from "@groundtruth/ir";
+import { canonicalStringify, formatTypeShape, normalizeTypeShape, type DiffSeverity, type Field, type FieldChange, type ObjectShape, type TypeShape } from "@everdoc/ir";
 
 /**
  * Direction data flows through a shape:

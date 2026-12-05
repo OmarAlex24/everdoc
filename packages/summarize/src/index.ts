@@ -1,5 +1,5 @@
 /**
- * @groundtruth/summarize — optional, surgical human summaries for Groundtruth snapshots: a 2–3
+ * @everdoc/summarize — optional, surgical human summaries for Everdoc snapshots: a 2–3
  * sentence repository overview, one or two sentences per workspace and package family, a
  * narrative per key flow, and a TL;DR per channel diff. Written to a `summaries.json` overlay
  * (snapshots are never touched), cached by content hash so unchanged slices cost zero tokens,

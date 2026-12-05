@@ -1,4 +1,4 @@
-import type { Field, TypeShape } from "@groundtruth/ir";
+import type { Field, TypeShape } from "@everdoc/ir";
 import type { Token } from "./lexer.js";
 import { attrArgs, renameCase, splitTopLevel, stringLiteral, tokensText, type Attr, type FieldDecl, type VariantDecl } from "./parse.js";
 

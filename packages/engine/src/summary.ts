@@ -1,4 +1,4 @@
-import type { TypeShape } from "@groundtruth/ir";
+import type { TypeShape } from "@everdoc/ir";
 
 /**
  * Symbolic, module-local value produced by the per-file summarizer. Symbols

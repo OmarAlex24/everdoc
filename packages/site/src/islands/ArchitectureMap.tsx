@@ -501,7 +501,7 @@ function MapCanvas({ view, views, onView, height, compact, deltaBase, exploreHre
   const focusNode = selection?.type === "node" ? selection.id : hoverNode;
   const focusBundle = selection?.type === "bundle" ? selection.id : hoverBundle;
   const lit = useMemo(() => spotlight(layout, focusNode, focusBundle), [layout, focusNode, focusBundle]);
-  const markers = `gt-arrow-${useId().replace(/:/g, "")}`;
+  const markers = `everdoc-arrow-${useId().replace(/:/g, "")}`;
   const select = useCallback((id: string) => setSelection({ type: "bundle", id }), []);
 
   const nodes: DiagramNode[] = useMemo(() => {
@@ -610,7 +610,7 @@ function MapCanvas({ view, views, onView, height, compact, deltaBase, exploreHre
           <ZoomControls />
         </div>
       </div>
-      <FramePanel ref={panel} className="gt-diagram relative overflow-hidden p-0" style={{ height }}>
+      <FramePanel ref={panel} className="everdoc-diagram relative overflow-hidden p-0" style={{ height }}>
         <Markers prefix={markers} />
         <ReactFlow<DiagramNode, BundleEdge>
           nodes={nodes}

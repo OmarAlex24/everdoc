@@ -1,8 +1,8 @@
-import { canonicalStringify, makeEntityId, type Snapshot } from "@groundtruth/ir";
+import { canonicalStringify, makeEntityId, type Snapshot } from "@everdoc/ir";
 import { describe, expect, it } from "vitest";
 import { buildSnapshot } from "../../ir/test/fixture.js";
 import { comparePagePath, flowDocPath, MAX_FLOW_PAGES, MAX_SCHEMAS_PER_PAGE, planPages, rankFlows, renderDiffMarkdown, renderLlmsFullTxt, renderLlmsTxt, renderMarkdownPages, schemaGroups } from "../src/index.js";
-import type { SnapshotDiff } from "@groundtruth/ir";
+import type { SnapshotDiff } from "@everdoc/ir";
 
 const stable = buildSnapshot();
 const nightly: Snapshot = buildSnapshot({ meta: { ...stable.meta, channel: "nightly", ref: "main", commit: "fedcba9876543210fedcba9876543210fedcba98" } });

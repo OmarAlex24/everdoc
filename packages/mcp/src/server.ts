@@ -1,6 +1,6 @@
-import { diffSnapshots } from "@groundtruth/diff";
-import { DIFF_SEVERITIES, REF_ENTITY_KINDS, RULE_CATEGORIES, type RuleCategory, type Snapshot, type SnapshotDiff } from "@groundtruth/ir";
-import { renderAgentsRulesMarkdown, renderCursorRuleMdc, renderMarkdownPages, renderSkillMarkdown } from "@groundtruth/llms";
+import { diffSnapshots } from "@everdoc/diff";
+import { DIFF_SEVERITIES, REF_ENTITY_KINDS, RULE_CATEGORIES, type RuleCategory, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
+import { renderAgentsRulesMarkdown, renderCursorRuleMdc, renderMarkdownPages, renderSkillMarkdown } from "@everdoc/llms";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -9,24 +9,24 @@ import { z } from "zod";
 import type { DataSource } from "./data-source.js";
 import { architecture, docDetails, entityDetails, findEntity, findFlow, flowDetails, HOTSPOT_QUERY_SCOPES, hotspotsOf, impactOf, rulesOf, search, SEARCH_TYPES, usagesOf, type HotspotQueryScope } from "./query.js";
 
-export const MCP_SERVER_NAME = "groundtruth";
+export const MCP_SERVER_NAME = "everdoc";
 export const MCP_SERVER_VERSION = "0.1.0";
 
-export interface GroundtruthMcpOptions {
+export interface EverdocMcpOptions {
   /** Channel used when a tool call omits `channel`. Defaults to `stable`, else the first channel. */
   defaultChannel?: string;
   name?: string;
   version?: string;
 }
 
-const INSTRUCTIONS = `Groundtruth exposes a repository's architecture, compiled from source by static analysis (no LLM): workspaces, protocol edges, reference entities (CLI commands, env vars, RPC methods, HTTP routes, IPC channels, MCP tools, UI routes, schemas), execution flows, documentation drift, and structural diffs between release channels.
+const INSTRUCTIONS = `Everdoc exposes a repository's architecture, compiled from source by static analysis (no LLM): workspaces, protocol edges, reference entities (CLI commands, env vars, RPC methods, HTTP routes, IPC channels, MCP tools, UI routes, schemas), execution flows, documentation drift, and structural diffs between release channels.
 Start with \`search\` to find IDs, then \`get_entity\` / \`find_usages\` / \`get_flow\`. Use \`get_architecture\` for the big picture and \`diff_channels\` for what changed between channels (breaking changes come with commit/PR evidence). Before editing, call \`get_impact\` for the blast radius of a workspace or entity, \`get_hotspots\` for files that keep absorbing fixes and files that change together, and \`get_rules\` for the repository's evidence-backed engineering rules. Every tool accepts an optional \`channel\`. Rendered Markdown pages are available as \`docs://{channel}/{path}\` resources.`;
 
 const pageCache = new WeakMap<Snapshot, Record<string, string>>();
 const diffCache = new WeakMap<Snapshot, WeakMap<Snapshot, SnapshotDiff>>();
 
 /** Creates an MCP server whose tools and resources read from `dataSource`. */
-export function createGroundtruthMcpServer(dataSource: DataSource, options: GroundtruthMcpOptions = {}): McpServer {
+export function createEverdocMcpServer(dataSource: DataSource, options: EverdocMcpOptions = {}): McpServer {
   const server = new McpServer({ name: options.name ?? MCP_SERVER_NAME, version: options.version ?? MCP_SERVER_VERSION }, { instructions: INSTRUCTIONS });
 
   const resolveChannel = async (requested: string | undefined): Promise<string> => {
@@ -333,7 +333,7 @@ export function createGroundtruthMcpServer(dataSource: DataSource, options: Grou
         return { resources };
       },
     }),
-    { title: "Rendered Markdown pages", description: "Every Groundtruth page as Markdown: index, architecture, flows, references, changes, coverage, and compare pages.", mimeType: "text/markdown" },
+    { title: "Rendered Markdown pages", description: "Every Everdoc page as Markdown: index, architecture, flows, references, changes, coverage, and compare pages.", mimeType: "text/markdown" },
     async (uri, variables) => {
       const channel = String(variables["channel"]);
       const path = String(Array.isArray(variables["path"]) ? variables["path"].join("/") : variables["path"]).replace(/#.*$/, "");
@@ -348,14 +348,14 @@ export function createGroundtruthMcpServer(dataSource: DataSource, options: Grou
   return server;
 }
 
-/** Serves `dataSource` over stdio (used by `grt mcp`). Resolves once connected. */
-export async function startStdioMcpServer(dataSource: DataSource, options: GroundtruthMcpOptions = {}): Promise<McpServer> {
-  const server = createGroundtruthMcpServer(dataSource, options);
+/** Serves `dataSource` over stdio (used by `everdoc mcp`). Resolves once connected. */
+export async function startStdioMcpServer(dataSource: DataSource, options: EverdocMcpOptions = {}): Promise<McpServer> {
+  const server = createEverdocMcpServer(dataSource, options);
   await server.connect(new StdioServerTransport());
   return server;
 }
 
-export interface McpFetchHandlerOptions extends GroundtruthMcpOptions {
+export interface McpFetchHandlerOptions extends EverdocMcpOptions {
   /** Add permissive CORS headers so browser-based MCP clients can connect. Default `true`. */
   cors?: boolean;
 }
@@ -389,7 +389,7 @@ export function createMcpFetchHandler(dataSource: DataSource, options: McpFetchH
     let defaultChannel = options.defaultChannel;
     const match = /\/([a-z][a-z0-9-]*)\/mcp\/?$/.exec(new URL(request.url).pathname);
     if (match && (await dataSource.channels()).includes(match[1] as string)) defaultChannel = match[1];
-    const server = createGroundtruthMcpServer(dataSource, { ...options, ...(defaultChannel ? { defaultChannel } : {}) });
+    const server = createEverdocMcpServer(dataSource, { ...options, ...(defaultChannel ? { defaultChannel } : {}) });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     try {

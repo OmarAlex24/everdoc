@@ -3,10 +3,10 @@ import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runExtract } from "@groundtruth/engine";
-import { validateSnapshot, type GraphEdge, type RefEntity, type Snapshot, type SnapshotDiff } from "@groundtruth/ir";
-import { assertSnapshotDeterministic } from "@groundtruth/sdk";
-import { buildMapView, channelContext, layoutDiagram, loadSiteData } from "@groundtruth/site";
+import { runExtract } from "@everdoc/engine";
+import { validateSnapshot, type GraphEdge, type RefEntity, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
+import { assertSnapshotDeterministic } from "@everdoc/sdk";
+import { buildMapView, channelContext, layoutDiagram, loadSiteData } from "@everdoc/site";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { builtInExtractors, doctor, main } from "../src/index.js";
 
@@ -15,7 +15,7 @@ const FIXTURE = fileURLToPath(new URL("./fixtures/polyglot", import.meta.url));
 
 /** Copies the fixture into a git repository: `v1.0.0` (stable), then one commit on `main` (nightly). */
 function createPolyglotRepo(): string {
-  const root = mkdtempSync(join(tmpdir(), "grt-polyglot-"));
+  const root = mkdtempSync(join(tmpdir(), "everdoc-polyglot-"));
   const repo = join(root, "repo");
   cpSync(FIXTURE, repo, { recursive: true });
   let tick = 0;
@@ -47,7 +47,7 @@ let stable: Snapshot;
 let nightly: Snapshot;
 
 const extract = (dir: string, cache = true) =>
-  runExtract({ configPath: join(repo, "groundtruth.config.ts"), localRepo: repo, out: join(dirname(repo), dir), workDir: join(dirname(repo), ".gt"), cache, extractors: builtInExtractors });
+  runExtract({ configPath: join(repo, "everdoc.config.ts"), localRepo: repo, out: join(dirname(repo), dir), workDir: join(dirname(repo), ".everdoc"), cache, extractors: builtInExtractors });
 
 const entity = <K extends RefEntity["kind"]>(snapshot: Snapshot, kind: K, name: string) =>
   snapshot.entities.find((item) => item.kind === kind && item.name === name) as Extract<RefEntity, { kind: K }> | undefined;
@@ -58,7 +58,7 @@ beforeAll(async () => {
   repo = createPolyglotRepo();
   out = join(dirname(repo), "out");
   const lines: string[] = [];
-  const code = await main(["extract", "--config", join(repo, "groundtruth.config.ts"), "--local-repo", repo, "--out", out, "--work-dir", join(dirname(repo), ".gt")], { out: (text) => lines.push(text), err: () => {} });
+  const code = await main(["extract", "--config", join(repo, "everdoc.config.ts"), "--local-repo", repo, "--out", out, "--work-dir", join(dirname(repo), ".everdoc")], { out: (text) => lines.push(text), err: () => {} });
   expect(code, lines.join("\n")).toBe(0);
   stable = JSON.parse(readFileSync(join(out, "stable/snapshot.json"), "utf8")) as Snapshot;
   nightly = JSON.parse(readFileSync(join(out, "nightly/snapshot.json"), "utf8")) as Snapshot;

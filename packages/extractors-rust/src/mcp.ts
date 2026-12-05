@@ -1,5 +1,5 @@
-import { makeEntityId, type Field, type McpToolEntity, type SourceRef, type TypeShape } from "@groundtruth/ir";
-import { defineExtractor } from "@groundtruth/sdk";
+import { makeEntityId, type Field, type McpToolEntity, type SourceRef, type TypeShape } from "@everdoc/ir";
+import { defineExtractor } from "@everdoc/sdk";
 import type { Token } from "./lexer.js";
 import { attrArgs, armArrow, armBody, collectCalls, enclosingFn, inSkipped, parseRust, splitTopLevel, strExpr, type CallRef, type RustFile, type StrExpr } from "./parse.js";
 import { RUST_FILES } from "./program.js";

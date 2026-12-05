@@ -1,4 +1,4 @@
-import { computeSnapshotContentHash, makeEdgeId, makeEntityId, type DocPage, type GraphEdge, type GraphNode, type RefEntity, type Role, type Snapshot, type TypeShape, type Workspace } from "@groundtruth/ir";
+import { computeSnapshotContentHash, makeEdgeId, makeEntityId, type DocPage, type GraphEdge, type GraphNode, type RefEntity, type Role, type Snapshot, type TypeShape, type Workspace } from "@everdoc/ir";
 
 export const str: TypeShape = { kind: "primitive", name: "string" };
 export const num: TypeShape = { kind: "primitive", name: "number" };

@@ -20,34 +20,34 @@ importers:
 
   packages/cli:
     dependencies:
-      '@groundtruth/diff':
+      '@everdoc/diff':
         specifier: workspace:^
         version: link:../diff
-      '@groundtruth/engine':
+      '@everdoc/engine':
         specifier: workspace:^
         version: link:../engine
-      '@groundtruth/extractors-js':
+      '@everdoc/extractors-js':
         specifier: workspace:^
         version: link:../extractors-js
-      '@groundtruth/extractors-rust':
+      '@everdoc/extractors-rust':
         specifier: workspace:^
         version: link:../extractors-rust
-      '@groundtruth/ir':
+      '@everdoc/ir':
         specifier: workspace:^
         version: link:../ir
-      '@groundtruth/llms':
+      '@everdoc/llms':
         specifier: workspace:^
         version: link:../llms
-      '@groundtruth/mcp':
+      '@everdoc/mcp':
         specifier: workspace:^
         version: link:../mcp
-      '@groundtruth/sdk':
+      '@everdoc/sdk':
         specifier: workspace:^
         version: link:../sdk
-      '@groundtruth/site':
+      '@everdoc/site':
         specifier: workspace:^
         version: link:../site
-      '@groundtruth/summarize':
+      '@everdoc/summarize':
         specifier: workspace:^
         version: link:../summarize
     devDependencies:
@@ -57,16 +57,16 @@ importers:
 
   packages/diff:
     dependencies:
-      '@groundtruth/ir':
+      '@everdoc/ir':
         specifier: workspace:^
         version: link:../ir
 
   packages/engine:
     dependencies:
-      '@groundtruth/ir':
+      '@everdoc/ir':
         specifier: workspace:^
         version: link:../ir
-      '@groundtruth/sdk':
+      '@everdoc/sdk':
         specifier: workspace:^
         version: link:../sdk
       jiti:
@@ -91,10 +91,10 @@ importers:
 
   packages/extractors-js:
     dependencies:
-      '@groundtruth/ir':
+      '@everdoc/ir':
         specifier: workspace:^
         version: link:../ir
-      '@groundtruth/sdk':
+      '@everdoc/sdk':
         specifier: workspace:^
         version: link:../sdk
       picomatch:
@@ -104,7 +104,7 @@ importers:
         specifier: ^2.9.1
         version: 2.9.1
     devDependencies:
-      '@groundtruth/engine':
+      '@everdoc/engine':
         specifier: workspace:^
         version: link:../engine
       '@types/picomatch':
@@ -113,10 +113,10 @@ importers:
 
   packages/extractors-rust:
     dependencies:
-      '@groundtruth/ir':
+      '@everdoc/ir':
         specifier: workspace:^
         version: link:../ir
-      '@groundtruth/sdk':
+      '@everdoc/sdk':
         specifier: workspace:^
         version: link:../sdk
       picomatch:
@@ -129,7 +129,7 @@ importers:
         specifier: ^2.9.1
         version: 2.9.1
     devDependencies:
-      '@groundtruth/engine':
+      '@everdoc/engine':
         specifier: workspace:^
         version: link:../engine
       '@types/picomatch':
@@ -140,19 +140,19 @@ importers:
 
   packages/llms:
     dependencies:
-      '@groundtruth/ir':
+      '@everdoc/ir':
         specifier: workspace:^
         version: link:../ir
 
   packages/mcp:
     dependencies:
-      '@groundtruth/diff':
+      '@everdoc/diff':
         specifier: workspace:^
         version: link:../diff
-      '@groundtruth/ir':
+      '@everdoc/ir':
         specifier: workspace:^
         version: link:../ir
-      '@groundtruth/llms':
+      '@everdoc/llms':
         specifier: workspace:^
         version: link:../llms
       '@modelcontextprotocol/sdk':
@@ -164,7 +164,7 @@ importers:
 
   packages/sdk:
     dependencies:
-      '@groundtruth/ir':
+      '@everdoc/ir':
         specifier: workspace:^
         version: link:../ir
 
@@ -176,21 +176,21 @@ importers:
       '@base-ui/react':
         specifier: ^1.9.0
         version: 1.9.0(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@everdoc/ir':
+        specifier: workspace:^
+        version: link:../ir
+      '@everdoc/llms':
+        specifier: workspace:^
+        version: link:../llms
+      '@everdoc/mcp':
+        specifier: workspace:^
+        version: link:../mcp
       '@fontsource-variable/geist-mono':
         specifier: ^5.3.0
         version: 5.3.0
       '@fontsource-variable/inter':
         specifier: ^5.3.0
         version: 5.3.0
-      '@groundtruth/ir':
-        specifier: workspace:^
-        version: link:../ir
-      '@groundtruth/llms':
-        specifier: workspace:^
-        version: link:../llms
-      '@groundtruth/mcp':
-        specifier: workspace:^
-        version: link:../mcp
       '@tailwindcss/vite':
         specifier: ^4.3.5
         version: 4.3.5(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
@@ -237,16 +237,20 @@ importers:
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
+    optionalDependencies:
+      sharp:
+        specifier: ^0.35.6
+        version: 0.35.6(@types/node@26.6.11)
 
   packages/summarize:
     dependencies:
-      '@groundtruth/ir':
+      '@everdoc/ir':
         specifier: workspace:^
         version: link:../ir
-      '@groundtruth/llms':
+      '@everdoc/llms':
         specifier: workspace:^
         version: link:../llms
-      '@groundtruth/sdk':
+      '@everdoc/sdk':
         specifier: workspace:^
         version: link:../sdk
 

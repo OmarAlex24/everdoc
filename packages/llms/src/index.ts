@@ -1,7 +1,7 @@
 /**
- * @groundtruth/llms — deterministic Markdown and LLM-facing exports of Groundtruth
+ * @everdoc/llms — deterministic Markdown and LLM-facing exports of Everdoc
  * snapshots and diffs: `llms.txt`, `llms-full.txt`, and a Markdown mirror of the site.
- * Depends only on `@groundtruth/ir`, so the CLI, the static site, and the MCP server share it.
+ * Depends only on `@everdoc/ir`, so the CLI, the static site, and the MCP server share it.
  */
 export { renderLlmsTxt, type LlmsChannel, type LlmsTxtContext } from "./llms-txt.js";
 export { renderLlmsFullTxt } from "./full.js";

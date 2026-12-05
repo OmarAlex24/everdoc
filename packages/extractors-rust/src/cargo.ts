@@ -1,10 +1,10 @@
 import { posix } from "node:path";
-import { makeEntityId, type Role, type Runtime, type SourceRef, type Workspace } from "@groundtruth/ir";
-import { defineExtractor, type DiscoverCtx } from "@groundtruth/sdk";
+import { makeEntityId, type Role, type Runtime, type SourceRef, type Workspace } from "@everdoc/ir";
+import { defineExtractor, type DiscoverCtx } from "@everdoc/sdk";
 import picomatch from "picomatch";
 import { parse as parseToml } from "smol-toml";
 
-/** The parts of a `Cargo.toml` Groundtruth reads. */
+/** The parts of a `Cargo.toml` Everdoc reads. */
 export interface CargoManifest {
   package?: {
     name: string;

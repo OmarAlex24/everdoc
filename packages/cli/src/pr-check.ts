@@ -1,18 +1,18 @@
 import { resolve } from "node:path";
-import { extractChannel, findConfig, loadConfig, resolveLocalRef, resolveLocalRepo, selectExtractors, type ChannelLock } from "@groundtruth/engine";
+import { extractChannel, findConfig, loadConfig, resolveLocalRef, resolveLocalRepo, selectExtractors, type ChannelLock } from "@everdoc/engine";
 import { builtInExtractors } from "./extractors.js";
-import { formatPermalink, formatTypeShape, refEntityKindLabel, repoWebUrl, type DocStatusChange, type EntityChange, type FieldChange, type LayerViolation, type Snapshot, type SnapshotDiff, type TypeShape } from "@groundtruth/ir";
-import { resolveConfig, type ResolvedConfig } from "@groundtruth/sdk";
+import { formatPermalink, formatTypeShape, refEntityKindLabel, repoWebUrl, type DocStatusChange, type EntityChange, type FieldChange, type LayerViolation, type Snapshot, type SnapshotDiff, type TypeShape } from "@everdoc/ir";
+import { resolveConfig, type ResolvedConfig } from "@everdoc/sdk";
 import { computeDiff } from "./outputs.js";
 
 /** First line of every PR check comment: CI upserts the comment that starts with it. */
-export const PR_CHECK_MARKER = "<!-- groundtruth:pr-check -->";
+export const PR_CHECK_MARKER = "<!-- everdoc:pr-check -->";
 /** GitHub rejects comments over 65 536 characters; reports stay well below. */
 export const MAX_COMMENT_CHARS = 60_000;
 const DEFAULT_BASES = ["origin/main", "main", "origin/master", "master"];
 
 export interface PrCheckOptions {
-  /** `groundtruth.config.ts`; default: the one in the current directory or the repository, else built-in defaults. */
+  /** `everdoc.config.ts`; default: the one in the current directory or the repository, else built-in defaults. */
   configPath?: string;
   /** Git repository to read (never modified). Default `.`. */
   localRepo?: string;
@@ -20,7 +20,7 @@ export interface PrCheckOptions {
   base?: string;
   /** Head ref. Default `HEAD`. */
   head?: string;
-  /** Materialized trees and the per-file fact cache (shared with `grt build`). Default `./.gt`. */
+  /** Materialized trees and the per-file fact cache (shared with `everdoc build`). Default `./.everdoc`. */
   workDir?: string;
   cache?: boolean;
   log?: (message: string) => void;
@@ -82,7 +82,7 @@ export async function runPrCheck(options: PrCheckOptions = {}): Promise<PrCheckR
   };
   const locks = [lock("pr-base", baseRef), lock("pr-head", headRef)];
   const extractors = selectExtractors(config, builtInExtractors);
-  const workDir = resolve(options.workDir ?? ".gt");
+  const workDir = resolve(options.workDir ?? ".everdoc");
   const snapshots: Snapshot[] = [];
   for (const channel of locks) {
     const started = performance.now();
@@ -181,7 +181,7 @@ function render(result: PrCheckResult, findings: PrCheckFindings, gates: GateRes
   const icon = tripped.length > 0 ? "❌" : problems.length > 0 ? "⚠️" : "✅";
   const status = tripped.length > 0 ? `${plural(tripped.length, "policy gate")} failed` : problems.length > 0 ? "passed with findings" : "no architectural risk found";
 
-  const lines: string[] = [PR_CHECK_MARKER, `## ${icon} Groundtruth PR check: ${status}`, ""];
+  const lines: string[] = [PR_CHECK_MARKER, `## ${icon} Everdoc PR check: ${status}`, ""];
   lines.push(`${code(result.baseRef)} (${commit(diff.base.commit)}) → ${code(result.headRef)} (${commit(diff.head.commit)}) · ${plural(diff.commits.total, "commit")} · ${diff.identical ? "no structural change" : cell(diff.headline)}`, "");
   if (problems.length > 0) lines.push(`**Findings:** ${problems.join(" · ")}`, "");
   const g = diff.summary.graph;
@@ -247,7 +247,7 @@ function render(result: PrCheckResult, findings: PrCheckFindings, gates: GateRes
     lines.push(...more(findings.docs.length, limits.docs, "drifted docs"), "");
   }
 
-  lines.push(`<sub>Compiled from source by [Groundtruth](https://github.com/OmarAlex24/groundtruth) (static analysis, no LLM) · base ${code(diff.base.commit.slice(0, 12))} · head ${code(diff.head.commit.slice(0, 12))} · ${diff.commits.cited}/${diff.commits.total} commits cited as evidence</sub>`);
+  lines.push(`<sub>Compiled from source by [Everdoc](https://github.com/OmarAlex24/everdoc) (static analysis, no LLM) · base ${code(diff.base.commit.slice(0, 12))} · head ${code(diff.head.commit.slice(0, 12))} · ${diff.commits.cited}/${diff.commits.total} commits cited as evidence</sub>`);
   return `${lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd()}\n`;
 }
 

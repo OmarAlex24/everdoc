@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { remoteWebUrl } from "@groundtruth/ir";
-import type { ResolvedConfig, ResolvedRepoConfig } from "@groundtruth/sdk";
+import { remoteWebUrl } from "@everdoc/ir";
+import type { ResolvedConfig, ResolvedRepoConfig } from "@everdoc/sdk";
 import { git, isGitRepo, registerGitToken } from "./git.js";
 
 /** Drops `user[:password]@` from an HTTP(S) remote URL; other remotes are returned unchanged. */
@@ -60,7 +60,7 @@ function fallbackTokens(host: string, env: NodeJS.ProcessEnv): string[] {
       return undefined;
     }
   };
-  const names = ["GROUNDTRUTH_GIT_TOKEN"];
+  const names = ["EVERDOC_GIT_TOKEN"];
   if (host === "github.com" || host === hostOf(env["GITHUB_SERVER_URL"])) names.push("GITHUB_TOKEN");
   if (/(^|\.)gitlab\./.test(host) || host === "gitlab.com" || host === hostOf(env["CI_SERVER_HOST"])) names.push("GITLAB_TOKEN");
   return names.filter((name) => (env[name] ?? "").trim() !== "");
@@ -68,7 +68,7 @@ function fallbackTokens(host: string, env: NodeJS.ProcessEnv): string[] {
 
 /**
  * Prepares authentication for fetching `repo.url` over HTTPS. A `repo.tokenEnv` token is always
- * used. Otherwise `GROUNDTRUTH_GIT_TOKEN`, `GITHUB_TOKEN` (GitHub hosts), or `GITLAB_TOKEN` (GitLab
+ * used. Otherwise `EVERDOC_GIT_TOKEN`, `GITHUB_TOKEN` (GitHub hosts), or `GITLAB_TOKEN` (GitLab
  * hosts) is used only after one anonymous `git ls-remote` is refused, so public repositories are read
  * exactly as before. SSH remotes authenticate with the user's SSH agent and keys. Idempotent per URL.
  */

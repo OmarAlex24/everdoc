@@ -2,11 +2,10 @@ node_modules/
 dist/
 coverage/
 *.tsbuildinfo
-.groundtruth/
+.everdoc/
 .DS_Store
 *.log
 .env
 .env.*
 !.env.example
-.gt/
 .astro/

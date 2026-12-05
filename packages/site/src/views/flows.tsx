@@ -1,4 +1,4 @@
-import type { Flow } from "@groundtruth/ir";
+import type { Flow } from "@everdoc/ir";
 import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
 import { DiffBadge, KindBadge, SectionHeader, SourceLink, TextLink } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";

@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { changedEntityPaths, diffSnapshots } from "@groundtruth/diff";
-import { collectGitRangeCommits } from "@groundtruth/engine";
-import { canonicalStringify, type Snapshot, type SnapshotDiff } from "@groundtruth/ir";
-import { buildSiteManifest, comparePagePath, diffLinkOptions, renderDiffMarkdown, renderLlmsFullTxt, renderLlmsTxt, renderMarkdownPages, SITE_MANIFEST_FILE, type LlmsChannel, type LlmsTxtContext } from "@groundtruth/llms";
-import type { ResolvedConfig } from "@groundtruth/sdk";
+import { changedEntityPaths, diffSnapshots } from "@everdoc/diff";
+import { collectGitRangeCommits } from "@everdoc/engine";
+import { canonicalStringify, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
+import { buildSiteManifest, comparePagePath, diffLinkOptions, renderDiffMarkdown, renderLlmsFullTxt, renderLlmsTxt, renderMarkdownPages, SITE_MANIFEST_FILE, type LlmsChannel, type LlmsTxtContext } from "@everdoc/llms";
+import type { ResolvedConfig } from "@everdoc/sdk";
 
 const CHANNEL = /^[a-z][a-z0-9-]*$/;
 
@@ -16,7 +16,7 @@ export interface ComputeDiffOptions {
   /** Git repository holding both commits; enables full `base..head` commit evidence. */
   repo?: string;
   config?: Pick<ResolvedConfig, "subsystems">;
-  /** Fetch missing blobs in a partial clone (only for repositories Groundtruth owns). */
+  /** Fetch missing blobs in a partial clone (only for repositories Everdoc owns). */
   fetchMissing?: boolean;
   log?: (message: string) => void;
 }
@@ -55,7 +55,7 @@ export interface OutputDir {
   diffs: SnapshotDiff[];
 }
 
-/** Snapshots and diffs found in a `grt extract` output directory. */
+/** Snapshots and diffs found in an `everdoc extract` output directory. */
 export function readOutputDir(outDir: string): OutputDir {
   const channels = new Map<string, Snapshot>();
   if (!existsSync(outDir)) throw new Error(`Output directory not found: ${outDir}`);
@@ -92,7 +92,7 @@ export interface WriteLlmsResult {
 const GENERATED_DIRS = ["architecture", "flows", "reference", "about"];
 
 /**
- * Writes `llms.txt`, `groundtruth.json`, `<channel>/llms-full.txt`, the Markdown tree
+ * Writes `llms.txt`, `everdoc.json`, `<channel>/llms-full.txt`, the Markdown tree
  * `<channel>/**\/*.md`, and `compare/<a>...<b>.md` from the snapshots and diffs in `outDir`.
  * Previously generated Markdown is replaced so removed pages do not linger.
  */
@@ -109,7 +109,7 @@ export function writeLlmsOutputs(outDir: string, options: WriteLlmsOptions = {})
   const first = firstSnapshot?.meta.repo;
   const siteUrl = options.siteUrl ?? config?.site.baseUrl;
   const description = options.description ?? config?.site.description;
-  const ctx: LlmsTxtContext = { title: options.title ?? config?.site.title ?? first?.name ?? "Groundtruth", channels: llmsChannels, diffs, ...(siteUrl ? { siteUrl } : {}), ...(options.base ? { basePath: options.base } : {}), ...(description ? { description } : {}) };
+  const ctx: LlmsTxtContext = { title: options.title ?? config?.site.title ?? first?.name ?? "Everdoc", channels: llmsChannels, diffs, ...(siteUrl ? { siteUrl } : {}), ...(options.base ? { basePath: options.base } : {}), ...(description ? { description } : {}) };
 
   let files = 0;
   const write = (path: string, text: string) => {

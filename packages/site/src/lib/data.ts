@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { SUMMARIES_FILE, type Snapshot, type SnapshotDiff, type SummariesOverlay } from "@groundtruth/ir";
-import { SITE_MANIFEST_FILE, type SiteManifest } from "@groundtruth/llms";
+import { SUMMARIES_FILE, type Snapshot, type SnapshotDiff, type SummariesOverlay } from "@everdoc/ir";
+import { SITE_MANIFEST_FILE, type SiteManifest } from "@everdoc/llms";
 
 const CHANNEL = /^[a-z][a-z0-9-]*$/;
 
@@ -28,13 +28,13 @@ export interface LoadSiteDataOptions {
 }
 
 /**
- * Reads a Groundtruth output directory (`grt extract --llms` or `grt build`):
- * `groundtruth.json`, `<channel>/snapshot.json`, and `compare/<base>...<head>/diff.json`.
+ * Reads an Everdoc output directory (`everdoc extract --llms` or `everdoc build`):
+ * `everdoc.json`, `<channel>/snapshot.json`, and `compare/<base>...<head>/diff.json`.
  * Without a manifest, channels are discovered (`stable` first, then by name).
  */
 export function loadSiteData(dataDir: string, options: LoadSiteDataOptions = {}): SiteData {
   const root = resolve(dataDir);
-  if (!existsSync(root)) throw new Error(`Groundtruth data directory not found: ${root}`);
+  if (!existsSync(root)) throw new Error(`Everdoc data directory not found: ${root}`);
   const readJson = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8")) as T;
   const discovered = readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && CHANNEL.test(entry.name) && existsSync(join(root, entry.name, "snapshot.json")))
@@ -61,9 +61,9 @@ export function loadSiteData(dataDir: string, options: LoadSiteDataOptions = {})
   }
   const first = channels[0]?.snapshot.meta.repo;
   const manifest: SiteManifest = fromManifest ?? {
-    generator: "groundtruth",
+    generator: "everdoc",
     version: 1,
-    title: first?.name ?? "Groundtruth",
+    title: first?.name ?? "Everdoc",
     channels: channels.map(({ name, snapshot }) => ({ name, commit: snapshot.meta.commit, contentHash: snapshot.contentHash, ...(snapshot.meta.ref ? { ref: snapshot.meta.ref } : {}), ...(snapshot.meta.committedAt ? { committedAt: snapshot.meta.committedAt } : {}) })),
     compare: diffs.map((diff) => ({ base: diff.base.channel as string, head: diff.head.channel as string, headline: diff.headline })),
     ...(first ? { repo: { url: first.url, name: first.name } } : {}),
@@ -100,11 +100,11 @@ function readSummaries(path: string, channels: readonly SiteChannel[], diffs: re
 
 let cached: { key: string; data: SiteData } | undefined;
 
-/** Site data for the current build, from `GROUNDTRUTH_DATA_DIR` (and `GROUNDTRUTH_SOURCE_ROOT`). Memoized. */
+/** Site data for the current build, from `EVERDOC_DATA_DIR` (and `EVERDOC_SOURCE_ROOT`). Memoized. */
 export function siteData(): SiteData {
-  const dataDir = process.env["GROUNDTRUTH_DATA_DIR"];
-  if (!dataDir) throw new Error("GROUNDTRUTH_DATA_DIR is not set: point it at a `grt extract --llms` output directory");
-  const sourceRoot = process.env["GROUNDTRUTH_SOURCE_ROOT"];
+  const dataDir = process.env["EVERDOC_DATA_DIR"];
+  if (!dataDir) throw new Error("EVERDOC_DATA_DIR is not set: point it at an `everdoc extract --llms` output directory");
+  const sourceRoot = process.env["EVERDOC_SOURCE_ROOT"];
   const key = `${dataDir}\0${sourceRoot ?? ""}`;
   if (cached?.key !== key) cached = { key, data: loadSiteData(dataDir, sourceRoot ? { sourceRoot } : {}) };
   return cached.data;

@@ -1,4 +1,4 @@
-import { hashValue, layerViolations, type DocPage, type DocStatusChange, type DocsDiff, type GraphDiff, type Id, type IdSetDiff, type LayerViolation, type Snapshot } from "@groundtruth/ir";
+import { hashValue, layerViolations, type DocPage, type DocStatusChange, type DocsDiff, type GraphDiff, type Id, type IdSetDiff, type LayerViolation, type Snapshot } from "@everdoc/ir";
 
 export function diffGraph(base: Snapshot, head: Snapshot): GraphDiff {
   const nodes = idSets(base.graph.nodes, head.graph.nodes);

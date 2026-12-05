@@ -1,5 +1,5 @@
-import { makeEntityId, type GraphEdge, type Workspace } from "@groundtruth/ir";
-import { compileSinkPattern, defineExtractor, foldCandidates, matchCallee, resolveConfig, staticString, type StaticValue } from "@groundtruth/sdk";
+import { makeEntityId, type GraphEdge, type Workspace } from "@everdoc/ir";
+import { compileSinkPattern, defineExtractor, foldCandidates, matchCallee, resolveConfig, staticString, type StaticValue } from "@everdoc/sdk";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -169,11 +169,11 @@ describe("channels and history", () => {
   });
 
   it("treats a missing directory as not a git repository (fresh remote mirror)", () => {
-    expect(isGitRepo("/nonexistent/groundtruth/git/mirror.git")).toBe(false);
+    expect(isGitRepo("/nonexistent/everdoc/git/mirror.git")).toBe(false);
   });
 
   it("materializes a remote source through a fresh blobless mirror, fetching only selected blobs", async () => {
-    const root = mkdtempSync(join(tmpdir(), "grt-remote-"));
+    const root = mkdtempSync(join(tmpdir(), "everdoc-remote-"));
     try {
       const upstream = join(root, "upstream");
       const run = (...args: string[]) => execFileSync("git", args, { cwd: upstream, encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", HOME: root } });
@@ -191,7 +191,7 @@ describe("channels and history", () => {
 
       const tree = await materialize({
         source: { kind: "remote", url: pathToFileURL(upstream).href },
-        workDir: join(root, ".gt"),
+        workDir: join(root, ".everdoc"),
         channel: "main",
         commit,
         select: (entry) => entry.path.endsWith(".ts") && entry.size <= 1024,
@@ -210,7 +210,7 @@ describe("channels and history", () => {
   });
 
   it("reads release history from a fresh blobless mirror whose tagged commits are reachable from a branch", async () => {
-    const root = mkdtempSync(join(tmpdir(), "grt-tags-"));
+    const root = mkdtempSync(join(tmpdir(), "everdoc-tags-"));
     try {
       const upstream = join(root, "upstream");
       let tick = 0;
@@ -239,7 +239,7 @@ describe("channels and history", () => {
       const previous = run("rev-parse", "v1.1.0^{commit}").trim();
 
       // The channel commit is on `main`, so cloning alone makes it present: tags must still arrive.
-      const tree = await materialize({ source: { kind: "remote", url: pathToFileURL(upstream).href }, workDir: join(root, ".gt"), channel: "stable", commit: head, select: () => true });
+      const tree = await materialize({ source: { kind: "remote", url: pathToFileURL(upstream).href }, workDir: join(root, ".everdoc"), channel: "stable", commit: head, select: () => true });
       expect(localTags(tree.repoDir).map((tag) => tag.name).sort()).toEqual(["v1.0.0", "v1.1.0", "v1.2.0"]);
       // Tags travel without blobs: the mirror is still a partial clone.
       expect(missingObjects(tree.repoDir, previous).size).toBeGreaterThan(0);

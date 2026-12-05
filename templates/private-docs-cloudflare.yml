@@ -1,5 +1,5 @@
 # Private architecture docs for the repository this workflow lives in, deployed to Cloudflare Pages.
-# Copy to .github/workflows/groundtruth-docs.yml next to a groundtruth.config.ts such as:
+# Copy to .github/workflows/everdoc-docs.yml next to an everdoc.config.ts such as:
 #
 #   export default defineConfig({
 #     repo: ".",                                   // this repository; permalinks follow `origin`
@@ -9,8 +9,8 @@
 #   });
 #
 # Repository secrets: CLOUDFLARE_API_TOKEN (Pages: Edit), CLOUDFLARE_ACCOUNT_ID, and optionally
-# GROUNDTRUTH_TOKEN (bearer token for /mcp, synced to the Pages project on every deploy).
-# Repository variables: CLOUDFLARE_PAGES_PROJECT, and optionally GROUNDTRUTH_PROTECT_ALL=true to
+# EVERDOC_TOKEN (bearer token for /mcp, synced to the Pages project on every deploy).
+# Repository variables: CLOUDFLARE_PAGES_PROJECT, and optionally EVERDOC_PROTECT_ALL=true to
 # require the token on every route (agents only; put people behind Cloudflare Access instead).
 name: Private docs
 
@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: groundtruth-docs
+  group: everdoc-docs
   cancel-in-progress: false
 
 jobs:
@@ -33,67 +33,32 @@ jobs:
     timeout-minutes: 45
     env:
       PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
-      HAS_TOKEN: ${{ secrets.GROUNDTRUTH_TOKEN != '' }}
+      HAS_TOKEN: ${{ secrets.EVERDOC_TOKEN != '' }}
+      # "true" routes every request through _worker.js, which then requires the token everywhere.
+      EVERDOC_PROTECT_ALL: ${{ vars.EVERDOC_PROTECT_ALL }}
     steps:
       - uses: actions/checkout@v4
         with:
           # Every tag and the full history: channels, release history, and diff evidence.
           fetch-depth: 0
 
-      - name: Check out Groundtruth
-        uses: actions/checkout@v4
-        with:
-          repository: OmarAlex24/groundtruth
-          path: .groundtruth-fw
-
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: .groundtruth-fw/package.json
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: .groundtruth-fw/pnpm-lock.yaml
-
-      - name: Build Groundtruth
-        working-directory: .groundtruth-fw
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
-          mkdir -p "$RUNNER_TEMP/bin"
-          ln -s "$PWD/packages/cli/bin/grt.js" "$RUNNER_TEMP/bin/grt"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-
-      - name: Restore the fact cache
-        uses: actions/cache/restore@v4
-        with:
-          path: .gt/cache
-          key: gt-facts-${{ github.sha }}
-          restore-keys: gt-facts-
-
       # repo: "." reads this checkout (refs and blobs only; nothing is fetched or modified).
+      # The action builds Everdoc from its own ref, restores the fact cache, and runs everdoc build.
       - name: Build the atlas
-        env:
-          # "true" routes every request through _worker.js, which then requires the token everywhere.
-          GROUNDTRUTH_PROTECT_ALL: ${{ vars.GROUNDTRUTH_PROTECT_ALL }}
-        run: |
-          grt build --config groundtruth.config.ts --out dist
-          grt doctor dist/*/snapshot.json | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Save the fact cache
-        uses: actions/cache/save@v4
+        uses: OmarAlex24/everdoc@main
         with:
-          path: .gt/cache
-          key: gt-facts-${{ github.sha }}
+          out: dist
 
-      - name: Sync GROUNDTRUTH_TOKEN to the Pages project
+      - name: Coverage report
+        run: node "$EVERDOC_BIN" doctor dist/*/snapshot.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Sync EVERDOC_TOKEN to the Pages project
         if: env.HAS_TOKEN == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          GROUNDTRUTH_TOKEN: ${{ secrets.GROUNDTRUTH_TOKEN }}
-        run: printf '%s' "$GROUNDTRUTH_TOKEN" | npx --yes wrangler pages secret put GROUNDTRUTH_TOKEN --project-name "$PROJECT"
+          EVERDOC_TOKEN: ${{ secrets.EVERDOC_TOKEN }}
+        run: printf '%s' "$EVERDOC_TOKEN" | npx --yes wrangler pages secret put EVERDOC_TOKEN --project-name "$PROJECT"
 
       - name: Deploy to Cloudflare Pages
         uses: cloudflare/wrangler-action@v3

@@ -5,12 +5,12 @@ import {
   defineConfig,
   defineExtractor,
   resolveConfig,
-  type GroundtruthConfig,
+  type EverdocConfig,
 } from "../src/index.js";
 
-const minimal: GroundtruthConfig = { repo: { url: "https://github.com/pingdotgg/t3code.git/" } };
+const minimal: EverdocConfig = { repo: { url: "https://github.com/pingdotgg/t3code.git/" } };
 
-function issuesOf(config: GroundtruthConfig): string[] {
+function issuesOf(config: EverdocConfig): string[] {
   try {
     resolveConfig(config);
   } catch (error) {
@@ -133,6 +133,17 @@ describe("resolveConfig", () => {
     const flow = (dir: string) => ({ id: "tour", title: "Tour", capture: { readyUrl: "http://127.0.0.1:3000", dir, steps: [{ id: "home", title: "Home" }] } });
     expect(resolveConfig({ ...minimal, visualFlows: [flow("visuals/tour")] }).visualFlows[0]?.capture?.dir).toBe("visuals/tour");
     for (const dir of ["/srv/shots", "C:\\shots", " "]) expect(issuesOf({ ...minimal, visualFlows: [flow(dir)] })).toEqual(["visualFlows[0].capture.dir: must be a directory relative to the config file"]);
+  });
+
+  it("accepts a custom site logo and social image (files or URLs) and rejects other formats", () => {
+    const site = resolveConfig({ ...minimal, site: { logo: " brand/logo.svg ", ogImage: "https://cdn.example.com/card.png" } }).site;
+    expect(site).toMatchObject({ logo: "brand/logo.svg", ogImage: "https://cdn.example.com/card.png" });
+    expect(resolveConfig(minimal).site).not.toHaveProperty("logo");
+    expect(issuesOf({ ...minimal, site: { logo: "logo.gif", ogImage: "card.svg", baseUrl: "example.com/docs" } })).toEqual([
+      "site.baseUrl: must be an http(s) URL",
+      'site.logo: "logo.gif" must be a .svg, .png, .webp, or .jpg file or an http(s) URL',
+      'site.ogImage: "card.svg" must be a .png, .webp, or .jpg file or an http(s) URL',
+    ]);
   });
 
   it("rejects non-http repo URLs and URLs without a path", () => {

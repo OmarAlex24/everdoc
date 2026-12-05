@@ -10,7 +10,7 @@ import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "./ui/too
 
 export const COMPLETENESS_HELP = {
   complete: "Every hop from trigger to terminal handler was resolved statically.",
-  partial: "Traced statically until a dynamic runtime boundary (such as dependency injection or dynamic dispatch); Groundtruth stops honestly instead of guessing.",
+  partial: "Traced statically until a dynamic runtime boundary (such as dependency injection or dynamic dispatch); Everdoc stops honestly instead of guessing.",
 } as const;
 
 function badgeText(complete: boolean, unresolved: number | undefined): string {

@@ -1,5 +1,5 @@
-import { makeEntityId, type Id, type RpcEntity, type SourceRef, type Workspace } from "@groundtruth/ir";
-import { defineExtractor, splitCalleeName } from "@groundtruth/sdk";
+import { makeEntityId, type Id, type RpcEntity, type SourceRef, type Workspace } from "@everdoc/ir";
+import { defineExtractor, splitCalleeName } from "@everdoc/sdk";
 import type { Token } from "./lexer.js";
 import { attrArgs, parseRust, renameCase, type Attr, type RustFile } from "./parse.js";
 import { RUST_FILES } from "./program.js";

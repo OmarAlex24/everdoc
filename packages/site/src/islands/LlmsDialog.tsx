@@ -74,11 +74,11 @@ export default function LlmsDialog({ base, channel, md, siteUrl, serverName }: L
     setOrigin(`${window.location.origin}${base.replace(/\/+$/, "")}`);
     // Other buttons on the page (e.g. "Connect MCP") open this dialog by event.
     const onOpen = () => setOpen(true);
-    window.addEventListener("gt:open-llms", onOpen);
-    return () => window.removeEventListener("gt:open-llms", onOpen);
+    window.addEventListener("everdoc:open-llms", onOpen);
+    return () => window.removeEventListener("everdoc:open-llms", onOpen);
   }, [base]);
 
-  const npx = JSON.stringify({ mcpServers: { [serverName]: { command: "npx", args: ["-y", "groundtruth", "mcp", "--remote", origin || "<site-url>"] } } }, null, 2);
+  const npx = JSON.stringify({ mcpServers: { [serverName]: { command: "npx", args: ["-y", "everdoc", "mcp", "--remote", origin || "<site-url>"] } } }, null, 2);
   const http = JSON.stringify({ mcpServers: { [serverName]: { type: "http", url: `${origin}/${channel ? `${channel}/` : ""}mcp` } } }, null, 2);
 
   return (

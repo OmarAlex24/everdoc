@@ -1,4 +1,4 @@
-import type { Diagnostic, SourceRef } from "@groundtruth/ir";
+import type { Diagnostic, SourceRef } from "@everdoc/ir";
 import {
   getEntry,
   staticString,
@@ -8,8 +8,8 @@ import {
   type SinkArgRole,
   type SinkFactData,
   type StaticValue,
-} from "@groundtruth/sdk";
-import { compileSinkPattern, externalMatches, globalMatches, nameMatches, splitCallee, type CompiledSinkPattern } from "@groundtruth/sdk";
+} from "@everdoc/sdk";
+import { compileSinkPattern, externalMatches, globalMatches, nameMatches, splitCallee, type CompiledSinkPattern } from "@everdoc/sdk";
 import { canonicalName, type CanonicalCallee, type Program } from "./program.js";
 import type { CallRec, ModuleSummary } from "./summary.js";
 

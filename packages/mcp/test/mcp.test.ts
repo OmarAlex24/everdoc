@@ -1,15 +1,15 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { diffSnapshots } from "@groundtruth/diff";
-import { canonicalStringify, computeSnapshotContentHash, makeEntityId, type RefEntity, type Snapshot } from "@groundtruth/ir";
-import { buildSiteManifest, SITE_MANIFEST_FILE } from "@groundtruth/llms";
+import { diffSnapshots } from "@everdoc/diff";
+import { canonicalStringify, computeSnapshotContentHash, makeEntityId, type RefEntity, type Snapshot } from "@everdoc/ir";
+import { buildSiteManifest, SITE_MANIFEST_FILE } from "@everdoc/llms";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildInsightfulSnapshot, buildSnapshot } from "../../ir/test/fixture.js";
-import { createDirectoryDataSource, createGroundtruthMcpServer, createMcpFetchHandler, createRemoteDataSource, type DataSource } from "../src/index.js";
+import { createDirectoryDataSource, createEverdocMcpServer, createMcpFetchHandler, createRemoteDataSource, type DataSource } from "../src/index.js";
 
 let dir: string;
 let source: DataSource;
@@ -36,7 +36,7 @@ const call = async (name: string, args: Record<string, unknown>, target: Client 
 };
 
 beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), "grt-mcp-"));
+  dir = mkdtempSync(join(tmpdir(), "everdoc-mcp-"));
   const stable = buildInsightfulSnapshot();
   const nightly = nightlySnapshot(stable);
   const diff = diffSnapshots(stable, nightly);
@@ -49,7 +49,7 @@ beforeAll(async () => {
   writeFileSync(join(dir, SITE_MANIFEST_FILE), canonicalStringify(buildSiteManifest({ title: "Acme", channels: [{ name: "stable", snapshot: stable }, { name: "nightly", snapshot: nightly }], diffs: [diff] })));
   source = createDirectoryDataSource(dir);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await createGroundtruthMcpServer(source).connect(serverTransport);
+  await createEverdocMcpServer(source).connect(serverTransport);
   client = new Client({ name: "test", version: "1.0.0" });
   await client.connect(clientTransport);
 });
@@ -116,12 +116,12 @@ describe("MCP server over in-memory transport", () => {
   });
 
   it("explains that snapshots without insights need re-extraction", async () => {
-    const old = mkdtempSync(join(tmpdir(), "grt-mcp-old-"));
+    const old = mkdtempSync(join(tmpdir(), "everdoc-mcp-old-"));
     try {
       mkdirSync(join(old, "stable"), { recursive: true });
       writeFileSync(join(old, "stable", "snapshot.json"), canonicalStringify(buildSnapshot()));
       const [a, b] = InMemoryTransport.createLinkedPair();
-      await createGroundtruthMcpServer(createDirectoryDataSource(old)).connect(b);
+      await createEverdocMcpServer(createDirectoryDataSource(old)).connect(b);
       const oldClient = new Client({ name: "old", version: "1" });
       await oldClient.connect(a);
       await expect(call("get_hotspots", {}, oldClient)).rejects.toThrow(/no insights; re-extract/);
@@ -243,7 +243,7 @@ describe("remote data source", () => {
     await remote.snapshot("nightly");
     expect(requests.filter((url) => url.endsWith("nightly/snapshot.json"))).toHaveLength(1);
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    await createGroundtruthMcpServer(remote).connect(serverTransport);
+    await createEverdocMcpServer(remote).connect(serverTransport);
     const remoteClient = new Client({ name: "remote", version: "1.0.0" });
     await remoteClient.connect(clientTransport);
     expect((await call("get_entity", { id: "thread.archive", channel: "nightly" }, remoteClient)).entity.method).toBe("thread.archive");
@@ -263,7 +263,7 @@ describe("createMcpFetchHandler (stateless Streamable HTTP)", () => {
     expect(init.headers.get("access-control-allow-origin")).toBe("*");
     expect(init.headers.get("mcp-session-id")).toBeNull();
     const body = (await init.json()) as { result: { serverInfo: { name: string }; capabilities: Record<string, unknown> } };
-    expect(body.result.serverInfo.name).toBe("groundtruth");
+    expect(body.result.serverInfo.name).toBe("everdoc");
     expect(Object.keys(body.result.capabilities).sort()).toEqual(expect.arrayContaining(["resources", "tools"]));
 
     const list = await rpc(handler, "/mcp", { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });

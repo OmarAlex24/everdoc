@@ -1,5 +1,5 @@
 /*
- * Groundtruth site theme: the coss ui token system (https://coss.com/ui, registry `@coss/style`
+ * Everdoc site theme: the coss ui token system (https://coss.com/ui, registry `@coss/style`
  * + `@coss/colors-neutral`) on Tailwind CSS v4, plus the site's two semantic palettes
  * (protocol accents and diff encoding), both derived from the same Tailwind color scale.
  *
@@ -429,7 +429,7 @@
 }
 /* Diagram layering: lanes (0) < containers (1) < edges (2) < cards (4) < pills (5). Pills are
  * placed clear of cards; ones revealed on hover in tight spots stay readable on top. */
-.gt-diagram .react-flow__edgelabel-renderer {
+.everdoc-diagram .react-flow__edgelabel-renderer {
   z-index: 5;
 }
 

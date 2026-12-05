@@ -1,8 +1,9 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import { EVERDOC_MARK } from "@everdoc/site";
 
 /** Session cookie set by `POST <base>_auth/login`. */
-export const SESSION_COOKIE = "grt_session";
+export const SESSION_COOKIE = "everdoc_session";
 /** How long a browser session lasts. */
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
@@ -31,7 +32,7 @@ export interface TokenAuth {
  * the server.
  */
 export function createTokenAuth(token: string): TokenAuth {
-  const key = createHmac("sha256", token).update("groundtruth/session/v1").digest();
+  const key = createHmac("sha256", token).update("everdoc/session/v1").digest();
   const sign = (expiry: number) => createHmac("sha256", key).update(`v1.${expiry}`).digest("base64url");
   const attributes = (options: { secure: boolean; path: string }) => `Path=${options.path}; HttpOnly; SameSite=Lax${options.secure ? "; Secure" : ""}`;
   return {
@@ -102,7 +103,7 @@ body{margin:0;min-height:100svh;display:grid;place-items:center;padding:24px;bac
 main{width:100%;max-width:380px}
 .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:28px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
 .mark{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;color:var(--muted);margin-bottom:20px}
-.mark span{display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--foreground)}
+.mark svg{width:16px;height:16px;color:var(--foreground)}
 h1{margin:0 0 4px;font-size:20px;line-height:1.3;font-weight:650;letter-spacing:-.01em}
 p{margin:0 0 20px;color:var(--muted)}
 label{display:block;font-weight:500;margin-bottom:6px}
@@ -118,7 +119,7 @@ footer{margin-top:16px;text-align:center;color:var(--muted);font-size:12px}
 <body>
 <main>
 <form class="card" method="post" action="${escapeHtml(action)}">
-<div class="mark"><span aria-hidden="true"></span>Groundtruth</div>
+<div class="mark"><svg viewBox="0 0 32 32" aria-hidden="true">${EVERDOC_MARK}</svg>Everdoc</div>
 <h1>${escapeHtml(title)}</h1>
 <p>This atlas is private. Enter the access token to continue.</p>
 ${error ? `<div class="error" role="alert">${escapeHtml(error)}</div>` : ""}<label for="token">Access token</label>

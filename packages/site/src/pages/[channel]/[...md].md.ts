@@ -1,16 +1,16 @@
 import { readSourceFile } from "../../lib/data.js";
-import { ctxFor, data, routes } from "../../lib/page.js";
-import type { SiteRoute } from "../../lib/routes.js";
+import { base, ctxFor, data } from "../../lib/page.js";
+import { planSite } from "../../lib/routes.js";
 
-/** Every channel route with a Markdown sibling: the llms mirror page, or a guide's own source. */
+/** Every channel route with a Markdown sibling: the llms mirror page, a guide's own source, or the guides index. */
 export function getStaticPaths() {
   const out: Array<{ params: { channel: string; md: string } }> = [];
-  for (const channel of data().channels) {
-    const own = (route: SiteRoute) => route.channel === channel.name && route.md?.startsWith(`${channel.name}/`);
-    const kinds = new Set(["home", "architecture", "workspace", "flows", "flow", "cli", "env", "rpc-namespace", "http-group", "ipc", "mcp", "routes", "events", "processes", "config", "schema-group", "guide", "changes", "coverage", "insights", "rules"] as const);
-    for (const kind of kinds) for (const route of routes(kind)) if (own(route)) out.push({ params: { channel: channel.name, md: (route.md as string).slice(channel.name.length + 1, -3) } });
+  for (const route of planSite(data(), base()).routes) {
+    const channel = route.channel;
+    if (route.kind === "root" || !channel || !route.md?.startsWith(`${channel}/`)) continue;
+    out.push({ params: { channel, md: route.md.slice(channel.length + 1, -3) } });
     // The rules as an Agent Skill, linked from the rules page and llms.txt.
-    if (routes("rules").some((route) => route.channel === channel.name)) out.push({ params: { channel: channel.name, md: "skill" } });
+    if (route.kind === "rules") out.push({ params: { channel, md: "skill" } });
   }
   return out;
 }
@@ -18,6 +18,13 @@ export function getStaticPaths() {
 export function GET({ params }: { params: { channel: string; md: string } }): Response {
   const ctx = ctxFor(params.channel);
   const headers = { "content-type": "text/markdown; charset=utf-8" };
+  if (params.md === "guides") {
+    const { meta } = ctx.snapshot;
+    const docs = [...ctx.snapshot.docs].sort((a, b) => a.path.localeCompare(b.path));
+    const lines = [`# Guides`, "", `> ${meta.repo.name} · channel \`${ctx.channel}\` · ${meta.ref ?? meta.commit.slice(0, 12)} · documentation indexed from the repository by Everdoc.`, "", `${docs.length} document${docs.length === 1 ? "" : "s"}.`, ""];
+    for (const doc of docs) lines.push(`- [${doc.title}](guides/${ctx.docSlugs.get(doc.id)}.md) (\`${doc.path}\`)${doc.status && doc.status !== "fresh" ? ` · ${doc.status}` : ""}`);
+    return new Response(`${lines.join("\n")}\n`, { headers });
+  }
   if (params.md.startsWith("guides/")) {
     const slug = params.md.slice("guides/".length);
     const doc = ctx.snapshot.docs.find((candidate) => ctx.docSlugs.get(candidate.id) === slug);

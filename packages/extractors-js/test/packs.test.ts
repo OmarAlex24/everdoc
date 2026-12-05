@@ -1,6 +1,6 @@
-import { ModuleResolver, Program, matchSinks, registerMemberSinks, registerSinks, summarizeModule, type ModuleSummary } from "@groundtruth/engine";
-import type { RefEntity } from "@groundtruth/ir";
-import { compileSinkPattern, createMemoryFactStore, resolveConfig, type EntityLink, type Extractor } from "@groundtruth/sdk";
+import { ModuleResolver, Program, matchSinks, registerMemberSinks, registerSinks, summarizeModule, type ModuleSummary } from "@everdoc/engine";
+import type { RefEntity } from "@everdoc/ir";
+import { compileSinkPattern, createMemoryFactStore, resolveConfig, type EntityLink, type Extractor } from "@everdoc/sdk";
 import { describe, expect, it } from "vitest";
 import { cliExtractor, envExtractor, eventsExtractor, httpExtractor, mcpExtractor, rpcExtractor, schemasExtractor } from "../src/index.js";
 

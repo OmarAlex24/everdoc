@@ -15,7 +15,7 @@ await build({
   format: "esm",
   platform: "neutral",
   target: "es2022",
-  conditions: ["@groundtruth/source", "workerd", "worker", "browser", "import"],
+  conditions: ["@everdoc/source", "workerd", "worker", "browser", "import"],
   mainFields: ["module", "main"],
   alias: { "node:fs": shim, "node:path": shim, "node:process": shim, fs: shim, path: shim, "node:crypto": crypto },
   minify: true,

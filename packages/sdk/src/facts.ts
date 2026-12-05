@@ -1,4 +1,4 @@
-import { canonicalStringify, type Id, type SourceRef } from "@groundtruth/ir";
+import { canonicalStringify, type Id, type SourceRef } from "@everdoc/ir";
 
 /**
  * An atomic, JSON-serializable observation made by an extractor, e.g.

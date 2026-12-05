@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { Snapshot, SnapshotDiff } from "@groundtruth/ir";
-import { SITE_MANIFEST_FILE, type SiteManifest } from "@groundtruth/llms";
+import type { Snapshot, SnapshotDiff } from "@everdoc/ir";
+import { SITE_MANIFEST_FILE, type SiteManifest } from "@everdoc/llms";
 
 export interface ComparePair {
   base: string;
@@ -27,7 +27,7 @@ export interface DataSource {
 const CHANNEL = /^[a-z][a-z0-9-]*$/;
 
 /**
- * Reads a `grt extract` / `grt llms` output directory: `<dir>/<channel>/snapshot.json`
+ * Reads an `everdoc extract` / `everdoc llms` output directory: `<dir>/<channel>/snapshot.json`
  * and `<dir>/compare/<base>...<head>/diff.json`. Files are re-read when they change.
  */
 export function createDirectoryDataSource(outDir: string): DataSource {
@@ -81,14 +81,14 @@ export interface RemoteDataSourceOptions {
   fetch?: typeof fetch;
   /** How long fetched JSON is reused, in milliseconds. Default 5 minutes. */
   ttlMs?: number;
-  /** Sent as `Authorization: Bearer <token>` on every request (a protected `grt serve` or Pages site). */
+  /** Sent as `Authorization: Bearer <token>` on every request (a protected `everdoc serve` or Pages site). */
   token?: string;
   /** Extra headers sent on every request (e.g. Cloudflare Access service-token headers). */
   headers?: Record<string, string>;
 }
 
 /**
- * Reads a deployed Groundtruth static site over HTTP: `<baseUrl>/groundtruth.json`,
+ * Reads a deployed Everdoc static site over HTTP: `<baseUrl>/everdoc.json`,
  * `<baseUrl>/<channel>/snapshot.json`, and `<baseUrl>/compare/<base>...<head>/diff.json`.
  */
 export function createRemoteDataSource(baseUrl: string, options: RemoteDataSourceOptions = {}): DataSource {
@@ -121,7 +121,7 @@ export function createRemoteDataSource(baseUrl: string, options: RemoteDataSourc
     origin: base,
     async channels() {
       const manifest = await getJson<SiteManifest>(SITE_MANIFEST_FILE);
-      if (!manifest) throw new Error(`${base}/${SITE_MANIFEST_FILE} not found; regenerate the site with \`grt llms\``);
+      if (!manifest) throw new Error(`${base}/${SITE_MANIFEST_FILE} not found; regenerate the site with \`everdoc llms\``);
       return manifest.channels.map((channel) => channel.name);
     },
     async snapshot(channel) {

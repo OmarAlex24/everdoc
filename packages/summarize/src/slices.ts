@@ -3,8 +3,8 @@
  * hold only names, roles, counts, and relationships (never source code), so prompts stay small
  * and a slice's hash changes only when what it describes changes.
  */
-import { refEntityKindLabel, type Flow, type GraphNode, type Id, type Snapshot, type SnapshotDiff } from "@groundtruth/ir";
-import { isKeyFlow, rankFlows } from "@groundtruth/llms";
+import { refEntityKindLabel, type Flow, type GraphNode, type Id, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
+import { isKeyFlow, rankFlows } from "@everdoc/llms";
 
 export type SummarySlot = "overview" | "workspace" | "family" | "flow" | "compare";
 

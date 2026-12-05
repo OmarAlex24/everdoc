@@ -1,4 +1,4 @@
-import type { CliCommandEntity, HttpRouteEntity, RouteEntity, RpcEntity } from "@groundtruth/ir";
+import type { CliCommandEntity, HttpRouteEntity, RouteEntity, RpcEntity } from "@everdoc/ir";
 import { TerminalIcon } from "lucide-react";
 import { DiffBadge, KindBadge, Meter, ProtocolDot, SectionHeader, SourceLink } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";

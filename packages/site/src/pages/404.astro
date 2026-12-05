@@ -14,7 +14,7 @@ const root = base();
     <p class="max-w-lg text-muted-foreground text-pretty">It may exist on another channel, or the code it described was renamed or removed. Search for it, or start from a channel overview.</p>
     <div class="flex flex-wrap justify-center gap-2 pt-2">
       {site.channels.map((channel, index) => <a class={buttonVariants({ variant: index === 0 ? "default" : "outline" })} href={`${root}${channel.name}`}>{channel.label} overview</a>)}
-      <button type="button" class={buttonVariants({ variant: "outline" })} onclick="window.dispatchEvent(new CustomEvent('gt:open-search'))">Search</button>
+      <button type="button" class={buttonVariants({ variant: "outline" })} onclick="window.dispatchEvent(new CustomEvent('everdoc:open-search'))">Search</button>
     </div>
   </section>
 </Layout>

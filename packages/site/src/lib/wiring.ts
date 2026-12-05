@@ -1,4 +1,4 @@
-import type { GraphEdge, Id, RefEntity } from "@groundtruth/ir";
+import type { GraphEdge, Id, RefEntity } from "@everdoc/ir";
 import type { ChannelContext } from "./context.js";
 import { nodeLink, sourceLink } from "./graph.js";
 import type { LinkRef } from "./types.js";

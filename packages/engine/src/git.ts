@@ -97,7 +97,7 @@ export class GitError extends Error {
     const safeArgs = args.map(redactSecrets);
     const safeStderr = redactSecrets(stderr);
     const hint = AUTH_FAILURE.test(safeStderr)
-      ? " (private repository? set repo.tokenEnv in the config, or GROUNDTRUTH_GIT_TOKEN, to the name of a variable holding an access token; SSH remotes use your SSH agent)"
+      ? " (private repository? set repo.tokenEnv in the config, or EVERDOC_GIT_TOKEN, to the name of a variable holding an access token; SSH remotes use your SSH agent)"
       : "";
     super(`git ${safeArgs.join(" ")} failed (${status ?? "signal"}): ${safeStderr.trim().split("\n").slice(-3).join(" | ")}${hint}`);
     this.name = "GitError";

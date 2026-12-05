@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ConfigError, resolveConfig, resolvedRepoWebUrl, shouldRedactEnvDefault, type GroundtruthConfig } from "../src/index.js";
+import { ConfigError, resolveConfig, resolvedRepoWebUrl, shouldRedactEnvDefault, type EverdocConfig } from "../src/index.js";
 
-function issuesOf(config: GroundtruthConfig): string[] {
+function issuesOf(config: EverdocConfig): string[] {
   try {
     resolveConfig(config);
   } catch (error) {

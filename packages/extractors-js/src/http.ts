@@ -1,4 +1,4 @@
-import { makeEntityId, type HttpMethod, type HttpRouteEntity, type Id, type SourceRef, type TypeShape } from "@groundtruth/ir";
+import { makeEntityId, type HttpMethod, type HttpRouteEntity, type Id, type SourceRef, type TypeShape } from "@everdoc/ir";
 import {
   clientRequestPath,
   defineExtractor,
@@ -11,7 +11,7 @@ import {
   staticPattern,
   staticString,
   type StaticValue,
-} from "@groundtruth/sdk";
+} from "@everdoc/sdk";
 import { shapeContext } from "./schemas.js";
 import { namespaceCall, sinkData, text, toShape } from "./util.js";
 

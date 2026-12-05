@@ -1,4 +1,4 @@
-import { canonicalStringify, computeShapeHash, hashValue, normalizeTypeShape, type CliFlag, type DiffSeverity, type Field, type FieldChange, type Hash, type RefEntity, type RefEntityKind, type Role, type Snapshot, type TypeShape } from "@groundtruth/ir";
+import { canonicalStringify, computeShapeHash, hashValue, normalizeTypeShape, type CliFlag, type DiffSeverity, type Field, type FieldChange, type Hash, type RefEntity, type RefEntityKind, type Role, type Snapshot, type TypeShape } from "@everdoc/ir";
 import { change, fieldsToObject, type ShapeComparer, type Variance } from "./shape.js";
 
 /** Who can observe an entity, which bounds the severity of its changes. */

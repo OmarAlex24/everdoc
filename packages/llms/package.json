@@ -1,18 +1,31 @@
 {
-  "name": "@groundtruth/llms",
+  "name": "@everdoc/llms",
   "version": "0.1.0",
-  "description": "Deterministic llms.txt, llms-full.txt, and Markdown page exporters for Groundtruth snapshots and diffs",
+  "description": "Deterministic llms.txt, llms-full.txt, and Markdown page exporters for Everdoc snapshots and diffs",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OmarAlex24/groundtruth.git",
+    "url": "git+https://github.com/OmarAlex24/everdoc.git",
     "directory": "packages/llms"
   },
+  "homepage": "https://github.com/OmarAlex24/everdoc/tree/main/packages/llms#readme",
+  "bugs": {
+    "url": "https://github.com/OmarAlex24/everdoc/issues"
+  },
+  "keywords": [
+    "everdoc",
+    "architecture",
+    "documentation",
+    "static-analysis",
+    "llms-txt",
+    "mcp",
+    "markdown"
+  ],
   "exports": {
     ".": {
-      "@groundtruth/source": "./src/index.ts",
+      "@everdoc/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
@@ -27,6 +40,9 @@
   "engines": {
     "node": ">=22"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
@@ -34,6 +50,6 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@groundtruth/ir": "workspace:^"
+    "@everdoc/ir": "workspace:^"
   }
 }

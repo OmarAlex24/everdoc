@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { validateSnapshot, type RefEntity, type Snapshot } from "@groundtruth/ir";
+import { validateSnapshot, type RefEntity, type Snapshot } from "@everdoc/ir";
 
 export interface DoctorReport {
   ok: boolean;

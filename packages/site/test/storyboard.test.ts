@@ -1,4 +1,4 @@
-import type { VisualFlow } from "@groundtruth/ir";
+import type { VisualFlow } from "@everdoc/ir";
 import { describe, expect, it } from "vitest";
 import { changedVisualSteps } from "../src/lib/insights.js";
 

@@ -4,7 +4,7 @@ import { formatPermalink, isRefEntityKind, makeEdgeId, makeEntityId, parseEntity
 describe("makeEntityId / parseEntityId", () => {
   it("builds readable, stable IDs", () => {
     expect(makeEntityId("env-var", "DATABASE_URL")).toBe("env-var:DATABASE_URL");
-    expect(makeEntityId("cli-command", "grt", "build")).toBe("cli-command:grt:build");
+    expect(makeEntityId("cli-command", "everdoc", "build")).toBe("cli-command:everdoc:build");
     expect(makeEntityId("step", "flow", 3)).toBe("step:flow:3");
   });
 

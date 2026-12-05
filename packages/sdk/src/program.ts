@@ -1,4 +1,4 @@
-import type { Id, SourceRef } from "@groundtruth/ir";
+import type { Id, SourceRef } from "@everdoc/ir";
 
 /**
  * A statically evaluated JavaScript/TypeScript value. The engine's constant
@@ -206,8 +206,8 @@ export interface TypeDeclarationInfo {
   name: string;
   exported: boolean;
   source: SourceRef;
-  /** JSON-encoded `TypeShape` from `@groundtruth/ir`. */
-  shape: import("@groundtruth/ir").TypeShape;
+  /** JSON-encoded `TypeShape` from `@everdoc/ir`. */
+  shape: import("@everdoc/ir").TypeShape;
 }
 
 export interface ImportInfo {

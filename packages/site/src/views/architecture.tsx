@@ -1,4 +1,4 @@
-import { REF_ENTITY_KINDS, refEntityKindLabel, type GraphEdge, type RefEntity, type Workspace } from "@groundtruth/ir";
+import { REF_ENTITY_KINDS, refEntityKindLabel, type GraphEdge, type RefEntity, type Workspace } from "@everdoc/ir";
 import { TriangleAlertIcon } from "lucide-react";
 import { ChipLink, DiffBadge, Facts, KindBadge, SectionHeader, SourceLink, StatGrid, TextLink, type StatItem } from "../components/site.js";
 import { AiSummary } from "../components/summary.js";

@@ -1,5 +1,5 @@
 /** Server-rendered insight blocks: the home "Start here" tour, insight link cards, and blast radius. */
-import type { Id, ReadingStepKind } from "@groundtruth/ir";
+import type { Id, ReadingStepKind } from "@everdoc/ir";
 import { ArrowRightIcon, FlameIcon, ListChecksIcon, WorkflowIcon } from "lucide-react";
 import { ChipLink, ProtocolDot } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";

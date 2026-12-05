@@ -1,5 +1,5 @@
 /**
- * @groundtruth/ir — the canonical intermediate representation every Groundtruth
+ * @everdoc/ir — the canonical intermediate representation every Everdoc
  * extractor writes and every renderer (site, llms.txt, MCP, diffs) reads.
  */
 export * from "./core.js";

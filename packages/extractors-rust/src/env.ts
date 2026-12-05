@@ -1,5 +1,5 @@
-import { makeEntityId, type EnvVarEntity, type SourceRef } from "@groundtruth/ir";
-import { defineExtractor, looksSecret } from "@groundtruth/sdk";
+import { makeEntityId, type EnvVarEntity, type SourceRef } from "@everdoc/ir";
+import { defineExtractor, looksSecret } from "@everdoc/sdk";
 import type { Token } from "./lexer.js";
 import { inSkipped, mergedAttrArgs, parseRust, readPath, splitTopLevel, stringLiteral, strExpr, tokensText, type RustFile, type StrExpr } from "./parse.js";
 import { RUST_FILES } from "./program.js";

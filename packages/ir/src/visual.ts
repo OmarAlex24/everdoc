@@ -2,7 +2,7 @@ import type { Hash, Id } from "./core.js";
 
 /**
  * Visual walkthroughs: ordered screenshots of a user-facing flow, either captured from the
- * running app (`grt capture`) or ingested from images in the repository. Images are copied
+ * running app (`everdoc capture`) or ingested from images in the repository. Images are copied
  * next to the site as content-hashed assets; the snapshot records their paths and hashes.
  */
 

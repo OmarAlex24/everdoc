@@ -7,7 +7,7 @@
     "moduleResolution": "NodeNext",
     "moduleDetection": "force",
     "types": ["node"],
-    "customConditions": ["@groundtruth/source"],
+    "customConditions": ["@everdoc/source"],
 
     "strict": true,
     "noUncheckedIndexedAccess": true,

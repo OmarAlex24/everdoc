@@ -1,6 +1,6 @@
 import { posix } from "node:path";
-import { makeEntityId, type SourceRef, type Workspace } from "@groundtruth/ir";
-import { defineExtractor, type DiscoverCtx } from "@groundtruth/sdk";
+import { makeEntityId, type SourceRef, type Workspace } from "@everdoc/ir";
+import { defineExtractor, type DiscoverCtx } from "@everdoc/sdk";
 import picomatch from "picomatch";
 import { parse as parseYaml } from "yaml";
 

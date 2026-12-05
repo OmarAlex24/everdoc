@@ -1,5 +1,5 @@
-import { computeShapeHash, makeEntityId, type Id, type SchemaEntity, type TypeShape } from "@groundtruth/ir";
-import { defineExtractor, type LinkCtx, type ProgramView } from "@groundtruth/sdk";
+import { computeShapeHash, makeEntityId, type Id, type SchemaEntity, type TypeShape } from "@everdoc/ir";
+import { defineExtractor, type LinkCtx, type ProgramView } from "@everdoc/sdk";
 import { isSchemaValue, toShape, type ShapeContext } from "./util.js";
 
 interface SchemaCandidate {

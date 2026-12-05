@@ -1,0 +1,42 @@
+# Everdoc documents itself: builds this repository's architecture atlas with its own action
+# (`uses: ./`, the same composite action other repositories call as OmarAlex24/everdoc@main)
+# and publishes it to GitHub Pages at https://omaralex24.github.io/everdoc/.
+name: Docs
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: everdoc-pages
+  cancel-in-progress: false
+
+jobs:
+  atlas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Every tag and the full history: channels, release notes, and diff evidence.
+          fetch-depth: 0
+
+      - uses: ./
+        id: everdoc
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ steps.everdoc.outputs.out-dir }}
+
+      - uses: actions/deploy-pages@v4
+        id: deploy

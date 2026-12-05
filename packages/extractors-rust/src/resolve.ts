@@ -1,5 +1,5 @@
-import type { Id, SourceRef, Workspace } from "@groundtruth/ir";
-import { DYNAMIC_SEGMENT, type Fact, type FileImportInput, type LinkCtx, type ReadonlyFactStore, type TraceCall } from "@groundtruth/sdk";
+import type { Id, SourceRef, Workspace } from "@everdoc/ir";
+import { DYNAMIC_SEGMENT, type Fact, type FileImportInput, type LinkCtx, type ReadonlyFactStore, type TraceCall } from "@everdoc/sdk";
 import { defaultBins, libName, parseCargoManifest, type CargoManifest } from "./cargo.js";
 import type { CallRef, StrExpr } from "./parse.js";
 import type { RustFileData } from "./program.js";

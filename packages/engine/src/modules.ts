@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import { join, posix, relative } from "node:path";
-import type { Id } from "@groundtruth/ir";
+import type { Id } from "@everdoc/ir";
 import { ResolverFactory } from "oxc-resolver";
-import { packageNameOf } from "@groundtruth/sdk";
+import { packageNameOf } from "@everdoc/sdk";
 
 export interface WorkspacePackage {
   id: Id;
@@ -19,7 +19,7 @@ const JS_TO_TS: Record<string, string[]> = {
   ".mjs": [".mts", ".mjs"],
   ".cjs": [".cts", ".cjs"],
 };
-const CONDITIONS = ["source", "@groundtruth/source", "development", "import", "module", "browser", "node", "types", "default", "require"];
+const CONDITIONS = ["source", "@everdoc/source", "development", "import", "module", "browser", "node", "types", "default", "require"];
 
 /**
  * Resolves import specifiers to analyzed modules: relative paths against the

@@ -1,6 +1,6 @@
-import { jsExtractors } from "@groundtruth/extractors-js";
-import { rustExtractors } from "@groundtruth/extractors-rust";
-import type { Extractor } from "@groundtruth/sdk";
+import { jsExtractors } from "@everdoc/extractors-js";
+import { rustExtractors } from "@everdoc/extractors-rust";
+import type { Extractor } from "@everdoc/sdk";
 
 /**
  * Built-in extractor packs of the CLI: JS/TS first (its `workspaces` discovery claims npm/pnpm

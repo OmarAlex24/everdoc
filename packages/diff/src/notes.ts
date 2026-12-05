@@ -1,4 +1,4 @@
-import { NOTE_SECTION_KINDS, NOTE_SECTION_TITLES, REF_ENTITY_KINDS, refEntityKindLabel as kindLabel, type EntityChange, type NoteCounts, type NoteItem, type NoteSection, type NoteSectionKind, type RefEntityKind, type SubsystemReleaseNotes } from "@groundtruth/ir";
+import { NOTE_SECTION_KINDS, NOTE_SECTION_TITLES, REF_ENTITY_KINDS, refEntityKindLabel as kindLabel, type EntityChange, type NoteCounts, type NoteItem, type NoteSection, type NoteSectionKind, type RefEntityKind, type SubsystemReleaseNotes } from "@everdoc/ir";
 import { newestFirst, type EvidenceCommit } from "./evidence.js";
 
 

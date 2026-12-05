@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { hashContent, makeEntityId, type DocDrift, type DocHeading, type DocLink, type DocMention, type DocPage, type Id, type RefEntity } from "@groundtruth/ir";
+import { hashContent, makeEntityId, type DocDrift, type DocHeading, type DocLink, type DocMention, type DocPage, type Id, type RefEntity } from "@everdoc/ir";
 
 export interface DocsInput {
   /** Docs to index: path → raw Markdown. */

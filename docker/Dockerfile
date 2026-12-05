@@ -1,14 +1,14 @@
 # syntax=docker/dockerfile:1
 #
-# Self-hosted Groundtruth: serves a built atlas (pages, Markdown, llms.txt, snapshots, and the
+# Self-hosted Everdoc: serves a built atlas (pages, Markdown, llms.txt, snapshots, and the
 # MCP endpoint) from /data, behind a bearer token / browser sign-in. /healthz stays open.
 #
-#   docker build -f docker/Dockerfile -t groundtruth .
-#   docker run -d -p 4321:4321 -e GROUNDTRUTH_TOKEN="$(openssl rand -hex 32)" \
-#     -v "$PWD/dist:/data:ro" groundtruth
+#   docker build -f docker/Dockerfile -t everdoc .
+#   docker run -d -p 4321:4321 -e EVERDOC_TOKEN="$(openssl rand -hex 32)" \
+#     -v "$PWD/dist:/data:ro" everdoc
 #
-# Build the atlas in CI (or locally) with `grt build --out dist`, then mount or copy it to /data.
-# The image also runs any other command: `docker run --rm groundtruth --help`.
+# Build the atlas in CI (or locally) with `everdoc build --out dist`, then mount or copy it to /data.
+# The image also runs any other command: `docker run --rm everdoc --help`.
 
 FROM node:24-alpine AS build
 WORKDIR /src
@@ -28,5 +28,5 @@ EXPOSE 4321
 VOLUME ["/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD wget -q -O /dev/null http://127.0.0.1:4321/healthz || exit 1
-ENTRYPOINT ["node", "/app/bin/grt.js"]
+ENTRYPOINT ["node", "/app/bin/everdoc.js"]
 CMD ["serve", "--dir", "/data", "--port", "4321", "--host", "0.0.0.0", "--require-auth"]

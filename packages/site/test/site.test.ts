@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { makeEntityId, type Flow, type RefEntity, type Snapshot, type SnapshotDiff } from "@groundtruth/ir";
-import { MAX_FLOW_PAGES, MAX_SCHEMAS_PER_PAGE, buildSiteManifest, renderLlmsFullTxt, renderLlmsTxt } from "@groundtruth/llms";
+import { makeEntityId, type Flow, type RefEntity, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
+import { MAX_FLOW_PAGES, MAX_SCHEMAS_PER_PAGE, buildSiteManifest, renderLlmsFullTxt, renderLlmsTxt } from "@everdoc/llms";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildSnapshot } from "../../ir/test/fixture.js";
 import {
@@ -73,7 +73,7 @@ function writeDataDir(dir: string, channels: Array<{ name: string; label?: strin
     writeFileSync(join(dir, path), text);
   };
   const ctx = { title: "Acme Atlas", channels, diffs };
-  put("groundtruth.json", JSON.stringify(buildSiteManifest(ctx), null, 2));
+  put("everdoc.json", JSON.stringify(buildSiteManifest(ctx), null, 2));
   put("llms.txt", renderLlmsTxt(ctx));
   for (const channel of channels) {
     put(`${channel.name}/snapshot.json`, JSON.stringify(channel.snapshot, null, 2));
@@ -86,7 +86,7 @@ let root: string;
 let data: SiteData;
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), "gt-site-"));
+  root = mkdtempSync(join(tmpdir(), "everdoc-site-"));
   writeDataDir(join(root, "data"), [
     { name: "stable", label: "Stable", snapshot: stable },
     { name: "nightly", label: "Nightly", snapshot: nightly },
@@ -109,7 +109,7 @@ describe("data loading", () => {
   it("discovers channels without a manifest (stable first)", () => {
     const dir = join(root, "bare");
     writeDataDir(dir, [{ name: "nightly", snapshot: nightly }, { name: "stable", snapshot: stable }]);
-    rmSync(join(dir, "groundtruth.json"));
+    rmSync(join(dir, "everdoc.json"));
     const bare = loadSiteData(dir);
     expect(bare.channels.map((channel) => channel.name)).toEqual(["stable", "nightly"]);
     expect(bare.manifest.channels.map((channel) => channel.name)).toEqual(["stable", "nightly"]);
@@ -165,8 +165,12 @@ describe("route plan", () => {
     expect(byPath.get("stable/architecture")?.md).toBe("stable/architecture.md");
     expect(byPath.get("stable/guides/readme")?.md).toBe("stable/guides/readme.md");
     expect(byPath.get("compare/stable...nightly")?.md).toBe("compare/stable...nightly.md");
-    expect(byPath.get("stable/reference")?.md).toBeUndefined();
-    expect(plan.dataFiles).toEqual(expect.arrayContaining(["groundtruth.json", "llms.txt", "stable/snapshot.json", "nightly/llms-full.txt", "compare/stable...nightly/diff.json"]));
+    // Every page has a Markdown sibling (indexes included); only the root borrows the default channel's.
+    expect(byPath.get("stable/reference")?.md).toBe("stable/reference.md");
+    expect(byPath.get("stable/guides")?.md).toBe("stable/guides.md");
+    expect(byPath.get("stable/walkthroughs")?.md).toBe("stable/walkthroughs.md");
+    expect(plan.routes.filter((route) => route.kind !== "root" && !route.md).map((route) => route.path)).toEqual([]);
+    expect(plan.dataFiles).toEqual(expect.arrayContaining(["everdoc.json", "llms.txt", "stable/snapshot.json", "nightly/llms-full.txt", "compare/stable...nightly/diff.json"]));
     expect(plan.jsonFiles).toEqual(expect.arrayContaining(["stable/search-index.json", "stable/flows.json", "compare/stable...nightly/changes.json"]));
   });
 
@@ -302,16 +306,22 @@ describe("finalize", () => {
   it("copies data files (JSON minified), writes the Cloudflare MCP worker for the base path, and headers", () => {
     const out = join(root, "out");
     const worker = join(root, "worker.js");
-    writeFileSync(worker, 'const BASE="/__GROUNDTRUTH_BASE__/";export default {};');
+    writeFileSync(worker, 'const BASE="/__EVERDOC_BASE__/",DEFAULT_CHANNEL="__EVERDOC_DEFAULT_CHANNEL__";export default {};');
     const result = finalizeSite({ outDir: out, dataDir: join(root, "data"), base: "/atlas", workerPath: worker }, data);
     expect(result).toEqual({ dataFiles: 7, assetFiles: 0, worker: true });
     const snapshot = readFileSync(join(out, "stable/snapshot.json"), "utf8");
     expect(snapshot.split("\n")).toHaveLength(2);
     expect(JSON.parse(snapshot).contentHash).toBe(stable.contentHash);
     expect(existsSync(join(out, "compare/stable...nightly/diff.json"))).toBe(true);
-    expect(readFileSync(join(out, "_worker.js"), "utf8")).toContain('BASE="/atlas/"');
-    expect(JSON.parse(readFileSync(join(out, "_routes.json"), "utf8")).include).toEqual(["/atlas/mcp", "/atlas/*/mcp"]);
-    expect(readFileSync(join(out, "_headers"), "utf8")).toContain("/atlas/*.md\n  Content-Type: text/markdown; charset=utf-8");
+    expect(readFileSync(join(out, "_worker.js"), "utf8")).toContain('BASE="/atlas/",DEFAULT_CHANNEL="stable"');
+    // Pages and /mcp run the worker (content negotiation, MCP); static files skip it.
+    const routes = JSON.parse(readFileSync(join(out, "_routes.json"), "utf8")) as { include: string[]; exclude: string[] };
+    expect(routes.include).toEqual(["/atlas/*"]);
+    expect(routes.exclude).toEqual(expect.arrayContaining(["/atlas/_astro/*", "/atlas/*.md", "/atlas/*.json", "/atlas/*.png"]));
+    const headers = readFileSync(join(out, "_headers"), "utf8");
+    expect(headers).toContain("/atlas/*.md\n  Content-Type: text/markdown; charset=utf-8");
+    expect(headers).toContain('/atlas/*\n  Link: </atlas/llms.txt>; rel="alternate"; type="text/markdown"');
+    expect(readFileSync(join(out, "favicon.svg"), "utf8")).toContain("prefers-color-scheme:dark");
   });
 
   it("generates llms.txt and llms-full.txt when the data directory lacks them", () => {

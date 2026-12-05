@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
-import type { ResolvedConfig } from "@groundtruth/sdk";
+import type { ResolvedConfig } from "@everdoc/sdk";
 import picomatch from "picomatch";
 import { blobSizes, git, gitAsync, isGitRepo, listTree, missingObjects, readBlobs, type TreeEntry } from "./git.js";
 import type { RepoSource } from "./resolve.js";
@@ -112,7 +112,7 @@ export async function materialize(options: MaterializeOptions): Promise<ChannelT
   }
   const selected = entries.filter(options.select);
   const treeDir = resolve(options.workDir, "src", options.channel);
-  const marker = join(treeDir, ".grt-tree");
+  const marker = join(treeDir, ".everdoc-tree");
   const fingerprint = createHash("sha256")
     .update(options.commit)
     .update("\0")

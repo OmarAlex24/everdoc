@@ -29,7 +29,7 @@ const compare = other && Object.keys(compareSteps).length > 0 ? { channelLabel: 
     <DocHeader ctx={ctx} crumbs={[{ label: "Walkthroughs", href: ctx.url("walkthroughs") }]} title={flow.title} lede={flow.description}>
       <div class="flex flex-wrap gap-1.5">
         <Badge variant="outline">{`${flow.steps.length} ${flow.steps.length === 1 ? "step" : "steps"}`}</Badge>
-        <Badge variant="outline">{flow.source === "capture" ? "Captured with grt capture" : "Screenshots from the repository"}</Badge>
+        <Badge variant="outline">{flow.source === "capture" ? "Captured with everdoc capture" : "Screenshots from the repository"}</Badge>
         {compare ? <Badge variant="info">Compare with {compare.channelLabel}</Badge> : null}
       </div>
     </DocHeader>

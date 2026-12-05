@@ -1,5 +1,5 @@
-import type { CommitInfo, GitRangeCommit, History, Id, ReleaseInfo, RefEntity, Workspace } from "@groundtruth/ir";
-import { resolvedRepoWebUrl, type ResolvedConfig } from "@groundtruth/sdk";
+import type { CommitInfo, GitRangeCommit, History, Id, ReleaseInfo, RefEntity, Workspace } from "@everdoc/ir";
+import { resolvedRepoWebUrl, type ResolvedConfig } from "@everdoc/sdk";
 import { spawn } from "node:child_process";
 import { git } from "./git.js";
 import { compareVersions, type ChannelLock } from "./resolve.js";
@@ -206,7 +206,7 @@ export interface GitRangeOptions {
   paths?: readonly string[];
   /**
    * In a partial (blobless) clone, fetch the blobs needed for `paths` in one batch.
-   * Only enable for repositories Groundtruth owns (e.g. its remote mirror); without it,
+   * Only enable for repositories Everdoc owns (e.g. its remote mirror); without it,
    * commits whose blobs are missing fall back to file-level evidence and nothing is fetched.
    */
   fetchMissing?: boolean;

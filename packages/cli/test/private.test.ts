@@ -4,11 +4,11 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { clearGitTokens, resetGitAuth, runExtract } from "@groundtruth/engine";
-import { jsExtractors } from "@groundtruth/extractors-js";
-import type { EnvVarEntity, Snapshot } from "@groundtruth/ir";
-import { createRemoteDataSource } from "@groundtruth/mcp";
-import { finalizeSite } from "@groundtruth/site";
+import { clearGitTokens, resetGitAuth, runExtract } from "@everdoc/engine";
+import { jsExtractors } from "@everdoc/extractors-js";
+import type { EnvVarEntity, Snapshot } from "@everdoc/ir";
+import { createRemoteDataSource } from "@everdoc/mcp";
+import { finalizeSite } from "@everdoc/site";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { main, resolveStaticFile, serveSite } from "../src/index.js";
 import { createFixtureRepo } from "./fixture-repo.js";
@@ -16,9 +16,9 @@ import { startPrivateGitServer, type PrivateGitServer } from "./git-server.js";
 import { checkSiteLinks } from "./site-links.js";
 
 const GIT_TOKEN = "ghp_PrivateGitToken0123456789abcdefXYZ";
-const SITE_TOKEN = "grt_site_token_0123456789abcdef0123456789";
+const SITE_TOKEN = "everdoc_site_token_0123456789abcdef0123456789";
 const SECRET_DEFAULT = "sk-live-DO-NOT-PUBLISH-42";
-const BIN = fileURLToPath(new URL("../bin/grt.js", import.meta.url));
+const BIN = fileURLToPath(new URL("../bin/everdoc.js", import.meta.url));
 
 let repo: string;
 let root: string;
@@ -52,7 +52,7 @@ function gitIn(cwd: string, ...args: string[]): string {
 
 function writeConfig(dir: string, body: string): string {
   mkdirSync(dir, { recursive: true });
-  const path = join(dir, "groundtruth.config.ts");
+  const path = join(dir, "everdoc.config.ts");
   writeFileSync(path, `export default ${body};\n`);
   return path;
 }
@@ -77,7 +77,7 @@ describe("private HTTPS remote: token auth via an env-injected Authorization hea
   let git: PrivateGitServer;
   const resetAuth = () => {
     delete process.env["ACME_GIT_TOKEN"];
-    delete process.env["GROUNDTRUTH_GIT_TOKEN"];
+    delete process.env["EVERDOC_GIT_TOKEN"];
     clearGitTokens();
     resetGitAuth();
   };
@@ -138,17 +138,17 @@ describe("private HTTPS remote: token auth via an env-injected Authorization hea
     expect(rejected.text()).not.toContain(Buffer.from(`x-access-token:${wrong}`).toString("base64"));
   }, 120_000);
 
-  it("falls back to GROUNDTRUTH_GIT_TOKEN only after an anonymous request is refused", async () => {
+  it("falls back to EVERDOC_GIT_TOKEN only after an anonymous request is refused", async () => {
     const config = writeConfig(join(root, "remote-cfg-3"), `{ repo: "${git.origin}/acme", ${CHANNELS} }`);
-    process.env["GROUNDTRUTH_GIT_TOKEN"] = GIT_TOKEN;
+    process.env["EVERDOC_GIT_TOKEN"] = GIT_TOKEN;
     const run = capture();
     expect(await main(["resolve", "--config", config, "--out", join(root, "refs.lock.json")], run.io), run.text()).toBe(0);
-    expect(run.text()).toContain("git auth: sending $GROUNDTRUTH_GIT_TOKEN");
+    expect(run.text()).toContain("git auth: sending $EVERDOC_GIT_TOKEN");
     expect(run.text()).not.toContain(GIT_TOKEN);
   }, 60_000);
 });
 
-describe("privacy, authenticated grt serve, remote MCP, and the Cloudflare worker", () => {
+describe("privacy, authenticated everdoc serve, remote MCP, and the Cloudflare worker", () => {
   let site: string;
   let data: string;
   let server: Server | undefined;
@@ -209,16 +209,16 @@ describe("privacy, authenticated grt serve, remote MCP, and the Cloudflare worke
     for (const page of ["index.html", "stable.html", "stable/reference/env.html", "compare/stable...nightly.html", "404.html"]) {
       expect(readFileSync(join(site, page), "utf8"), page).toMatch(/<meta name="robots" content="noindex, nofollow"\s*\/?>/);
     }
-    expect(readFileSync(join(site, "_headers"), "utf8")).toContain("/*\n  X-Robots-Tag: noindex, nofollow");
+    expect(readFileSync(join(site, "_headers"), "utf8")).toContain('/*\n  Link: </llms.txt>; rel="alternate"; type="text/markdown"\n  X-Robots-Tag: noindex, nofollow');
   });
 
-  it("grt serve: /healthz is open; MCP and data need the token; browsers are sent to sign in", async () => {
+  it("everdoc serve: /healthz is open; MCP and data need the token; browsers are sent to sign in", async () => {
     const health = await fetch(`${origin}/healthz`);
     expect(health.status).toBe(200);
     expect(await health.json()).toEqual({ ok: true });
     const mcp = await fetch(`${origin}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: "{}" });
     expect(mcp.status).toBe(401);
-    expect(mcp.headers.get("www-authenticate")).toBe('Bearer realm="groundtruth"');
+    expect(mcp.headers.get("www-authenticate")).toBe('Bearer realm="everdoc"');
     const page = await fetch(`${origin}/stable/architecture?tab=1`, { headers: { accept: "text/html" }, redirect: "manual" });
     expect(page.status).toBe(302);
     expect(page.headers.get("location")).toBe("/_auth/login?next=%2Fstable%2Farchitecture%3Ftab%3D1");
@@ -236,7 +236,7 @@ describe("privacy, authenticated grt serve, remote MCP, and the Cloudflare worke
     expect(html).not.toContain(SITE_TOKEN);
   });
 
-  it("grt serve: browser sign-in sets an HttpOnly session cookie that opens pages (not MCP)", async () => {
+  it("everdoc serve: browser sign-in sets an HttpOnly session cookie that opens pages (not MCP)", async () => {
     const form = (token: string, next = "/stable") => new URLSearchParams({ token, next }).toString();
     const post = (body: string, headers: Record<string, string> = {}) => fetch(`${origin}/_auth/login`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...headers }, body, redirect: "manual" });
     const bad = await post(form("not-the-token"));
@@ -247,7 +247,7 @@ describe("privacy, authenticated grt serve, remote MCP, and the Cloudflare worke
     expect(good.status).toBe(303);
     expect(good.headers.get("location")).toBe("/stable");
     const cookie = good.headers.get("set-cookie") as string;
-    expect(cookie).toMatch(/^grt_session=\d+\.[A-Za-z0-9_-]{43}; Max-Age=604800; Path=\/; HttpOnly; SameSite=Lax$/);
+    expect(cookie).toMatch(/^everdoc_session=\d+\.[A-Za-z0-9_-]{43}; Max-Age=604800; Path=\/; HttpOnly; SameSite=Lax$/);
     expect(cookie).not.toContain(SITE_TOKEN);
     const session = cookie.split(";")[0] as string;
     const home = await fetch(`${origin}/`, { headers: { cookie: session, accept: "text/html" }, redirect: "manual" });
@@ -263,11 +263,11 @@ describe("privacy, authenticated grt serve, remote MCP, and the Cloudflare worke
     expect((await post(form(SITE_TOKEN), { origin: "https://evil.example" })).status).toBe(403);
     const logout = await fetch(`${origin}/_auth/logout`, { method: "POST", headers: { cookie: session }, redirect: "manual" });
     expect(logout.status).toBe(303);
-    expect(logout.headers.get("set-cookie")).toBe("grt_session=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax");
+    expect(logout.headers.get("set-cookie")).toBe("everdoc_session=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax");
   });
 
-  it("grt mcp --remote --token-env answers search, get_entity, and diff_channels through the protected server", async () => {
-    const child = spawn(process.execPath, [BIN, "mcp", "--remote", origin, "--token-env", "GT_SITE_TOKEN"], { env: { ...process.env, GT_SITE_TOKEN: SITE_TOKEN }, stdio: ["pipe", "pipe", "pipe"] }) as ChildProcessWithoutNullStreams;
+  it("everdoc mcp --remote --token-env answers search, get_entity, and diff_channels through the protected server", async () => {
+    const child = spawn(process.execPath, [BIN, "mcp", "--remote", origin, "--token-env", "EVERDOC_SITE_TOKEN"], { env: { ...process.env, EVERDOC_SITE_TOKEN: SITE_TOKEN }, stdio: ["pipe", "pipe", "pipe"] }) as ChildProcessWithoutNullStreams;
     const stderr: string[] = [];
     child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk.toString()));
     const pending = new Map<number, (message: Record<string, any>) => void>();
@@ -301,7 +301,7 @@ describe("privacy, authenticated grt serve, remote MCP, and the Cloudflare worke
     };
     try {
       const init = await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "1" } });
-      expect(init["result"]?.serverInfo?.name).toBe("groundtruth");
+      expect(init["result"]?.serverInfo?.name).toBe("everdoc");
       child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
       const search = await tool("search", { query: "DEPLOY_REGION" });
       expect(JSON.stringify(search)).toContain("env-var:DEPLOY_REGION");
@@ -314,11 +314,11 @@ describe("privacy, authenticated grt serve, remote MCP, and the Cloudflare worke
     } finally {
       child.kill();
     }
-    expect(stderr.join("")).toContain(`grt mcp: serving stable, nightly from ${origin}`);
+    expect(stderr.join("")).toContain(`everdoc mcp: serving stable, nightly from ${origin}`);
     expect(stderr.join("")).not.toContain(SITE_TOKEN);
   }, 60_000);
 
-  it("grt mcp --remote without a token (or a wrong one) fails with a clear error that never echoes the token", async () => {
+  it("everdoc mcp --remote without a token (or a wrong one) fails with a clear error that never echoes the token", async () => {
     const run = capture();
     expect(await main(["mcp", "--remote", origin], run.io)).toBe(1);
     expect(run.text()).toContain("401 Unauthorized (this site requires a token: pass --token-env <VAR>)");
@@ -328,7 +328,7 @@ describe("privacy, authenticated grt serve, remote MCP, and the Cloudflare worke
     expect(await createRemoteDataSource(origin, { token: SITE_TOKEN }).channels()).toEqual(["stable", "nightly"]);
   });
 
-  it("Cloudflare _worker.js: open without GROUNDTRUTH_TOKEN, Bearer-protected MCP with it, everything with GROUNDTRUTH_PROTECT_ALL", async () => {
+  it("Cloudflare _worker.js: open without EVERDOC_TOKEN, Bearer-protected MCP with it, everything with EVERDOC_PROTECT_ALL", async () => {
     const worker = (await import(pathToFileURL(join(site, "_worker.js")).href)) as { default: { fetch(request: Request, env: Record<string, unknown>): Promise<Response> } };
     const ASSETS = {
       async fetch(request: Request) {
@@ -347,24 +347,26 @@ describe("privacy, authenticated grt serve, remote MCP, and the Cloudflare worke
     // Unset token: 100% open, as before.
     expect((await call(initialize())).status).toBe(200);
     expect((await call(page())).status).toBe(200);
-    // GROUNDTRUTH_TOKEN: MCP needs the Bearer token; pages stay open.
-    const secured = { GROUNDTRUTH_TOKEN: SITE_TOKEN };
+    // EVERDOC_TOKEN: MCP needs the Bearer token; pages stay open.
+    const secured = { EVERDOC_TOKEN: SITE_TOKEN };
     const denied = await call(initialize(), secured);
     expect(denied.status).toBe(401);
-    expect(denied.headers.get("www-authenticate")).toBe('Bearer realm="groundtruth"');
+    expect(denied.headers.get("www-authenticate")).toBe('Bearer realm="everdoc"');
     expect((await call(initialize({ authorization: "Bearer nope" }), secured)).status).toBe(401);
     const allowed = await call(initialize({ authorization: `Bearer ${SITE_TOKEN}` }), secured);
     expect(allowed.status).toBe(200);
-    expect(JSON.stringify(await allowed.json())).toContain('"name":"groundtruth"');
+    expect(JSON.stringify(await allowed.json())).toContain('"name":"everdoc"');
     expect((await call(page(), secured)).status).toBe(200);
-    // GROUNDTRUTH_PROTECT_ALL: every route needs the token.
-    const all = { ...secured, GROUNDTRUTH_PROTECT_ALL: "true" };
+    // EVERDOC_PROTECT_ALL: every route needs the token.
+    const all = { ...secured, EVERDOC_PROTECT_ALL: "true" };
     expect((await call(page(), all)).status).toBe(401);
     expect((await call(page({ authorization: `Bearer ${SITE_TOKEN}` }), all)).status).toBe(200);
-    // _routes.json sends every request through the worker only for protect-all builds.
-    expect(JSON.parse(readFileSync(join(site, "_routes.json"), "utf8")).include).toEqual(["/mcp", "/*/mcp"]);
+    // _routes.json sends pages and MCP through the worker; static files skip it except in protect-all builds.
+    const routes = JSON.parse(readFileSync(join(site, "_routes.json"), "utf8")) as { include: string[]; exclude: string[] };
+    expect(routes.include).toEqual(["/*"]);
+    expect(routes.exclude).toEqual(expect.arrayContaining(["/_astro/*", "/*.json", "/*.md"]));
     const copy = join(root, "protect-all-site");
     finalizeSite({ outDir: copy, dataDir: data, protectAll: true });
-    expect(JSON.parse(readFileSync(join(copy, "_routes.json"), "utf8")).include).toEqual(["/*"]);
+    expect(JSON.parse(readFileSync(join(copy, "_routes.json"), "utf8"))).toMatchObject({ include: ["/*"], exclude: [] });
   }, 60_000);
 });

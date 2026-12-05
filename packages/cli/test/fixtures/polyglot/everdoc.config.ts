@@ -1,4 +1,4 @@
-import { defineConfig } from "@groundtruth/sdk";
+import { defineConfig } from "@everdoc/sdk";
 
 export default defineConfig({
   repo: { url: "https://github.com/acme/polyglot" },
@@ -8,6 +8,6 @@ export default defineConfig({
     nightly: { branch: "main" },
   },
   compare: [{ base: "stable", head: "nightly" }],
-  exclude: ["groundtruth.config.ts"],
+  exclude: ["everdoc.config.ts"],
   flows: { maxKeyFlows: 6 },
 });

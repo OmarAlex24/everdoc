@@ -1,4 +1,4 @@
-import type { Id, SourceRef } from "@groundtruth/ir";
+import type { Id, SourceRef } from "@everdoc/ir";
 import {
   calleeName as sdkCalleeName,
   type CallSite,
@@ -12,8 +12,8 @@ import {
   type ReferenceSite,
   type StaticValue,
   type TypeDeclarationInfo,
-} from "@groundtruth/sdk";
-import { packageNameOf } from "@groundtruth/sdk";
+} from "@everdoc/sdk";
+import { packageNameOf } from "@everdoc/sdk";
 import type { ModuleResolver } from "./modules.js";
 import type { CallRec, DeclRec, ImportRec, ModuleSummary, Sym } from "./summary.js";
 

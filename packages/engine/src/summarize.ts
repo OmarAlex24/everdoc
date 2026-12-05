@@ -1,6 +1,6 @@
-import type { Field, TypeShape } from "@groundtruth/ir";
+import type { Field, TypeShape } from "@everdoc/ir";
 import { parseSync, rawTransferSupported } from "oxc-parser";
-import { externalMatches, globalMatches, nameMatches, packageNameOf, type CompiledSinkPattern } from "@groundtruth/sdk";
+import { externalMatches, globalMatches, nameMatches, packageNameOf, type CompiledSinkPattern } from "@everdoc/sdk";
 import {
   SUMMARY_VERSION,
   type CallRec,

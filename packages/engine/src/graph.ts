@@ -10,8 +10,8 @@ import {
   type Runtime,
   type SourceRef,
   type Workspace,
-} from "@groundtruth/ir";
-import type { ResolvedConfig, TraceCall } from "@groundtruth/sdk";
+} from "@everdoc/ir";
+import type { ResolvedConfig, TraceCall } from "@everdoc/sdk";
 import picomatch from "picomatch";
 import type { Family } from "./families.js";
 

@@ -11,7 +11,7 @@ export const FIXTURE_DIR = fileURLToPath(new URL("./fixtures/acme", import.meta.
  * `v1.0.0` → `v1.1.0` (stable) → one more commit on `main` (nightly).
  */
 export function createFixtureRepo(): string {
-  const root = mkdtempSync(join(tmpdir(), "grt-acme-"));
+  const root = mkdtempSync(join(tmpdir(), "everdoc-acme-"));
   const repo = join(root, "repo");
   cpSync(FIXTURE_DIR, repo, { recursive: true });
   let tick = 0;

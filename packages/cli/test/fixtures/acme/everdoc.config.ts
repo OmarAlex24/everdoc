@@ -1,4 +1,4 @@
-import { defineConfig } from "@groundtruth/sdk";
+import { defineConfig } from "@everdoc/sdk";
 
 export default defineConfig({
   repo: { url: "https://github.com/acme/acme", name: "Acme" },

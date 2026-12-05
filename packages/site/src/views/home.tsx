@@ -1,4 +1,4 @@
-import { isKeyFlow, rankFlows } from "@groundtruth/llms";
+import { isKeyFlow, rankFlows } from "@everdoc/llms";
 import { ArrowRightIcon, BotIcon, GitCompareArrowsIcon, NetworkIcon, WorkflowIcon } from "lucide-react";
 import { CompletenessBadge } from "../components/completeness.js";
 import { AiSummary } from "../components/summary.js";

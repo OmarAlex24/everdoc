@@ -1,5 +1,5 @@
-import { makeEntityId, type EdgeKind, type Flow, type FlowStep, type Id, type RefEntity, type Runtime, type SourceRef, type Workspace } from "@groundtruth/ir";
-import type { ResolvedConfig, StaticValue } from "@groundtruth/sdk";
+import { makeEntityId, type EdgeKind, type Flow, type FlowStep, type Id, type RefEntity, type Runtime, type SourceRef, type Workspace } from "@everdoc/ir";
+import type { ResolvedConfig, StaticValue } from "@everdoc/sdk";
 import type { BuiltGraph, ResolvedLink } from "./graph.js";
 import { PROTOCOL_EDGE } from "./graph.js";
 import type { Program } from "./program.js";

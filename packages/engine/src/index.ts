@@ -1,5 +1,5 @@
 /**
- * @groundtruth/engine — the deterministic, zero-LLM extraction pipeline:
+ * @everdoc/engine — the deterministic, zero-LLM extraction pipeline:
  * channel resolution, safe materialization, cached per-file summaries (oxc),
  * cross-module constant evaluation, sink matching with wrapper following,
  * contract pairing, architecture graph and views, flows, docs drift, and history.

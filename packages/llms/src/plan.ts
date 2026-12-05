@@ -1,4 +1,4 @@
-import { formatPermalink, isKeyFlow, rankFlows, refEntityKindLabel, repoWebUrl, type Id, type RefEntity, type RefEntityKind, type Snapshot, type SourceRef, type Workspace } from "@groundtruth/ir";
+import { formatPermalink, isKeyFlow, rankFlows, refEntityKindLabel, repoWebUrl, type Id, type RefEntity, type RefEntityKind, type Snapshot, type SourceRef, type Workspace } from "@everdoc/ir";
 
 /** URL-safe slug: lowercase ASCII letters, digits, `_`, and `-`. */
 export function slug(text: string): string {

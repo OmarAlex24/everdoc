@@ -19,7 +19,7 @@ import {
   type Runtime,
   type Snapshot,
   type Workspace,
-} from "@groundtruth/ir";
+} from "@everdoc/ir";
 import {
   createMemoryFactStore,
   type EntityLink,
@@ -30,7 +30,7 @@ import {
   type ResolvedConfig,
   resolvedRepoWebUrl,
   shouldRedactEnvDefault,
-} from "@groundtruth/sdk";
+} from "@everdoc/sdk";
 import picomatch from "picomatch";
 import { classifyRole, classifyRuntimes, type WorkspaceEvidence } from "./classify.js";
 import { analyzeDocs } from "./docs.js";
@@ -41,7 +41,7 @@ import { buildGraph, type FileImport, type ResolvedLink } from "./graph.js";
 import { collectHistory, lastModified, readChangeLog } from "./history.js";
 import { analyzeChanges, CODE_FILE, computeInsights, INSIGHTS_WINDOW_COMMITS } from "./insights.js";
 import { ingestVisualFlows } from "./visuals.js";
-import { compileSinkPattern } from "@groundtruth/sdk";
+import { compileSinkPattern } from "@everdoc/sdk";
 import { ModuleResolver, type WorkspacePackage } from "./modules.js";
 import { Program } from "./program.js";
 import type { ChannelLock, RepoSource } from "./resolve.js";
@@ -67,7 +67,7 @@ export interface ExtractOptions {
   extractors: readonly Extractor[];
   source: RepoSource;
   lock: ChannelLock;
-  /** Working directory for materialized trees and caches (e.g. `.gt`). */
+  /** Working directory for materialized trees and caches (e.g. `.everdoc`). */
   workDir: string;
   /** Use the per-file fact cache. Default `true`. */
   cache?: boolean;
@@ -88,7 +88,7 @@ export interface ExtractStats {
 export interface ExtractResult {
   snapshot: Snapshot;
   stats: ExtractStats;
-  /** Git directory the channel was read from (local clone or Groundtruth's mirror). */
+  /** Git directory the channel was read from (local clone or Everdoc's mirror). */
   repoDir: string;
 }
 
@@ -563,7 +563,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   }
   time("insights-history");
 
-  // 12c. Visual walkthroughs (static images and `grt capture` screenshots).
+  // 12c. Visual walkthroughs (static images and `everdoc capture` screenshots).
   const visualFlows = await ingestVisualFlows({
     flows: config.visualFlows,
     channel: lock.name,
@@ -677,7 +677,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   };
 }
 
-type SourceRef = import("@groundtruth/ir").SourceRef;
+type SourceRef = import("@everdoc/ir").SourceRef;
 
 function compareRefs(a: SourceRef, b: SourceRef): number {
   return a.path < b.path ? -1 : a.path > b.path ? 1 : (a.line ?? 0) - (b.line ?? 0) || (a.column ?? 0) - (b.column ?? 0);

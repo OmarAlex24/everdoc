@@ -1,15 +1,17 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { ENGINE_VERSION, findConfig, loadConfig, repoSource, resolveChannels, writeRefsLock } from "@groundtruth/engine";
-import { refEntityKindLabel, type SnapshotDiff } from "@groundtruth/ir";
-import { diffLinkOptions, renderDiffMarkdown } from "@groundtruth/llms";
-import { createDirectoryDataSource, createRemoteDataSource, startStdioMcpServer } from "@groundtruth/mcp";
-import type { LlmConfig } from "@groundtruth/sdk";
-import { buildSite, fileBudget, loadSiteData, normalizeBase, planSite } from "@groundtruth/site";
-import { DEFAULT_MODELS, resolveLlm, summarize, type ResolvedLlm } from "@groundtruth/summarize";
+import { ENGINE_VERSION, findConfig, loadConfig, repoSource, resolveChannels, writeRefsLock } from "@everdoc/engine";
+import { refEntityKindLabel, type SnapshotDiff } from "@everdoc/ir";
+import { diffLinkOptions, renderDiffMarkdown } from "@everdoc/llms";
+import { createDirectoryDataSource, createRemoteDataSource, startStdioMcpServer } from "@everdoc/mcp";
+import type { LlmConfig } from "@everdoc/sdk";
+import { buildSite, fileBudget, loadSiteData, normalizeBase, planSite } from "@everdoc/site";
+import { DEFAULT_MODELS, resolveLlm, summarize, type ResolvedLlm } from "@everdoc/summarize";
 import { runCapture } from "./capture.js";
 import { doctorFile } from "./doctor.js";
+import { runInit } from "./init.js";
 import { computeDiff, readSnapshot, writeJson, writeLlmsOutputs } from "./outputs.js";
 import { extractAll } from "./pipeline.js";
 import { evaluateGates, prCheckJson, prFindings, renderPrCheckMarkdown, runPrCheck } from "./pr-check.js";
@@ -23,29 +25,33 @@ export { builtInExtractors } from "./extractors.js";
 export { serveSite, resolveStaticFile, type ServeOptions } from "./serve.js";
 export { runPrCheck, renderPrCheckMarkdown, prCheckJson, prFindings, evaluateGates, PR_CHECK_MARKER, MAX_COMMENT_CHARS, type PrCheckOptions, type PrCheckResult, type PrCheckGates, type GateResult } from "./pr-check.js";
 export { createTokenAuth, safeEqual, SESSION_COOKIE } from "./auth.js";
+export { runInit, inspectRepo, defaultChoices, renderConfig, renderWorkflow, renderPrCheckWorkflow, describeInspection, parseGithubRemote, EVERDOC_ACTION, type Inspection, type InitChoices, type InitOptions, type InitResult } from "./init.js";
 
-const HELP = `grt ${ENGINE_VERSION} — Groundtruth: architecture docs compiled from code
+const HELP = `everdoc ${ENGINE_VERSION} — Everdoc: architecture docs compiled from code
 
 Usage:
-  grt resolve [--config <file>] [--local-repo <dir>] [--out <refs.lock.json>] [--print-key]
-  grt extract [--config <file>] [--local-repo <dir>] [--channel <name>]... [--out <dir>] [--work-dir <dir>] [--no-cache] [--skip-diff] [--llms] [--site-url <url>]
-  grt diff <base/snapshot.json> <head/snapshot.json> [--out diff.json] [--markdown diff.md] [--repo <dir>] [--config <file>] [--fetch-missing]
-  grt llms --dir <outDir> [--site-url <url>] [--config <file>] [--title <text>]
-  grt mcp [--dir <outDir> | --remote <url> [--token-env <VAR>]] [--channel <name>]
-  grt build [--config <file>] [--local-repo <dir>] [--out <dir>] [--work-dir <dir>] [--data-dir <dir>] [--skip-extract] [--no-cache] [--base <path>] [--site-url <url>]
-  grt summarize [--config <file>] [--data-dir <dir>] [--work-dir <dir>] [--dry-run]
-  grt capture [--config <file>] [--work-dir <dir>] [--channel <name>] [--flow <id>]...
-  grt serve [--dir <siteDir>] [--port <n>] [--host <addr>] [--base <path>] [--require-auth] [--token-env <VAR>]
-  grt pr-check [--base <ref>] [--head <ref>] [--config <file>] [--local-repo <dir>] [--work-dir <dir>] [--format markdown|json] [--out <file>]
+  everdoc init [--repo <owner/repo|.>] [--dir <dir>] [--yes] [--site-title <text>] [--site-url <url>] [--with-ci | --no-ci] [--with-pr-check] [--force]
+  everdoc resolve [--config <file>] [--local-repo <dir>] [--out <refs.lock.json>] [--print-key]
+  everdoc extract [--config <file>] [--local-repo <dir>] [--channel <name>]... [--out <dir>] [--work-dir <dir>] [--no-cache] [--skip-diff] [--llms] [--site-url <url>]
+  everdoc diff <base/snapshot.json> <head/snapshot.json> [--out diff.json] [--markdown diff.md] [--repo <dir>] [--config <file>] [--fetch-missing]
+  everdoc llms --dir <outDir> [--site-url <url>] [--config <file>] [--title <text>]
+  everdoc mcp [--dir <outDir> | --remote <url> [--token-env <VAR>]] [--channel <name>]
+  everdoc build [--config <file>] [--local-repo <dir>] [--out <dir>] [--work-dir <dir>] [--data-dir <dir>] [--skip-extract] [--no-cache] [--base <path>] [--site-url <url>]
+  everdoc summarize [--config <file>] [--data-dir <dir>] [--work-dir <dir>] [--dry-run]
+  everdoc capture [--config <file>] [--work-dir <dir>] [--channel <name>] [--flow <id>]...
+  everdoc serve [--dir <siteDir>] [--port <n>] [--host <addr>] [--base <path>] [--require-auth] [--token-env <VAR>]
+  everdoc pr-check [--base <ref>] [--head <ref>] [--config <file>] [--local-repo <dir>] [--work-dir <dir>] [--format markdown|json] [--out <file>]
                [--fail-on-breaking] [--fail-on-layer-violation] [--fail-on-broken-docs] [--no-cache]
-  grt doctor <snapshot.json>...
+  everdoc doctor <snapshot.json>...
 
 Options:
-  --config         groundtruth.config.ts (default: ./groundtruth.config.ts)
+  init             inspect a repository and write everdoc.config.ts plus .github/workflows/everdoc.yml (GitHub Pages);
+                   --with-pr-check also writes everdoc-pr-check.yml; existing files are kept unless --force; --yes skips questions
+  --config         everdoc.config.ts (default: ./everdoc.config.ts)
   --local-repo     read refs and trees from a local clone (never modified)
   --channel        extract only this channel (repeatable; default: all); default channel for mcp; capture: record for this channel only
-  --out            refs.lock.json (resolve), output directory (extract, default .gt/out), or diff.json (diff)
-  --work-dir       materialized trees and fact cache (default: ./.gt)
+  --out            refs.lock.json (resolve), output directory (extract, default .everdoc/out), or diff.json (diff)
+  --work-dir       materialized trees and fact cache (default: ./.everdoc)
   --no-cache       ignore the per-file fact cache
   --skip-diff      do not write compare/<base>...<head>/diff.json for the config's compare pairs
   --llms           also write llms.txt, <channel>/llms-full.txt, and the Markdown tree
@@ -53,13 +59,13 @@ Options:
   --repo           git repository with both commits: adds base..head commit/PR evidence to diffs
   --fetch-missing  in a partial clone, fetch the blobs needed for symbol-level evidence
   --markdown       also write the diff as Markdown
-  --dir            output directory written by grt extract (default .gt/out); built site for serve (default dist)
-  --remote         base URL of a deployed Groundtruth site
+  --dir            output directory written by everdoc extract (default .everdoc/out); built site for serve (default dist)
+  --remote         base URL of a deployed Everdoc site
   --data-dir       build/summarize: snapshots/diffs to render or summarize (default <work-dir>/out)
   --skip-extract   build: render an existing --data-dir without extracting
-  --base           build/serve: base path the site is served from (default /)
+  --base           build/serve: base path the site is served from (build default: the path of site.baseUrl, else /; serve default /)
   --port, --host   serve: listen address (default 127.0.0.1:4321)
-  --require-auth   serve: require the token in $GROUNDTRUTH_TOKEN (Bearer header or browser sign-in); /healthz stays open
+  --require-auth   serve: require the token in $EVERDOC_TOKEN (Bearer header or browser sign-in); /healthz stays open
   --token-env      serve: variable holding the access token (implies --require-auth); mcp --remote: token sent as Bearer
   --base, --head   pr-check: refs to compare (default origin/main, else main; and HEAD)
   --format         pr-check: markdown (PR comment, default) or json
@@ -67,13 +73,13 @@ Options:
   --dry-run        summarize: count slots, cache hits, and estimated tokens; no calls, no files
   --flow           capture: only this visual flow (repeatable; default: every flow with a capture block)
 
-Visual walkthroughs: grt capture boots each visual flow's startCommand, replays its steps with
-Playwright (optional: npm i -D playwright), and saves light/dark screenshots that grt extract and
-grt build turn into storyboard pages.
+Visual walkthroughs: everdoc capture boots each visual flow's startCommand, replays its steps with
+Playwright (optional: npm i -D playwright), and saves light/dark screenshots that everdoc extract and
+everdoc build turn into storyboard pages.
 
 Summaries (optional): with llm: { mode: "surgical" } and ANTHROPIC_API_KEY, OPENAI_API_KEY, or
-GEMINI_API_KEY set, grt build writes <data-dir>/summaries.json (cached by content hash in
-<work-dir>/cache/summaries.json). grt summarize runs the same step on its own.
+GEMINI_API_KEY set, everdoc build writes <data-dir>/summaries.json (cached by content hash in
+<work-dir>/cache/summaries.json). everdoc summarize runs the same step on its own.
 `;
 
 interface Io {
@@ -93,7 +99,7 @@ function readTokenEnv(name: string): string {
 
 function configPath(value: string | undefined): string {
   const path = value ? resolve(value) : findConfig(process.cwd());
-  if (!path) throw new Error("No groundtruth.config.ts found; pass --config <file>");
+  if (!path) throw new Error("No everdoc.config.ts found; pass --config <file>");
   return path;
 }
 
@@ -110,6 +116,48 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
   }
   try {
     switch (command) {
+      case "init": {
+        const { values } = parseArgs({
+          args: [...rest],
+          options: {
+            repo: { type: "string" },
+            dir: { type: "string" },
+            yes: { type: "boolean", short: "y" },
+            "site-title": { type: "string" },
+            "site-url": { type: "string" },
+            "with-ci": { type: "boolean" },
+            "no-ci": { type: "boolean" },
+            "with-pr-check": { type: "boolean" },
+            force: { type: "boolean" },
+          },
+        });
+        if (values["with-ci"] && values["no-ci"]) throw new Error("pass either --with-ci or --no-ci, not both");
+        const dir = resolve(values.dir ?? ".");
+        const interactive = !values.yes && process.stdin.isTTY === true && process.stdout.isTTY === true;
+        const prompt = interactive ? createInterface({ input: process.stdin, output: process.stdout }) : undefined;
+        try {
+          const result = await runInit({
+            dir,
+            ...(values.repo ? { repo: values.repo } : {}),
+            ...(values["site-title"] ? { title: values["site-title"] } : {}),
+            ...(values["site-url"] ? { siteUrl: values["site-url"] } : {}),
+            ci: values["no-ci"] !== true,
+            prCheck: values["with-pr-check"] === true,
+            force: values.force === true,
+            ...(prompt ? { ask: (question: string, fallback: string) => prompt.question(`? ${question}${fallback ? ` (${fallback})` : ""}: `) } : {}),
+            log: (line) => io.out(line),
+          });
+          const at = relative(process.cwd(), dir) || ".";
+          const cd = at === "." ? "" : `cd ${at} && `;
+          io.out("");
+          io.out(result.written.length > 0 ? "Next:" : "Nothing written. Next:");
+          io.out(`  ${cd}npx everdoc build && npx everdoc serve     # build the atlas and open http://127.0.0.1:4321`);
+          if (result.written.includes(".github/workflows/everdoc.yml")) io.out("  commit and push, then set Settings → Pages → Source to GitHub Actions");
+        } finally {
+          prompt?.close();
+        }
+        return 0;
+      }
       case "resolve": {
         const { values } = parseArgs({
           args: [...rest],
@@ -145,7 +193,7 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         });
         const log = values.quiet ? undefined : (message: string) => io.err(message);
         const started = performance.now();
-        const out = resolve(values.out ?? ".gt/out");
+        const out = resolve(values.out ?? ".everdoc/out");
         const { config, lockKey } = await extractAll({
           configPath: configPath(values.config),
           ...(values["local-repo"] ? { localRepo: values["local-repo"] } : {}),
@@ -170,7 +218,7 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
           allowPositionals: true,
           options: { out: { type: "string" }, markdown: { type: "string" }, repo: { type: "string" }, config: { type: "string" }, "fetch-missing": { type: "boolean" }, quiet: { type: "boolean" } },
         });
-        if (positionals.length !== 2) throw new Error("grt diff <base/snapshot.json> <head/snapshot.json>");
+        if (positionals.length !== 2) throw new Error("everdoc diff <base/snapshot.json> <head/snapshot.json>");
         const base = readSnapshot(resolve(positionals[0] as string));
         const head = readSnapshot(resolve(positionals[1] as string));
         const configFile = values.config ? resolve(values.config) : findConfig(process.cwd());
@@ -185,7 +233,7 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         const { values } = parseArgs({ args: [...rest], options: { dir: { type: "string" }, "site-url": { type: "string" }, config: { type: "string" }, title: { type: "string" } } });
         const configFile = values.config ? resolve(values.config) : findConfig(process.cwd());
         const config = configFile ? (await loadConfig(configFile)).config : undefined;
-        const dir = resolve(values.dir ?? ".gt/out");
+        const dir = resolve(values.dir ?? ".everdoc/out");
         const written = writeLlmsOutputs(dir, { ...(config ? { config } : {}), ...(values["site-url"] ? { siteUrl: values["site-url"] } : {}), ...(values.title ? { title: values.title } : {}) });
         io.out(`llms.txt (${written.bytes.llmsTxt} B), ${Object.entries(written.bytes.full).map(([name, size]) => `${name}/llms-full.txt (${size} B)`).join(", ")}, ${written.files} files → ${dir}`);
         return 0;
@@ -195,11 +243,11 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         if (values.dir && values.remote) throw new Error("pass either --dir or --remote, not both");
         if (values["token-env"] && !values.remote) throw new Error("--token-env applies to --remote");
         const token = values["token-env"] ? readTokenEnv(values["token-env"]) : undefined;
-        const source = values.remote ? createRemoteDataSource(values.remote, token ? { token } : {}) : createDirectoryDataSource(resolve(values.dir ?? ".gt/out"));
+        const source = values.remote ? createRemoteDataSource(values.remote, token ? { token } : {}) : createDirectoryDataSource(resolve(values.dir ?? ".everdoc/out"));
         const channels = await source.channels();
         if (channels.length === 0) throw new Error(`No snapshots found in ${source.origin}`);
         await startStdioMcpServer(source, values.channel ? { defaultChannel: values.channel } : {});
-        io.err(`grt mcp: serving ${channels.join(", ")} from ${source.origin} over stdio`);
+        io.err(`everdoc mcp: serving ${channels.join(", ")} from ${source.origin} over stdio`);
         return 0;
       }
       case "build": {
@@ -223,11 +271,11 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         const started = performance.now();
         const log = values.quiet ? undefined : (message: string) => io.err(message);
         const configFile = values.config ? resolve(values.config) : findConfig(process.cwd());
-        const workDir = resolve(values["work-dir"] ?? ".gt");
+        const workDir = resolve(values["work-dir"] ?? ".everdoc");
         const dataDir = resolve(values["data-dir"] ?? join(workDir, "out"));
         let config = configFile ? (await loadConfig(configFile)).config : undefined;
         if (!values["skip-extract"]) {
-          if (!configFile) throw new Error("No groundtruth.config.ts found; pass --config <file> (or --skip-extract --data-dir <dir>)");
+          if (!configFile) throw new Error("No everdoc.config.ts found; pass --config <file> (or --skip-extract --data-dir <dir>)");
           const timer = performance.now();
           config = (
             await extractAll({
@@ -246,15 +294,18 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
           throw new Error(`--skip-extract: data directory not found: ${dataDir}`);
         }
         const siteUrl = values["site-url"] ?? config?.site.baseUrl;
-        const llms = writeLlmsOutputs(dataDir, { ...(config ? { config } : {}), ...(siteUrl ? { siteUrl } : {}), ...(values.base ? { base: values.base } : {}), ...(values.title ? { title: values.title } : {}), ...(log ? { log } : {}) });
+        // The public URL's path is the base path unless --base says otherwise (GitHub Pages project sites).
+        const basePath = values.base ?? (siteUrl ? new URL(siteUrl).pathname : undefined);
+        const llms = writeLlmsOutputs(dataDir, { ...(config ? { config } : {}), ...(siteUrl ? { siteUrl } : {}), ...(basePath ? { base: basePath } : {}), ...(values.title ? { title: values.title } : {}), ...(log ? { log } : {}) });
         io.out(`llms: llms.txt + ${Object.keys(llms.bytes.full).length} llms-full.txt → ${dataDir}`);
         await runSummaries({ llm: config?.llm, dataDir, workDir, io, explicit: false, ...(log ? { log } : {}) });
         const out = resolve(values.out ?? (configFile && config ? join(dirname(configFile), config.site.outDir) : "dist"));
         const sourceRoot = join(workDir, "src");
-        const budget = fileBudget(planSite(loadSiteData(dataDir), normalizeBase(values.base)));
+        const budget = fileBudget(planSite(loadSiteData(dataDir), normalizeBase(basePath)));
         const visualsRoot = join(workDir, "visuals");
-        const site = await buildSite({ dataDir, outDir: out, ...(values.base ? { base: values.base } : {}), ...(siteUrl ? { siteUrl } : {}), ...(existsSync(sourceRoot) ? { sourceRoot } : {}), ...(existsSync(visualsRoot) ? { visualsRoot } : {}), logLevel: values.quiet ? "error" : "warn" });
-        io.out(`site: ${budget.html} pages, ${budget.markdown} .md, ${budget.json + budget.data} data files${budget.assets > 0 ? `, ${budget.assets} screenshots` : ""}; ${site.files} files total in ${site.durationMs} ms → ${site.outDir}`);
+        const brand = { ...(config?.site.logo ? { logo: config.site.logo } : {}), ...(config?.site.ogImage ? { ogImage: config.site.ogImage } : {}) };
+        const site = await buildSite({ dataDir, outDir: out, ...(basePath ? { base: basePath } : {}), ...(siteUrl ? { siteUrl } : {}), ...(existsSync(sourceRoot) ? { sourceRoot } : {}), ...(existsSync(visualsRoot) ? { visualsRoot } : {}), ...brand, logLevel: values.quiet ? "error" : "warn" });
+        io.out(`site: ${budget.html} pages, ${budget.markdown} .md, ${budget.json + budget.data} data files${budget.assets > 0 ? `, ${budget.assets} screenshots` : ""}, social card ${site.ogImage}; ${site.files} files total in ${site.durationMs} ms → ${site.outDir}`);
         io.out(`done in ${Math.round(performance.now() - started)} ms`);
         return 0;
       }
@@ -262,9 +313,9 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         const { values } = parseArgs({ args: [...rest], options: { config: { type: "string" }, "data-dir": { type: "string" }, "work-dir": { type: "string" }, "dry-run": { type: "boolean" }, quiet: { type: "boolean" } } });
         const configFile = values.config ? resolve(values.config) : findConfig(process.cwd());
         const config = configFile ? (await loadConfig(configFile)).config : undefined;
-        const workDir = resolve(values["work-dir"] ?? ".gt");
+        const workDir = resolve(values["work-dir"] ?? ".everdoc");
         const dataDir = resolve(values["data-dir"] ?? join(workDir, "out"));
-        if (!existsSync(dataDir)) throw new Error(`data directory not found: ${dataDir} (run grt extract first)`);
+        if (!existsSync(dataDir)) throw new Error(`data directory not found: ${dataDir} (run everdoc extract first)`);
         const ok = await runSummaries({ llm: config?.llm, dataDir, workDir, io, explicit: true, dryRun: !!values["dry-run"], ...(values.quiet ? {} : { log: (message: string) => io.err(message) }) });
         return ok ? 0 : 1;
       }
@@ -276,14 +327,14 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         const dir = resolve(values.dir ?? "dist");
         const port = Number(values.port ?? 4321);
         if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`Invalid --port ${values.port}`);
-        const tokenEnv = values["token-env"] ?? (values["require-auth"] ? "GROUNDTRUTH_TOKEN" : undefined);
+        const tokenEnv = values["token-env"] ?? (values["require-auth"] ? "EVERDOC_TOKEN" : undefined);
         const token = tokenEnv ? readTokenEnv(tokenEnv) : undefined;
-        if (token && token.length < 16) io.err(`grt serve: warning: $${tokenEnv} is short (${token.length} characters); use a random token, e.g. openssl rand -hex 32`);
+        if (token && token.length < 16) io.err(`everdoc serve: warning: $${tokenEnv} is short (${token.length} characters); use a random token, e.g. openssl rand -hex 32`);
         const server = await serveSite({ dir, port, ...(values.host ? { host: values.host } : {}), ...(values.base ? { base: values.base } : {}), ...(token ? { token } : {}), ...(values.quiet ? {} : { log: (line: string) => io.err(line) }) });
         const address = server.address();
         const where = typeof address === "object" && address ? `http://${address.address}:${address.port}` : String(address);
         const base = normalizeBase(values.base);
-        io.out(`grt serve: ${dir} at ${where}${base} (MCP at ${where}${base}mcp)${token ? `; auth: Bearer token from $${tokenEnv}, browser sign-in at ${where}${base}_auth/login` : ""}`);
+        io.out(`everdoc serve: ${dir} at ${where}${base} (MCP at ${where}${base}mcp)${token ? `; auth: Bearer token from $${tokenEnv}, browser sign-in at ${where}${base}_auth/login` : ""}`);
         const stop = () => {
           server.close();
           server.closeAllConnections();
@@ -328,12 +379,12 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
           const file = resolve(values.out);
           mkdirSync(dirname(file), { recursive: true });
           writeFileSync(file, report);
-          io.err(`grt pr-check: report → ${file}`);
+          io.err(`everdoc pr-check: report → ${file}`);
         } else {
           io.out(report.trimEnd());
         }
         const tripped = evaluateGates(prFindings(result), gates).filter((gate) => gate.tripped);
-        for (const gate of tripped) io.err(`grt pr-check: ${gate.flag}: ${gate.count} found`);
+        for (const gate of tripped) io.err(`everdoc pr-check: ${gate.flag}: ${gate.count} found`);
         return tripped.length > 0 ? 2 : 0;
       }
       case "capture": {
@@ -342,17 +393,17 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         if (values.channel && !config.channels.some((channel) => channel.name === values.channel)) throw new Error(`Unknown channel "${values.channel}"`);
         const result = await runCapture({
           config,
-          workDir: resolve(values["work-dir"] ?? ".gt"),
+          workDir: resolve(values["work-dir"] ?? ".everdoc"),
           ...(values.channel ? { channel: values.channel } : {}),
           ...(values.flow ? { flows: values.flow } : {}),
           ...(values.quiet ? {} : { log: (message: string) => io.err(message) }),
         });
-        io.out(`capture: ${result.screenshots.length} screenshots of ${result.flows.length} visual flow${result.flows.length === 1 ? "" : "s"} → ${result.destinations.join(", ")} (run grt extract or grt build to publish them)`);
+        io.out(`capture: ${result.screenshots.length} screenshots of ${result.flows.length} visual flow${result.flows.length === 1 ? "" : "s"} → ${result.destinations.join(", ")} (run everdoc extract or everdoc build to publish them)`);
         return 0;
       }
       case "doctor": {
         const files = rest.filter((arg) => !arg.startsWith("-"));
-        if (files.length === 0) throw new Error("grt doctor <snapshot.json>...");
+        if (files.length === 0) throw new Error("everdoc doctor <snapshot.json>...");
         let ok = true;
         for (const file of files) {
           const report = doctorFile(resolve(file));
@@ -368,16 +419,16 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         return 2;
     }
   } catch (error) {
-    io.err(`grt ${command}: ${(error as Error).message}`);
+    io.err(`everdoc ${command}: ${(error as Error).message}`);
     return 1;
   }
 }
 
 
 /**
- * The optional summaries step. In `grt build` it runs only with `llm.mode: "surgical"` and an API
+ * The optional summaries step. In `everdoc build` it runs only with `llm.mode: "surgical"` and an API
  * key, and otherwise says why it skipped (the build stays deterministic and never fails for it);
- * `grt summarize` runs it on request and fails without a key (except for a dry run).
+ * `everdoc summarize` runs it on request and fails without a key (except for a dry run).
  */
 async function runSummaries(input: { llm: LlmConfig | undefined; dataDir: string; workDir: string; io: Io; explicit: boolean; dryRun?: boolean; log?: (message: string) => void }): Promise<boolean> {
   const { io } = input;
