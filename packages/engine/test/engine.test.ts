@@ -1,5 +1,5 @@
 import { makeEntityId, type GraphEdge, type Workspace } from "@groundtruth/ir";
-import { compileSinkPattern, defineExtractor, foldCandidates, matchCallee, staticString, type StaticValue } from "@groundtruth/sdk";
+import { compileSinkPattern, defineExtractor, foldCandidates, matchCallee, resolveConfig, staticString, type StaticValue } from "@groundtruth/sdk";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,10 +12,12 @@ import {
   analyzeDocs,
   compareVersions,
   channelTags,
+  collectHistory,
   defaultExclusion,
   detectFamilies,
   isGitRepo,
   listTree,
+  localTags,
   matchSinks,
   materialize,
   missingObjects,
@@ -202,6 +204,62 @@ describe("channels and history", () => {
       expect(missing.has(blob("logo.svg"))).toBe(true);
       expect(missing.has(blob("src/a.ts"))).toBe(false);
       expect(listTree(tree.repoDir, commit, { sizes: false }).map((entry) => entry.path)).toEqual(["logo.svg", "src/a.ts", "src/big.ts"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reads release history from a fresh blobless mirror whose tagged commits are reachable from a branch", async () => {
+    const root = mkdtempSync(join(tmpdir(), "grt-tags-"));
+    try {
+      const upstream = join(root, "upstream");
+      let tick = 0;
+      const run = (...args: string[]) => {
+        const date = `2026-01-0${1 + tick}T12:00:00Z`;
+        return execFileSync("git", args, {
+          cwd: upstream,
+          encoding: "utf8",
+          env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", HOME: root, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+        });
+      };
+      mkdirSync(upstream, { recursive: true });
+      run("init", "-q", "-b", "main");
+      run("config", "uploadpack.allowFilter", "true");
+      run("config", "uploadpack.allowAnySHA1InWant", "true");
+      for (const version of ["v1.0.0", "v1.1.0", "v1.2.0"]) {
+        writeFileSync(join(upstream, "index.ts"), `export const version = "${version}";\n`);
+        run("add", "-A");
+        run("commit", "-q", "-m", `feat: release ${version}`);
+        // One lightweight and two annotated tags: both kinds must survive the mirror.
+        if (version === "v1.0.0") run("tag", version);
+        else run("tag", "-a", version, "-m", version);
+        tick++;
+      }
+      const head = run("rev-parse", "HEAD").trim();
+      const previous = run("rev-parse", "v1.1.0^{commit}").trim();
+
+      // The channel commit is on `main`, so cloning alone makes it present: tags must still arrive.
+      const tree = await materialize({ source: { kind: "remote", url: pathToFileURL(upstream).href }, workDir: join(root, ".gt"), channel: "stable", commit: head, select: () => true });
+      expect(localTags(tree.repoDir).map((tag) => tag.name).sort()).toEqual(["v1.0.0", "v1.1.0", "v1.2.0"]);
+      // Tags travel without blobs: the mirror is still a partial clone.
+      expect(missingObjects(tree.repoDir, previous).size).toBeGreaterThan(0);
+
+      const config = resolveConfig({ repo: { url: "https://github.com/acme/app" }, channels: { stable: { tag: /^v\d+\.\d+\.\d+$/ } } });
+      const history = collectHistory({
+        repoDir: tree.repoDir,
+        config,
+        lock: { name: "stable", kind: "tag", spec: "^v\\d+\\.\\d+\\.\\d+$", ref: "v1.2.0", commit: head, previous: { ref: "v1.1.0", commit: previous } },
+        committedAt: "2026-01-03T12:00:00Z",
+        entities: [],
+        workspaceOf: () => undefined,
+      });
+      expect(history.releases.length).toBeGreaterThan(0);
+      expect(history.releases.map((release) => [release.tag, release.previousTag])).toEqual([
+        ["v1.2.0", "v1.1.0"],
+        ["v1.1.0", "v1.0.0"],
+        ["v1.0.0", undefined],
+      ]);
+      expect(history.commits.map((commit) => commit.subject)).toEqual(["feat: release v1.2.0"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

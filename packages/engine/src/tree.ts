@@ -136,15 +136,27 @@ export async function materialize(options: MaterializeOptions): Promise<ChannelT
   return { repoDir, treeDir, commit: options.commit, entries };
 }
 
+/** Mirrors whose branches and tags were refreshed by this process. */
+const refreshedMirrors = new Set<string>();
+
+/**
+ * The blobless bare mirror of `url`, with every branch and every tag (commits and trees only).
+ *
+ * Tags are part of the contract: release history (`snapshot.history.releases`) is read from
+ * the mirror's `refs/tags`. A mirror is refreshed once per process (a cheap, blob-free
+ * negotiation when nothing changed), so a fresh mirror whose commits are already reachable
+ * from a branch still receives its tags, and a warm one picks up tags created upstream since.
+ */
 async function ensureMirror(url: string, workDir: string, commit: string): Promise<string> {
   const name = createHash("sha256").update(url).digest("hex").slice(0, 16);
   const mirror = resolve(workDir, "git", `${name}.git`);
   if (!isGitRepo(mirror)) {
     mkdirSync(dirname(mirror), { recursive: true });
-    await gitAsync(workDir, ["clone", "--bare", "--filter=blob:none", "--no-tags", url, mirror]);
+    await gitAsync(workDir, ["clone", "--bare", "--filter=blob:none", url, mirror]);
   }
-  if (git(mirror, ["rev-parse", "--verify", "--quiet", `${commit}^{commit}`], { allowFailure: true }).trim() === "") {
+  if (!refreshedMirrors.has(mirror) || git(mirror, ["rev-parse", "--verify", "--quiet", `${commit}^{commit}`], { allowFailure: true }).trim() === "") {
     await gitAsync(mirror, ["fetch", "--filter=blob:none", "--tags", "--force", "origin", "+refs/heads/*:refs/heads/*"]);
+    refreshedMirrors.add(mirror);
   }
   return mirror;
 }
