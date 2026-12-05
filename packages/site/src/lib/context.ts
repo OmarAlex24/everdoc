@@ -1,4 +1,4 @@
-import type { DocPage, EntityChange, GraphEdge, GraphNode, Id, RefEntity, Snapshot, SnapshotDiff, SourceRef, Workspace } from "@groundtruth/ir";
+import type { ChannelSummaries, DocPage, EntityChange, GraphEdge, GraphNode, Id, RefEntity, Snapshot, SnapshotDiff, SourceRef, Workspace } from "@groundtruth/ir";
 import { comparePagePath, permalink, planPages, renderMarkdownPages, slug, type PagePlan } from "@groundtruth/llms";
 import type { SiteData } from "./data.js";
 
@@ -44,6 +44,10 @@ export interface ChannelContext {
   baseDiff?: SnapshotDiff;
   /** Entity changes of {@link headDiff}, by head-side ID. */
   changes: Map<Id, EntityChange>;
+  /** AI summaries of this channel (overview, workspaces and families, key flows), when present and fresh. */
+  summaries?: ChannelSummaries;
+  /** Model that wrote {@link summaries}, e.g. `anthropic claude-haiku-5-5`. */
+  summaryModel?: string;
   /** `<base><channel>[/<sub>]`. */
   url(sub?: string): string;
   /** Site-level URL (`<base><path>`). */
@@ -104,6 +108,7 @@ export function channelContext(data: SiteData, channel: string, base = "/"): Cha
     ...(headDiffBase ? { headDiffBase } : {}),
     ...(baseDiff ? { baseDiff } : {}),
     changes: new Map((headDiff?.entities ?? []).filter((change) => change.op !== "removed").map((change) => [change.id, change])),
+    ...(data.summaries?.channels[channel] ? { summaries: data.summaries.channels[channel], summaryModel: `${data.summaries.provider} ${data.summaries.model}` } : {}),
     url,
     siteUrl: (path = "") => `${root}${path.replace(/^\/+/, "")}`,
     entityHref: (id) => {

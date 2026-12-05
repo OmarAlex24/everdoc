@@ -62,7 +62,7 @@ describe("resolveConfig", () => {
       subsystems: { from: "commit-scope", alias: { srv: "server" } },
       flows: { pin: ["rpc:thread.create"], maxKeyFlows: 5 },
       extractors: { enable: ["effect-rpc"], disable: ["jsx-routes"], custom: [custom] },
-      llm: { mode: "surgical", model: "claude-haiku-5-5", budget: { maxUsd: 1 } },
+      llm: { mode: "surgical", provider: "anthropic", model: "claude-haiku-5-5", budget: { maxTokensPerRun: 50_000 } },
     });
     expect(resolved.channels.map((c) => [c.name, c.kind, c.label])).toEqual([
       ["beta", "tag", "beta"],
@@ -104,7 +104,7 @@ describe("resolveConfig", () => {
         disable: ["x"],
         custom: [{ name: "Bad Name" } as never, { name: "dup", link() {} }, { name: "dup", link() {} }],
       },
-      llm: { mode: "always" as never, budget: { maxTokens: -5 } },
+      llm: { mode: "always" as never, provider: "acme" as never, baseUrl: "ftp://x", budget: { maxTokensPerRun: -5 } },
     });
     expect(issues).toEqual([
       'repo.url: must be a valid URL, received "not a url"',
@@ -122,7 +122,9 @@ describe("resolveConfig", () => {
       "extractors.custom[0]: must define at least one of `discover`, `workspace`, `file`, `link`, or `sinks`",
       'extractors.custom[2]: duplicate extractor name "dup"',
       'llm.mode: must be "off" or "surgical"',
-      "llm.budget.maxTokens: must be a non-negative number",
+      'llm.provider: must be one of "anthropic", "openai", "gemini"',
+      "llm.baseUrl: must be an http(s) URL",
+      "llm.budget.maxTokensPerRun: must be a non-negative number",
     ]);
   });
 

@@ -115,6 +115,34 @@ describe("data loading", () => {
     expect(bare.manifest.channels.map((channel) => channel.name)).toEqual(["stable", "nightly"]);
   });
 
+  it("reads the AI summaries overlay, dropping entries whose snapshot or diff hashes no longer match", () => {
+    const dir = join(root, "summaries");
+    writeDataDir(dir, [{ name: "stable", snapshot: stable }, { name: "nightly", snapshot: nightly }], [diff]);
+    expect(loadSiteData(dir).summaries).toBeUndefined();
+    const text = (value: string) => ({ text: value, hash: "h" });
+    const overlay = {
+      version: 1,
+      provider: "anthropic",
+      model: "claude-haiku-5-5",
+      promptVersion: 1,
+      channels: {
+        stable: { contentHash: stable.contentHash, overview: text("Acme is a web app and an API."), workspaces: { [makeEntityId("workspace", "@acme/web")]: text("The web client.") }, flows: {} },
+        nightly: { contentHash: "stale", overview: text("Old nightly."), workspaces: {}, flows: {} },
+      },
+      compare: { "stable...nightly": { ...text("One breaking RPC change."), baseHash: diff.base.contentHash, headHash: diff.head.contentHash } },
+    };
+    writeFileSync(join(dir, "summaries.json"), JSON.stringify(overlay));
+    const loaded = loadSiteData(dir);
+    expect(Object.keys(loaded.summaries?.channels ?? {})).toEqual(["stable"]);
+    expect(loaded.summaries?.compare["stable...nightly"]?.text).toBe("One breaking RPC change.");
+    expect(channelContext(loaded, "stable").summaries?.overview?.text).toBe("Acme is a web app and an API.");
+    expect(channelContext(loaded, "stable").summaryModel).toBe("anthropic claude-haiku-5-5");
+    expect(channelContext(loaded, "nightly").summaries).toBeUndefined();
+    expect(planSite(loaded).dataFiles).toContain("summaries.json");
+    writeFileSync(join(dir, "summaries.json"), "{not json");
+    expect(loadSiteData(dir).summaries).toBeUndefined();
+  });
+
   it("normalizes base paths and doc slugs", () => {
     expect(normalizeBase(undefined)).toBe("/");
     expect(normalizeBase("atlas")).toBe("/atlas/");

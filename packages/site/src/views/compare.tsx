@@ -2,6 +2,7 @@ import type { SnapshotDiff } from "@groundtruth/ir";
 import { ArrowRightIcon, FileTextIcon, FileWarningIcon, GitCommitHorizontalIcon, TriangleAlertIcon } from "lucide-react";
 import { DiffBadge, MoreLink, PageHeader, SectionHeader, StatGrid, TextLink } from "../components/site.js";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert.js";
+import { AiSummary } from "../components/summary.js";
 import { Badge } from "../components/ui/badge.js";
 import { buttonVariants } from "../components/ui/button.js";
 import { Card, CardDescription, CardHeader, CardPanel, CardTitle } from "../components/ui/card.js";
@@ -21,7 +22,7 @@ interface CompareProps {
 const nodeLabelOf = (head: ChannelContext, base: ChannelContext) => (id: string) => head.nodes.get(id)?.label ?? base.nodes.get(id)?.label ?? id;
 
 /** Compare header, summary strip, and introduced layer violations. */
-export function CompareSummary({ diff, head, base, md }: CompareProps) {
+export function CompareSummary({ diff, head, base, md, pair }: CompareProps) {
   const repo = head.snapshot.meta.repo.url;
   const ops = diff.summary.entities;
   const nodeLabel = nodeLabelOf(head, base);
@@ -62,6 +63,7 @@ export function CompareSummary({ diff, head, base, md }: CompareProps) {
           </>
         }
       />
+      <AiSummary text={head.data.summaries?.compare[pair]?.text} model={head.data.summaries ? `${head.data.summaries.provider} ${head.data.summaries.model}` : undefined} size="lg" className="max-w-3xl" />
       <StatGrid
         columns="sm:grid-cols-4"
         items={[

@@ -11,6 +11,7 @@ export * from "./docs.js";
 export * from "./history.js";
 export * from "./diff.js";
 export * from "./snapshot.js";
+export * from "./summaries.js";
 export * from "./ids.js";
 export * from "./hash.js";
 export * from "./validate.js";

@@ -1,6 +1,7 @@
 import { REF_ENTITY_KINDS, refEntityKindLabel, type GraphEdge, type RefEntity, type Workspace } from "@groundtruth/ir";
 import { TriangleAlertIcon } from "lucide-react";
 import { ChipLink, DiffBadge, Facts, KindBadge, SectionHeader, SourceLink, StatGrid, TextLink, type StatItem } from "../components/site.js";
+import { AiSummary } from "../components/summary.js";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert.js";
 import { Badge } from "../components/ui/badge.js";
 import { Card, CardDescription, CardHeader, CardPanel, CardTitle } from "../components/ui/card.js";
@@ -83,6 +84,11 @@ export function ArchitectureDetails({ ctx }: { ctx: ChannelContext }) {
                           </TextLink>
                         </div>
                         <div className="mt-1 font-mono text-[11px] text-muted-foreground">{workspace.path}</div>
+                        {ctx.summaries?.workspaces[workspace.id] ? (
+                          <p className="mt-1.5 line-clamp-2 max-w-md whitespace-normal text-muted-foreground text-xs leading-snug" title={`AI summary · cached: ${ctx.summaries.workspaces[workspace.id]?.text}`}>
+                            {ctx.summaries.workspaces[workspace.id]?.text}
+                          </p>
+                        ) : null}
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline">{workspace.role}</Badge>
@@ -123,6 +129,7 @@ export function ArchitectureDetails({ ctx }: { ctx: ChannelContext }) {
                     </CardTitle>
                     <CardDescription className="text-xs">{family.role}</CardDescription>
                   </CardHeader>
+                  {ctx.summaries?.workspaces[family.id] ? <AiSummary text={ctx.summaries.workspaces[family.id]?.text} model={ctx.summaryModel} className="mx-4 mb-3 border-dashed shadow-none" /> : null}
                   <CardPanel className="flex flex-wrap content-start gap-1.5 p-4 pt-0">
                     {members.map((member) => (
                       <ChipLink key={member.id} href={ctx.workspaceHref(member.id)}>

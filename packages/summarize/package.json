@@ -1,0 +1,41 @@
+{
+  "name": "@groundtruth/summarize",
+  "version": "0.1.0",
+  "description": "Optional, provider-agnostic, content-hash-cached human summaries for Groundtruth snapshots and diffs (overview, workspaces, key flows, compare TL;DRs) as a summaries.json overlay",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OmarAlex24/groundtruth.git",
+    "directory": "packages/summarize"
+  },
+  "exports": {
+    ".": {
+      "@groundtruth/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --root ../.. packages/summarize",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@groundtruth/ir": "workspace:^",
+    "@groundtruth/llms": "workspace:^",
+    "@groundtruth/sdk": "workspace:^"
+  }
+}

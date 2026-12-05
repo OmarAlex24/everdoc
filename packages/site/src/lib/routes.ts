@@ -128,6 +128,7 @@ function computePlan(data: SiteData, base: string): SitePlan {
     dataFiles.push(`compare/${pair}/diff.json`);
     jsonFiles.push(`compare/${pair}/changes.json`);
   }
+  if (data.summaries) dataFiles.push("summaries.json");
   return { routes, dataFiles, jsonFiles };
 }
 

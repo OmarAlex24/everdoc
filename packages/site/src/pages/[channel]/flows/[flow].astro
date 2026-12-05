@@ -2,6 +2,7 @@
 import { rankFlows } from "@groundtruth/llms";
 import Layout from "../../../components/Layout.astro";
 import { CompletenessLegend } from "../../../components/completeness.tsx";
+import { AiSummary } from "../../../components/summary.tsx";
 import FlowSequenceViewer from "../../../islands/FlowSequenceViewer.tsx";
 import { buildSequence } from "../../../lib/flows.js";
 import { ctxFor, paramPaths, routeFor } from "../../../lib/page.js";
@@ -26,6 +27,7 @@ const next = index >= 0 && index < ranked.length - 1 ? ranked[index + 1] : undef
   <div class="flex flex-col gap-10">
     <FlowHeader ctx={ctx} flow={flow} model={model} rank={index + 1} md={md} />
     <div class="flex flex-col gap-4">
+      <AiSummary text={ctx.summaries?.flows[flow.id]?.text} model={ctx.summaryModel} className="max-w-3xl" />
       <FlowSequenceViewer client:load flow={model} globalKeys />
       <CompletenessLegend />
     </div>

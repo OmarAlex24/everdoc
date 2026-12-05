@@ -29,7 +29,7 @@ Hand-written architecture docs rot the week they are written. LLM-written docs a
 - **Docs drift detection.** Hand-written Markdown is indexed and checked against the code: broken links, removed entities, stale signatures.
 - **Generic.** Nothing is hard-coded for a framework or a repository. Extractors are small plugins; most are declarative call-site `sinks` with no AST code at all.
 - **Machine-readable.** Ships `llms.txt`, a Markdown twin of every page, and an MCP server, so agents get the same ground truth humans do.
-- **Surgical LLM, optional.** `llm: { mode: "surgical" }` may add cached prose summaries on top. Structure is never model-derived.
+- **Surgical LLM, optional.** `llm: { mode: "surgical" }` adds a few content-hash-cached prose summaries on top ([below](#ai-summaries-optional)). Structure is never model-derived, and unchanged code costs zero tokens.
 
 ## Quick start
 
@@ -45,7 +45,7 @@ grt build --out dist               # extract every channel, diff, render the sit
 grt serve --dir dist               # http://127.0.0.1:4321 (MCP at /mcp)
 ```
 
-`grt build` reads the repository named in the config through a blobless mirror in `.gt/`; pass `--local-repo <dir>` to read a local clone instead (it is never modified).
+`grt build` reads the repository named in the config through a blobless mirror in `.gt/` (every branch and tag, commits and trees only; the analyzed files' blobs arrive in one batched fetch); pass `--local-repo <dir>` to read a local clone instead (it is never modified).
 
 ## Configure in ~30 lines
 
@@ -106,7 +106,8 @@ grt doctor .gt/out/stable/snapshot.json                          # validation + 
 grt diff .gt/out/stable/snapshot.json .gt/out/nightly/snapshot.json --repo ../app --markdown diff.md
 grt llms --dir .gt/out --site-url https://example.com/atlas       # llms.txt, <channel>/llms-full.txt, <channel>/**/*.md
 grt mcp --dir .gt/out                                            # MCP over stdio (or --remote https://example.com/atlas)
-grt build --config groundtruth.config.ts --out dist              # extract + diff + llms + static site
+grt build --config groundtruth.config.ts --out dist              # extract + diff + llms + (optional) summaries + static site
+grt summarize --dry-run                                          # summary slots, cache hits, estimated tokens (no calls)
 grt build --config groundtruth.config.ts --base /atlas/ --out dist   # site served from a sub-path (GitHub Pages)
 grt build --skip-extract --data-dir .gt/out --out dist           # render existing snapshots only
 grt serve --dir dist --base /atlas/ --port 4321                  # site + MCP at http://127.0.0.1:4321/atlas/mcp
@@ -128,10 +129,10 @@ comes from `groundtruth.json`, `<channel>/snapshot.json`, and `compare/<a>...<b>
 
 | Route | What it shows |
 | --- | --- |
-| `/{channel}` | System map on the precomputed layout, counts with deltas, top changes since the base channel, key flows |
-| `/{channel}/architecture`, `/architecture/<workspace>` | System, workspace, and package views; edge inspector; workspace roles, dependencies, owned entities, README |
-| `/{channel}/flows`, `/flows/<flow>` | Ranked, filterable flows; step-through sequence diagrams (`←`/`→`) with source permalinks |
-| `/{channel}/reference/...` | CLI, env (runtime vs build-time), RPC and HTTP by namespace, IPC, MCP, UI routes, schemas by workspace |
+| `/{channel}` | System diagram, counts with deltas, top changes since the base channel, key flows |
+| `/{channel}/architecture`, `/architecture/<workspace>` | System, workspace, and package diagrams; edge inspector; workspace roles, dependencies, owned entities, README |
+| `/{channel}/flows`, `/flows/<flow>` | Ranked, filterable flows with a complete/partial legend; step-through sequence diagrams (`←`/`→`) with source permalinks |
+| `/{channel}/reference/...` | CLI; env grouped by name prefix or owner (runtime vs build-time, required); RPC and HTTP by namespace; IPC; MCP; UI routes; processes by workspace; schemas by workspace |
 | `/{channel}/guides/<doc>` | Repository Markdown rendered with Shiki, with a fresh/stale/broken drift banner |
 | `/{channel}/changes`, `/{channel}/about/coverage` | Releases and commits by subsystem; extractor coverage, pairing, and diagnostics |
 | `/compare/<base>...<head>` | Structural diff explorer (severity, kind, subsystem, text), graph and doc drift, release notes |
@@ -140,9 +141,53 @@ comes from `groundtruth.json`, `<channel>/snapshot.json`, and `compare/<a>...<b>
 counterpart has a sibling `.md` (`/stable/architecture.md`), and the build copies `llms.txt`, `llms-full.txt`,
 snapshots, and diffs next to the pages.
 
+**Architecture diagrams** are drawn by a deterministic, dependency-free layout engine
+(`packages/site/src/lib/diagram.ts`), not from raw coordinates:
+
+- *Protocol views* become left-to-right swimlanes: entrypoints (external callers), clients and apps, core
+  runtimes (servers and nodes most of the system calls into), and shared code and external services. Bands come
+  from each node's kind, role, and distinct callers, never from names.
+- *Dependency views* use longest-path layers. Columns are ordered by barycenter sweeps (fewest crossings wins),
+  centered, spread to the canvas aspect, and long edges pass through gaps reserved in the columns they cross.
+- Edges are bundled per node pair and protocol (both directions merge into one `⇄` edge); ports are spread along
+  each card side, and protocol pills (`RPC · 278`) sit on their own curve, clear of cards and of each other.
+- Hovering a node or edge spotlights its neighborhood and dims the rest; clicking an edge opens what it carries.
+
 `--base /repo-name/` builds for a GitHub Pages project site: every link, asset, data fetch, and `llms.txt` URL
 stays under the base (the e2e suite link-checks a `--base` build). `--site-url` (default `site.baseUrl`) sets
 canonical links and the absolute links in `llms.txt`.
+
+## AI summaries (optional)
+
+`@groundtruth/summarize` writes four kinds of plain-English summaries, never raw code dumps:
+
+| Slot | What | Shown on |
+| --- | --- | --- |
+| `overview` | 2–3 sentences: what the repository is and how its pieces fit together | Home |
+| `workspaces` | 1–2 sentences per workspace and collapsed package family | Workspace pages, architecture tables and family cards |
+| `flows` | 1–2 sentences per key flow (top 12) | Above each key flow's sequence diagram |
+| `compare` | TL;DR of each channel diff | Top of `/compare/<base>...<head>` |
+
+Each summary is keyed by `hash(normalized IR slice + prompt version + provider:model)` in
+`.gt/cache/summaries.json`, so a slice that did not change costs zero tokens, and the result is written to
+`<data-dir>/summaries.json`: an overlay next to the snapshots, which are never modified. The site drops any entry
+whose snapshot or diff hash no longer matches, and labels the rest `AI summary · cached`.
+
+```ts
+llm: {
+  mode: "surgical",            // "off" (default): no model calls at all
+  provider: "anthropic",       // optional: else the first of ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY that is set
+  model: "claude-haiku-5-5",   // optional: defaults to a small model per provider
+  baseUrl: "http://localhost:11434/v1", // optional: OpenAI-compatible endpoint (provider "openai")
+  apiKeyEnv: "MY_KEY",         // optional: read the key from another variable
+  budget: { maxTokensPerRun: 150_000 }, // hard cap per run (default 150 000)
+},
+```
+
+`grt build` summarizes only with `mode: "surgical"` and a key; otherwise it prints why it skipped and the build
+stays fully deterministic. `grt summarize` runs the step on its own (`--dry-run` estimates tokens without calls).
+Providers are called with native `fetch` (no SDKs). On T3 Code, a cold run is 84 unique summaries (estimated at
+about 30k tokens with `--dry-run`), and a nightly that touched a few workspaces re-summarizes only those.
 
 ## Deploy
 
@@ -150,6 +195,8 @@ canonical links and the absolute links in `llms.txt`.
 is a complete template: a seconds-long `check` job resolves the newest tags with `git ls-remote`, hashes them with
 Groundtruth's `HEAD` and the config, and stops if that key was already deployed; otherwise `build` runs
 `grt build --base /<repo>/`, validates with `grt doctor`, and `deploy` publishes with `actions/deploy-pages`.
+It passes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and `GEMINI_API_KEY` from repository secrets when they exist, so
+adding one secret and `llm: { mode: "surgical" }` turns on cached summaries.
 
 **Cloudflare Pages, with live MCP.** The build also writes a self-contained `_worker.js` (no Node built-ins, no
 compatibility flags) and a `_routes.json` that limits it to `/mcp` and `/{channel}/mcp`; every other request is
@@ -217,13 +264,14 @@ await assertSnapshotDeterministic(() => analyze("fixtures/electron-app"));
 | --- | --- |
 | [`@groundtruth/ir`](packages/ir) | Canonical IR types (`schemaVersion: 1`), `canonicalStringify`, SHA-256 content/shape hashing, `normalizeTypeShape`, stable ID builders, permalinks, and a strict runtime `validateSnapshot`. |
 | [`@groundtruth/sdk`](packages/sdk) | `defineConfig` + `resolveConfig`, the extractor plugin API (`defineExtractor`, `Sink`, phase contexts), an in-memory `FactStore`, and fixture-test helpers (`assertSnapshotDeterministic`). |
-| [`@groundtruth/engine`](packages/engine) | Deterministic pipeline: channel resolution (`refs.lock.json`), read-only materialization (blobless mirror, one batched blob fetch), git-blob-keyed fact cache, oxc parsing, cross-module constant evaluation, sink matching with wrapper following, contract ↔ handler ↔ caller pairing, workspace roles/runtimes, package families, ELK-laid-out views, flows, docs drift, and history. |
+| [`@groundtruth/engine`](packages/engine) | Deterministic pipeline: channel resolution (`refs.lock.json`), read-only materialization (blobless mirror, one batched blob fetch), git-blob-keyed fact cache, oxc parsing, cross-module constant evaluation, sink matching with wrapper following, contract ↔ handler ↔ caller pairing, workspace roles/runtimes, package families, curated graph views, flows, docs drift, and history. |
 | [`@groundtruth/extractors-js`](packages/extractors-js) | Generic JS/TS packs: workspaces, CLI (`@effect/cli`, commander, yargs, citty), env, RPC (`@effect/rpc`, method registries, tRPC), HTTP (Effect platform, express, hono, fastify, elysia), Electron IPC, MCP (Effect AI, MCP SDK), schemas (Effect Schema, zod, TS unions), file-based routes, events, and spawned processes. |
 | [`@groundtruth/diff`](packages/diff) | `diffSnapshots(base, head)` → `SnapshotDiff`: ID/rename/move matching, ref-resolving field-level shape diffs, contravariant-input / covariant-output breaking rules, graph + layer-violation and docs-drift diffs, commit/PR evidence, subsystem release notes. |
 | [`@groundtruth/llms`](packages/llms) | Deterministic `llms.txt`, `llms-full.txt`, the Markdown mirror of the site, and the `groundtruth.json` manifest. Depends only on the IR and owns the page plan the site follows. |
 | [`@groundtruth/mcp`](packages/mcp) | MCP server (official SDK) over stdio or stateless Streamable HTTP (`Request → Response`), backed by a directory or a deployed site. |
-| [`@groundtruth/site`](packages/site) | Static Astro site with React islands: architecture maps (`@xyflow/react`, edge inspector, delta overlay), SVG sequence diagrams, reference pages with type-shape trees, guides with drift banners, the diff explorer, `⌘K`, `.md` siblings, and the Cloudflare `_worker.js`. |
-| [`groundtruth`](packages/cli) (`grt`) | `grt resolve`, `extract`, `diff`, `llms`, `mcp`, `build`, `serve`, `doctor`. |
+| [`@groundtruth/site`](packages/site) | Static Astro site with React islands: semantic architecture diagrams (swimlanes or layers, bundled edges, protocol pills, hover spotlight, edge inspector, delta overlay on `@xyflow/react`), SVG sequence diagrams, grouped reference pages with type-shape trees, guides with drift banners, the diff explorer, `⌘K`, `.md` siblings, optional AI summary callouts, and the Cloudflare `_worker.js`. |
+| [`@groundtruth/summarize`](packages/summarize) | Optional summaries overlay: overview, workspace/family, key-flow, and compare TL;DR prose from normalized IR slices; content-hash cache; Anthropic, OpenAI (or compatible), and Gemini over `fetch`; per-run token budget. |
+| [`groundtruth`](packages/cli) (`grt`) | `grt resolve`, `extract`, `diff`, `llms`, `mcp`, `build`, `summarize`, `serve`, `doctor`. |
 
 ## Development
 

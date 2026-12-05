@@ -1,6 +1,7 @@
 import { isKeyFlow, rankFlows } from "@groundtruth/llms";
 import { ArrowRightIcon, BotIcon, GitCompareArrowsIcon, NetworkIcon, WorkflowIcon } from "lucide-react";
 import { CompletenessBadge } from "../components/completeness.js";
+import { AiSummary } from "../components/summary.js";
 import { DiffBadge, EvidenceLink, KindBadge, MoreLink, ProtocolDot, SectionHeader, StatGrid, Ticks, type StatItem } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";
 import { buttonVariants } from "../components/ui/button.js";
@@ -81,6 +82,7 @@ export function HomeHero({ ctx }: { ctx: ChannelContext }) {
             The architecture, execution flows, and API reference of {meta.repo.name}, compiled from source. {snapshot.workspaces.length} workspaces, {snapshot.entities.length.toLocaleString("en-US")} reference entities, and {snapshot.flows.length.toLocaleString("en-US")} traced flows.
           </p>
         </div>
+        <AiSummary text={ctx.summaries?.overview?.text} model={ctx.summaryModel} size="lg" className="max-w-3xl" />
         <div className="flex flex-wrap items-center gap-2">
           <a href={ctx.url("architecture")} className={buttonVariants({ size: "lg" })}>
             <NetworkIcon />

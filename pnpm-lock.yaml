@@ -44,6 +44,9 @@ importers:
       '@groundtruth/site':
         specifier: workspace:^
         version: link:../site
+      '@groundtruth/summarize':
+        specifier: workspace:^
+        version: link:../summarize
 
   packages/diff:
     dependencies:
@@ -202,6 +205,18 @@ importers:
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
+
+  packages/summarize:
+    dependencies:
+      '@groundtruth/ir':
+        specifier: workspace:^
+        version: link:../ir
+      '@groundtruth/llms':
+        specifier: workspace:^
+        version: link:../llms
+      '@groundtruth/sdk':
+        specifier: workspace:^
+        version: link:../sdk
 
 packages:
 

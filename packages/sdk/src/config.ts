@@ -92,16 +92,27 @@ export interface ExtractorsConfig {
   custom?: Extractor[];
 }
 
+export const LLM_PROVIDERS = ["anthropic", "openai", "gemini"] as const;
+export type LlmProvider = (typeof LLM_PROVIDERS)[number];
+
 export interface LlmConfig {
   /**
    * `off` (default): fully deterministic, no model calls.
-   * `surgical`: optional, cached prose for summaries only; structure is never LLM-derived.
+   * `surgical`: optional, content-hash-cached prose summaries (overview, workspaces, key flows,
+   * compare TL;DRs) in a `summaries.json` overlay; structure is never LLM-derived.
    */
   mode: "off" | "surgical";
+  /** Default: the first provider whose API key variable is set (anthropic, openai, gemini). */
+  provider?: LlmProvider;
+  /** Model ID; defaults to a small, inexpensive model of the provider. */
   model?: string;
+  /** API base URL: an OpenAI-compatible endpoint for `provider: "openai"` (e.g. a local server), or a proxy for the others. */
+  baseUrl?: string;
+  /** Environment variable holding the API key (default `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `GEMINI_API_KEY`). */
+  apiKeyEnv?: string;
   budget?: {
-    maxTokens?: number;
-    maxUsd?: number;
+    /** Hard cap on input + output tokens per run (default 150 000); cached summaries cost nothing. */
+    maxTokensPerRun?: number;
   };
 }
 
@@ -280,10 +291,10 @@ export function resolveConfig(config: GroundtruthConfig): ResolvedConfig {
   // llm
   const llm: LlmConfig = config.llm ?? { mode: "off" };
   if (llm.mode !== "off" && llm.mode !== "surgical") issue("llm.mode", 'must be "off" or "surgical"');
-  for (const key of ["maxTokens", "maxUsd"] as const) {
-    const value = llm.budget?.[key];
-    if (value !== undefined && (!Number.isFinite(value) || value < 0)) issue(`llm.budget.${key}`, "must be a non-negative number");
-  }
+  if (llm.provider !== undefined && !LLM_PROVIDERS.includes(llm.provider)) issue("llm.provider", `must be one of ${LLM_PROVIDERS.map((name) => `"${name}"`).join(", ")}`);
+  if (llm.baseUrl !== undefined && !/^https?:\/\//.test(llm.baseUrl)) issue("llm.baseUrl", "must be an http(s) URL");
+  const maxTokens = llm.budget?.maxTokensPerRun;
+  if (maxTokens !== undefined && (!Number.isFinite(maxTokens) || maxTokens < 0)) issue("llm.budget.maxTokensPerRun", "must be a non-negative number");
 
   if (issues.length > 0) throw new ConfigError(issues);
 

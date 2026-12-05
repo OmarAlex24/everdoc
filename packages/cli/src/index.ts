@@ -5,7 +5,9 @@ import { ENGINE_VERSION, findConfig, loadConfig, repoSource, resolveChannels, wr
 import { refEntityKindLabel, type SnapshotDiff } from "@groundtruth/ir";
 import { renderDiffMarkdown } from "@groundtruth/llms";
 import { createDirectoryDataSource, createRemoteDataSource, startStdioMcpServer } from "@groundtruth/mcp";
+import type { LlmConfig } from "@groundtruth/sdk";
 import { buildSite, fileBudget, loadSiteData, normalizeBase, planSite } from "@groundtruth/site";
+import { DEFAULT_MODELS, resolveLlm, summarize, type ResolvedLlm } from "@groundtruth/summarize";
 import { doctorFile } from "./doctor.js";
 import { computeDiff, readSnapshot, writeJson, writeLlmsOutputs } from "./outputs.js";
 import { extractAll } from "./pipeline.js";
@@ -25,6 +27,7 @@ Usage:
   grt llms --dir <outDir> [--site-url <url>] [--config <file>] [--title <text>]
   grt mcp [--dir <outDir> | --remote <url>] [--channel <name>]
   grt build [--config <file>] [--local-repo <dir>] [--out <dir>] [--work-dir <dir>] [--data-dir <dir>] [--skip-extract] [--no-cache] [--base <path>] [--site-url <url>]
+  grt summarize [--config <file>] [--data-dir <dir>] [--work-dir <dir>] [--dry-run]
   grt serve [--dir <siteDir>] [--port <n>] [--host <addr>] [--base <path>]
   grt doctor <snapshot.json>...
 
@@ -43,10 +46,15 @@ Options:
   --markdown       also write the diff as Markdown
   --dir            output directory written by grt extract (default .gt/out); built site for serve (default dist)
   --remote         base URL of a deployed Groundtruth site
-  --data-dir       build: snapshots/diffs to render (default <work-dir>/out; written unless --skip-extract)
+  --data-dir       build/summarize: snapshots/diffs to render or summarize (default <work-dir>/out)
   --skip-extract   build: render an existing --data-dir without extracting
   --base           build/serve: base path the site is served from (default /)
   --port, --host   serve: listen address (default 127.0.0.1:4321)
+  --dry-run        summarize: count slots, cache hits, and estimated tokens; no calls, no files
+
+Summaries (optional): with llm: { mode: "surgical" } and ANTHROPIC_API_KEY, OPENAI_API_KEY, or
+GEMINI_API_KEY set, grt build writes <data-dir>/summaries.json (cached by content hash in
+<work-dir>/cache/summaries.json). grt summarize runs the same step on its own.
 `;
 
 interface Io {
@@ -211,6 +219,7 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         const siteUrl = values["site-url"] ?? config?.site.baseUrl;
         const llms = writeLlmsOutputs(dataDir, { ...(config ? { config } : {}), ...(siteUrl ? { siteUrl } : {}), ...(values.base ? { base: values.base } : {}), ...(values.title ? { title: values.title } : {}), ...(log ? { log } : {}) });
         io.out(`llms: llms.txt + ${Object.keys(llms.bytes.full).length} llms-full.txt → ${dataDir}`);
+        await runSummaries({ llm: config?.llm, dataDir, workDir, io, explicit: false, ...(log ? { log } : {}) });
         const out = resolve(values.out ?? (configFile && config ? join(dirname(configFile), config.site.outDir) : "dist"));
         const sourceRoot = join(workDir, "src");
         const budget = fileBudget(planSite(loadSiteData(dataDir), normalizeBase(values.base)));
@@ -218,6 +227,16 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         io.out(`site: ${budget.html} pages, ${budget.markdown} .md, ${budget.json + budget.data} data files; ${site.files} files total in ${site.durationMs} ms → ${site.outDir}`);
         io.out(`done in ${Math.round(performance.now() - started)} ms`);
         return 0;
+      }
+      case "summarize": {
+        const { values } = parseArgs({ args: [...rest], options: { config: { type: "string" }, "data-dir": { type: "string" }, "work-dir": { type: "string" }, "dry-run": { type: "boolean" }, quiet: { type: "boolean" } } });
+        const configFile = values.config ? resolve(values.config) : findConfig(process.cwd());
+        const config = configFile ? (await loadConfig(configFile)).config : undefined;
+        const workDir = resolve(values["work-dir"] ?? ".gt");
+        const dataDir = resolve(values["data-dir"] ?? join(workDir, "out"));
+        if (!existsSync(dataDir)) throw new Error(`data directory not found: ${dataDir} (run grt extract first)`);
+        const ok = await runSummaries({ llm: config?.llm, dataDir, workDir, io, explicit: true, dryRun: !!values["dry-run"], ...(values.quiet ? {} : { log: (message: string) => io.err(message) }) });
+        return ok ? 0 : 1;
       }
       case "serve": {
         const { values } = parseArgs({ args: [...rest], options: { dir: { type: "string" }, port: { type: "string" }, host: { type: "string" }, base: { type: "string" }, quiet: { type: "boolean" } } });
@@ -261,6 +280,39 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
   }
 }
 
+
+/**
+ * The optional summaries step. In `grt build` it runs only with `llm.mode: "surgical"` and an API
+ * key, and otherwise says why it skipped (the build stays deterministic and never fails for it);
+ * `grt summarize` runs it on request and fails without a key (except for a dry run).
+ */
+async function runSummaries(input: { llm: LlmConfig | undefined; dataDir: string; workDir: string; io: Io; explicit: boolean; dryRun?: boolean; log?: (message: string) => void }): Promise<boolean> {
+  const { io } = input;
+  if (!input.explicit && input.llm?.mode !== "surgical") {
+    io.err(`summaries: skipped (llm.mode is "${input.llm?.mode ?? "off"}"; set llm: { mode: "surgical" } and an API key to add cached AI summaries)`);
+    return true;
+  }
+  const resolution = resolveLlm(input.llm, process.env);
+  let llm: ResolvedLlm;
+  if (resolution.ok) {
+    llm = resolution.llm;
+  } else if (input.dryRun) {
+    const provider = input.llm?.provider ?? "anthropic";
+    llm = { provider, model: input.llm?.model ?? DEFAULT_MODELS[provider], apiKey: "", apiKeyEnv: "" };
+  } else {
+    io.err(`summaries: skipped (${resolution.reason}); the site renders without them`);
+    return !input.explicit;
+  }
+  const result = await summarize({ dataDir: input.dataDir, cacheFile: join(input.workDir, "cache", "summaries.json"), llm, ...(input.llm?.budget ? { budget: input.llm.budget } : {}), ...(input.dryRun ? { dryRun: true } : {}), ...(input.log ? { log: input.log } : {}) });
+  const unique = result.jobs - result.shared;
+  if (input.dryRun) {
+    io.out(`summaries (dry run, ${llm.provider} ${llm.model}): ${result.jobs} slots, ${unique} unique, ${result.cached} cached, ${unique - result.cached} to generate (~${result.estimatedTokens.toLocaleString("en-US")} tokens)`);
+    return true;
+  }
+  const extra = [result.skipped ? `${result.skipped} over budget` : "", result.failed ? `${result.failed} failed` : ""].filter(Boolean).join(", ");
+  io.out(`summaries (${llm.provider} ${llm.model}): ${unique} unique of ${result.jobs} slots: ${result.cached} cached, ${result.generated} generated${extra ? `, ${extra}` : ""}; ${result.tokens.toLocaleString("en-US")} tokens → ${result.overlayPath}`);
+  return result.failed === 0 || !input.explicit;
+}
 
 /** Console summary of a diff: headline, counts, and the first breaking changes. */
 function describeDiff(diff: SnapshotDiff): string[] {

@@ -45,6 +45,7 @@
     "@groundtruth/llms": "workspace:^",
     "@groundtruth/mcp": "workspace:^",
     "@groundtruth/sdk": "workspace:^",
-    "@groundtruth/site": "workspace:^"
+    "@groundtruth/site": "workspace:^",
+    "@groundtruth/summarize": "workspace:^"
   }
 }

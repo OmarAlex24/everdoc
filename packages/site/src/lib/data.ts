@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import type { Snapshot, SnapshotDiff } from "@groundtruth/ir";
+import { SUMMARIES_FILE, type Snapshot, type SnapshotDiff, type SummariesOverlay } from "@groundtruth/ir";
 import { SITE_MANIFEST_FILE, type SiteManifest } from "@groundtruth/llms";
 
 const CHANNEL = /^[a-z][a-z0-9-]*$/;
@@ -19,6 +19,8 @@ export interface SiteData {
   diffs: SnapshotDiff[];
   /** `<sourceRoot>/<channel>/<path>` holds each channel's materialized tree (for docs and READMEs). */
   sourceRoot?: string;
+  /** Optional AI summaries overlay, reduced to entries that still match their snapshots/diffs. */
+  summaries?: SummariesOverlay;
 }
 
 export interface LoadSiteDataOptions {
@@ -66,7 +68,34 @@ export function loadSiteData(dataDir: string, options: LoadSiteDataOptions = {})
     compare: diffs.map((diff) => ({ base: diff.base.channel as string, head: diff.head.channel as string, headline: diff.headline })),
     ...(first ? { repo: { url: first.url, name: first.name } } : {}),
   };
-  return { manifest, channels, diffs, ...(options.sourceRoot ? { sourceRoot: resolve(options.sourceRoot) } : {}) };
+  const summaries = readSummaries(join(root, SUMMARIES_FILE), channels, diffs);
+  return { manifest, channels, diffs, ...(options.sourceRoot ? { sourceRoot: resolve(options.sourceRoot) } : {}), ...(summaries ? { summaries } : {}) };
+}
+
+/**
+ * `summaries.json`, keeping only channels whose snapshot `contentHash` and compare pairs whose
+ * base/head hashes still match: a stale overlay never describes newer code.
+ */
+function readSummaries(path: string, channels: readonly SiteChannel[], diffs: readonly SnapshotDiff[]): SummariesOverlay | undefined {
+  if (!existsSync(path)) return undefined;
+  let overlay: SummariesOverlay;
+  try {
+    overlay = JSON.parse(readFileSync(path, "utf8")) as SummariesOverlay;
+  } catch {
+    return undefined;
+  }
+  if (overlay?.version !== 1 || typeof overlay.channels !== "object" || typeof overlay.compare !== "object") return undefined;
+  const fresh: SummariesOverlay = { ...overlay, channels: {}, compare: {} };
+  for (const { name, snapshot } of channels) {
+    const entry = overlay.channels[name];
+    if (entry && entry.contentHash === snapshot.contentHash) fresh.channels[name] = entry;
+  }
+  for (const diff of diffs) {
+    const pair = `${diff.base.channel}...${diff.head.channel}`;
+    const entry = overlay.compare[pair];
+    if (entry && entry.baseHash === diff.base.contentHash && entry.headHash === diff.head.contentHash) fresh.compare[pair] = entry;
+  }
+  return Object.keys(fresh.channels).length > 0 || Object.keys(fresh.compare).length > 0 ? fresh : undefined;
 }
 
 let cached: { key: string; data: SiteData } | undefined;
