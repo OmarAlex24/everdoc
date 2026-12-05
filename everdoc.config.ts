@@ -8,7 +8,7 @@ export default defineConfig({
   site: {
     title: "Everdoc",
     // Public URL for canonical links, llms.txt, and social cards; its path is the base path.
-    baseUrl: "https://omaralex24.github.io/everdoc",
+    baseUrl: "https://everdoc.omaralex.dev",
     // logo: "./docs/logo.svg", // header logo and favicon (default: the Everdoc mark)
   },
   // One snapshot per channel. After the first release tag, add: stable: { tag: /^v\d+\.\d+\.\d+$/ }

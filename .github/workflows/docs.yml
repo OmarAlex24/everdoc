@@ -1,6 +1,7 @@
 # Everdoc documents itself: builds this repository's architecture atlas with its own action
 # (`uses: ./`, the same composite action other repositories call as OmarAlex24/everdoc@main)
-# and publishes it to GitHub Pages at https://omaralex24.github.io/everdoc/.
+# and publishes it to Cloudflare Pages at https://everdoc.omaralex.dev/ (the `_worker.js` it
+# writes serves the live `/mcp` endpoint and `Accept: text/markdown` content negotiation).
 name: Docs
 
 on:
@@ -11,8 +12,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: everdoc-pages
@@ -23,8 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      name: cloudflare-pages
+      url: https://everdoc.omaralex.dev
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,9 +33,10 @@ jobs:
       - uses: ./
         id: everdoc
 
-      - uses: actions/upload-pages-artifact@v3
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
         with:
-          path: ${{ steps.everdoc.outputs.out-dir }}
-
-      - uses: actions/deploy-pages@v4
-        id: deploy
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4"
+          command: pages deploy ${{ steps.everdoc.outputs.out-dir }} --project-name=everdoc --branch=main --commit-hash=${{ github.sha }}

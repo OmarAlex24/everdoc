@@ -21,9 +21,16 @@ Everdoc statically analyzes a repository and regenerates its architecture atlas 
 
 | Atlas | Repository | Stack | Channels | Config |
 | --- | --- | --- | --- | --- |
-| [**Everdoc Atlas**](https://omaralex24.github.io/everdoc/) | [OmarAlex24/everdoc](https://github.com/OmarAlex24/everdoc) (this repo, documenting itself) | TypeScript pnpm monorepo | `nightly` | [21 lines](everdoc.config.ts) |
-| [**T3 Code Atlas**](https://omaralex24.github.io/t3code-atlas/) | [pingdotgg/t3code](https://github.com/pingdotgg/t3code) | TypeScript/Effect monorepo | `stable` vs `nightly` | [34 lines](https://github.com/OmarAlex24/t3code-atlas/blob/main/everdoc.config.ts) |
-| [**Klav Atlas**](https://omaralex24.github.io/klav-atlas/) | [OmarAlex24/klav](https://github.com/OmarAlex24/klav) | Rust + TypeScript + Swift polyglot monorepo | `stable` vs `main` | [38 lines](https://github.com/OmarAlex24/klav-atlas/blob/main/everdoc.config.ts) |
+| [**Everdoc Atlas**](https://everdoc.omaralex.dev/) | [OmarAlex24/everdoc](https://github.com/OmarAlex24/everdoc) (this repo, documenting itself) | TypeScript pnpm monorepo | `nightly` | [21 lines](everdoc.config.ts) |
+| [**T3 Code Atlas**](https://t3code.omaralex.dev/) | [pingdotgg/t3code](https://github.com/pingdotgg/t3code) | TypeScript/Effect monorepo | `stable` vs `nightly` | [34 lines](https://github.com/OmarAlex24/t3code-atlas/blob/main/everdoc.config.ts) |
+| [**Klav Atlas**](https://klav.omaralex.dev/) | [OmarAlex24/klav](https://github.com/OmarAlex24/klav) | Rust + TypeScript + Swift polyglot monorepo | `stable` vs `main` | [38 lines](https://github.com/OmarAlex24/klav-atlas/blob/main/everdoc.config.ts) |
+
+All three run on Cloudflare Pages, so each one is also a live MCP server over Streamable HTTP (`/mcp`, or `/<channel>/mcp` to pin a channel) and answers `Accept: text/markdown` with the page's Markdown:
+
+```sh
+claude mcp add --transport http t3code https://t3code.omaralex.dev/mcp      # T3 Code's architecture as MCP tools
+curl -H "Accept: text/markdown" https://t3code.omaralex.dev/stable/reference/rpc   # the RPC reference as Markdown
+```
 
 ```
 source code ──► extractors ──► facts ──► canonical IR snapshot ──► renderers
@@ -111,7 +118,7 @@ jobs:
 | `site-url`, `args` | | public URL; extra CLI arguments (`--fail-on-breaking`) |
 | `cache`, `node-version` | `true`, `24` | fact cache (`.everdoc/cache`) and Node.js version |
 
-Outputs: `out-dir` (built site or report path) and `exit-code` (`pr-check`: `2` when a `--fail-on-*` gate tripped). This repository's own [docs workflow](.github/workflows/docs.yml) uses it (`uses: ./`) to publish the [Everdoc Atlas](https://omaralex24.github.io/everdoc/).
+Outputs: `out-dir` (built site or report path) and `exit-code` (`pr-check`: `2` when a `--fail-on-*` gate tripped). This repository's own [docs workflow](.github/workflows/docs.yml) uses it (`uses: ./`) to publish the [Everdoc Atlas](https://everdoc.omaralex.dev/).
 
 ## Configure
 
@@ -153,7 +160,8 @@ Every HTML page has a Markdown twin, and agents can ask for it by URL or by HTTP
 - **`Link` header** on pages: `Link: </atlas/llms.txt>; rel="alternate"; type="text/markdown"` (also written to `_headers` for static hosts that support it).
 
 ```sh
-curl -H "Accept: text/markdown" https://atlas.acme.dev/stable/architecture   # the architecture page as Markdown
+curl -H "Accept: text/markdown" https://klav.omaralex.dev/stable/architecture   # the architecture page as Markdown
+curl -I -H "Accept: text/markdown" https://everdoc.omaralex.dev/              # content-type: text/markdown, vary: Accept, link: </llms.txt>
 ```
 
 `llms.txt` indexes every Markdown page, `<channel>/llms-full.txt` holds a whole channel in one file, and `/{channel}/skill.md` exports the suggested rules as an Agent Skill. The [MCP server](#mcp) answers the same questions as tools.
@@ -307,19 +315,23 @@ about 30k tokens with `--dry-run`), and a nightly that touched a few workspaces 
 ## Deploy
 
 **GitHub Pages, no secrets.** In the repository itself, `everdoc init` writes a workflow that runs the
-[GitHub Action](#github-action) and deploys with `actions/deploy-pages`. For a separate atlas repository that tracks
-someone else's code, [`t3code-atlas/.github/workflows/docs.yml`](https://github.com/OmarAlex24/t3code-atlas/blob/main/.github/workflows/docs.yml)
-is a complete template: a seconds-long `check` job resolves the newest tags with `git ls-remote`, hashes them with
-Everdoc's `HEAD` and the config, and stops if that key was already deployed; otherwise `build` runs
-`everdoc build --base /<repo>/`, validates with `everdoc doctor`, and `deploy` publishes with `actions/deploy-pages`.
-It passes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and `GEMINI_API_KEY` from repository secrets when they exist, so
-adding one secret and `llm: { mode: "surgical" }` turns on cached summaries.
+[GitHub Action](#github-action) and deploys with `actions/deploy-pages` (static files only: no live MCP endpoint and
+no content negotiation; agents use the `.md` twins and `everdoc mcp --remote`).
 
 **Cloudflare Pages, with live MCP and content negotiation.** The build also writes a self-contained `_worker.js`
 (no Node built-ins, no compatibility flags) and a `_routes.json` that sends pages and `/mcp` through it while
 scripts, styles, images, Markdown, and data files are served straight from the static asset server.
 `npx wrangler pages deploy dist` and the site answers MCP over Streamable HTTP and `Accept: text/markdown` with
 Markdown. Set the `EVERDOC_TOKEN` secret to require a Bearer token on `/mcp` ([private deployments](docs/private-repos.md#cloudflare-pages-with-access-sso)).
+This repository's [docs workflow](.github/workflows/docs.yml) deploys with `cloudflare/wrangler-action@v3`
+(`pages deploy <out-dir> --project-name=everdoc --branch=main`, using the `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` secrets). For a separate atlas repository that tracks someone else's code,
+[`t3code-atlas/.github/workflows/docs.yml`](https://github.com/OmarAlex24/t3code-atlas/blob/main/.github/workflows/docs.yml)
+is a complete template: a seconds-long `check` job resolves the newest tags with `git ls-remote`, hashes them with
+Everdoc's `HEAD` and the config, and stops if that key was already deployed; otherwise `build` runs `everdoc build`,
+validates with `everdoc doctor`, and deploys to Cloudflare Pages. It passes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and
+`GEMINI_API_KEY` from repository secrets when they exist, so adding one secret and `llm: { mode: "surgical" }` turns
+on cached summaries.
 
 ## Private repositories
 
@@ -344,14 +356,18 @@ Tools: `search`, `get_entity`, `list_entities`, `find_usages`, `get_flow`, `diff
 `get_doc`, `get_hotspots` (hotspots, co-change pairs, orphans), `get_rules` (JSON, `agents-md`, `skill-md`, or
 `cursor-mdc`), and `get_impact` (blast radius); resources: `docs://{channel}/{path}` for every Markdown page.
 
-```sh
-everdoc mcp --remote https://omaralex24.github.io/t3code-atlas   # stdio, backed by any deployed Everdoc site
-everdoc mcp --dir .everdoc/out                                        # stdio, backed by local snapshots
-```
+Every site deployed to Cloudflare Pages is itself a remote MCP server (Streamable HTTP, stateless, no install):
+`https://t3code.omaralex.dev/mcp` for the default channel, `https://t3code.omaralex.dev/nightly/mcp` to pin one.
 
 ```jsonc
-// Claude Code / any MCP client
-{ "mcpServers": { "t3code": { "command": "everdoc", "args": ["mcp", "--remote", "https://omaralex24.github.io/t3code-atlas"] } } }
+// Claude Code / any MCP client with Streamable HTTP
+{ "mcpServers": { "t3code": { "type": "http", "url": "https://t3code.omaralex.dev/mcp" } } }
+```
+
+```sh
+claude mcp add --transport http t3code https://t3code.omaralex.dev/mcp   # the same, from the CLI
+everdoc mcp --remote https://t3code.omaralex.dev                         # stdio, backed by any deployed Everdoc site (static hosts too)
+everdoc mcp --dir .everdoc/out                                           # stdio, backed by local snapshots
 ```
 
 `everdoc serve` mounts the Streamable HTTP endpoint locally. To serve MCP from your own Worker or Pages Function:
@@ -446,7 +462,7 @@ pnpm test        # Vitest (resolves workspace packages to src/, no build needed)
 pnpm clean
 ```
 
-CI runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm test`, and an `npm pack --dry-run` of every package on every push to `main` and every pull request. Every push to `main` also rebuilds and redeploys the [Everdoc Atlas](https://omaralex24.github.io/everdoc/).
+CI runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm test`, and an `npm pack --dry-run` of every package on every push to `main` and every pull request. Every push to `main` also rebuilds and redeploys the [Everdoc Atlas](https://everdoc.omaralex.dev/).
 
 ## License
 
