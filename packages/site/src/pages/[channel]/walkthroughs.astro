@@ -1,0 +1,67 @@
+---
+import Layout from "../../components/Layout.astro";
+import { Badge } from "../../components/ui/badge.tsx";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../../components/ui/empty.tsx";
+import { storyboardFlow } from "../../lib/insights.js";
+import { channelPaths, ctxFor } from "../../lib/page.js";
+import { DocHeader } from "../../views/header.tsx";
+
+export function getStaticPaths() {
+  return channelPaths("walkthroughs");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const flows = (ctx.snapshot.visualFlows ?? []).map((flow) => storyboardFlow(ctx, flow));
+const example = `visualFlows: [
+  {
+    id: "onboarding",
+    title: "First run",
+    capture: {
+      startCommand: "pnpm dev",
+      readyUrl: "http://localhost:3000",
+      themes: ["light", "dark"],
+      steps: [
+        { id: "home", title: "Home", route: "/" },
+        { id: "settings", title: "Settings", route: "/settings" },
+      ],
+    },
+  },
+]`;
+---
+
+<Layout title="Walkthroughs" channel={channel} sub="walkthroughs">
+  <div class="flex flex-col gap-10">
+    <DocHeader ctx={ctx} crumbs={[{ label: "Walkthroughs" }]} title="Walkthroughs" lede="Screens of the running app, step by step, in light and dark." />
+    {
+      flows.length > 0 ? (
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {flows.map((flow) => {
+            const cover = flow.steps[0]?.light ?? flow.steps[0]?.dark;
+            return (
+              <a href={ctx.url(`walkthroughs/${flow.id}`)} class="group flex flex-col gap-3 rounded-xl border bg-background p-2 shadow-xs/5 transition-colors hover:bg-accent/40">
+                {cover ? <img src={cover.url} alt="" loading="lazy" decoding="async" width={cover.width} height={cover.height} class="aspect-[16/10] h-auto w-full rounded-lg border bg-muted object-cover object-top" /> : null}
+                <span class="flex flex-col gap-1 px-2 pb-2">
+                  <span class="flex items-center justify-between gap-2">
+                    <span class="font-medium text-sm">{flow.title}</span>
+                    <Badge variant="outline">{`${flow.steps.length} ${flow.steps.length === 1 ? "step" : "steps"}`}</Badge>
+                  </span>
+                  {flow.description ? <span class="line-clamp-2 text-muted-foreground text-xs">{flow.description}</span> : null}
+                </span>
+              </a>
+            );
+          })}
+        </div>
+      ) : (
+        <Empty className="rounded-2xl border border-dashed py-14">
+          <EmptyHeader>
+            <EmptyTitle>No walkthroughs yet</EmptyTitle>
+            <EmptyDescription>Add a visualFlows block to groundtruth.config.ts, then run grt capture to record the screens (or point steps at screenshots already in the repository).</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent className="w-full max-w-xl">
+            <pre class="w-full overflow-x-auto rounded-xl border bg-code px-4 py-3 text-start font-mono text-[0.8125rem] leading-6">{example}</pre>
+          </EmptyContent>
+        </Empty>
+      )
+    }
+  </div>
+</Layout>

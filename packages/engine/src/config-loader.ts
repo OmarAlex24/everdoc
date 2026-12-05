@@ -48,7 +48,7 @@ export async function loadConfig(path: string): Promise<LoadedConfig> {
     throw new Error(`Config ${absolute} must default-export defineConfig({...})`);
   }
   const explicitName = typeof loaded.repo === "object" && loaded.repo !== null && typeof loaded.repo.name === "string";
-  const config = resolveLocalRepo(resolveConfig(loaded), dirname(absolute), { name: explicitName, title: typeof loaded.site?.title === "string" });
+  const config = { ...resolveLocalRepo(resolveConfig(loaded), dirname(absolute), { name: explicitName, title: typeof loaded.site?.title === "string" }), configDir: dirname(absolute) };
   return { path: absolute, raw: loaded, config };
 }
 

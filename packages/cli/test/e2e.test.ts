@@ -317,6 +317,28 @@ describe("Phase 3: grt build and grt serve", () => {
     for (const selector of [".bg-sidebar", ".bg-muted\\/72", ".rounded-2xl", ".shadow-xs\\/5"]) expect(css, selector).toContain(selector);
   });
 
+  it("grt build renders insights, suggested rules with exports, blast radius, and the walkthrough storyboard", () => {
+    for (const path of ["stable/insights.html", "stable/rules.html", "stable/insights.md", "stable/rules.md", "stable/skill.md", "stable/walkthroughs.html", "stable/walkthroughs/find-a-user.html", "nightly/walkthroughs/find-a-user.html"]) {
+      expect(existsSync(join(site, path)), path).toBe(true);
+    }
+    const home = readFileSync(join(site, "stable.html"), "utf8");
+    expect(home).toContain("Start here");
+    expect(home).toContain('href="/stable/insights"');
+    expect(home).toContain('href="/stable/rules"');
+    expect(home).toContain('href="/stable/walkthroughs"');
+    const rules = readFileSync(join(site, "stable/rules.html"), "utf8");
+    for (const label of ["Copy AGENTS.md", "Copy SKILL.md", "Copy .cursor/rules"]) expect(rules).toContain(label);
+    expect(readFileSync(join(site, "stable/skill.md"), "utf8")).toMatch(/^---\nname: acme-engineering-rules\ndescription: /);
+    expect(readFileSync(join(site, "stable/architecture/acme-contracts.html"), "utf8")).toContain("Blast radius");
+    const storyboard = readFileSync(join(site, "stable/walkthroughs/find-a-user.html"), "utf8");
+    const images = [...storyboard.matchAll(/src="(\/assets\/visuals\/stable\/find-a-user\/[^"]+\.png)"/g)].map((match) => match[1] as string);
+    expect(images.length).toBeGreaterThan(0);
+    for (const image of images) expect(existsSync(join(site, image)), image).toBe(true);
+    // Both channels captured the same steps, so the stable page can compare with nightly.
+    expect(storyboard).toContain("Compare with Nightly");
+    expect(readFileSync(join(site, "llms.txt"), "utf8")).toContain("](/stable/skill.md)");
+  });
+
   it("grt build output has no broken links", () => {
     const report = checkSiteLinks(site, "/");
     expect(report.problems).toEqual([]);
@@ -379,6 +401,19 @@ describe("non-root --base (GitHub Pages project site)", () => {
     expect(readFileSync(join(site, "llms.txt"), "utf8")).toContain("](/t3code-atlas/stable/index.md)");
     expect(JSON.parse(readFileSync(join(site, "stable", "search-index.json"), "utf8"))).toMatchObject({ base: "/t3code-atlas/stable/" });
     expect(JSON.parse(readFileSync(join(site, "_routes.json"), "utf8"))).toMatchObject({ include: ["/t3code-atlas/mcp", "/t3code-atlas/*/mcp"] });
+  });
+
+  it("prefixes walkthrough screenshots with the base, and they resolve", async () => {
+    const storyboard = readFileSync(join(site, "stable", "walkthroughs", "find-a-user.html"), "utf8");
+    const images = [...new Set([...storyboard.matchAll(/(?:src|&quot;url&quot;:\[0,&quot;)="?(\/[^"&]+\.png)/g)].map((match) => match[1] as string))];
+    expect(images.length).toBeGreaterThanOrEqual(2);
+    for (const image of images) {
+      expect(image.startsWith("/t3code-atlas/assets/visuals/stable/find-a-user/")).toBe(true);
+      const response = await fetch(`${origin}${image}`);
+      expect(response.status, image).toBe(200);
+      expect(response.headers.get("content-type")).toBe("image/png");
+    }
+    expect(readdirSync(join(site, "assets", "visuals", "stable", "find-a-user"))).toHaveLength(4);
   });
 
   it("grt serve --base serves pages, data, and MCP under the base and redirects the rest", async () => {

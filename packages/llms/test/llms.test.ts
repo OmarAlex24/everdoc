@@ -62,7 +62,7 @@ describe("llms.txt", () => {
     expect(lines[0]).toBe("# Acme Atlas");
     expect(lines[2]).toBe("> Acme, mapped.");
     const sections = lines.filter((line) => line.startsWith("## "));
-    expect(sections).toEqual(["## Channels", "## Architecture", "## Flows", "## Reference", "## Compare", "## MCP", "## Optional"]);
+    expect(sections).toEqual(["## Channels", "## Architecture", "## Flows", "## Reference", "## Insights and rules", "## Compare", "## MCP", "## Optional"]);
     for (const line of lines.filter((item) => item.startsWith("- "))) expect(line).toMatch(/^- \[[^\]]+\]\([^)]+\)(: .+)?$/);
   });
 

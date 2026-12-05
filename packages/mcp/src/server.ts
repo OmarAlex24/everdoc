@@ -1,13 +1,13 @@
 import { diffSnapshots } from "@groundtruth/diff";
-import { DIFF_SEVERITIES, REF_ENTITY_KINDS, type Snapshot, type SnapshotDiff } from "@groundtruth/ir";
-import { renderMarkdownPages } from "@groundtruth/llms";
+import { DIFF_SEVERITIES, REF_ENTITY_KINDS, RULE_CATEGORIES, type RuleCategory, type Snapshot, type SnapshotDiff } from "@groundtruth/ir";
+import { renderAgentsRulesMarkdown, renderCursorRuleMdc, renderMarkdownPages, renderSkillMarkdown } from "@groundtruth/llms";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { DataSource } from "./data-source.js";
-import { architecture, docDetails, entityDetails, findEntity, findFlow, flowDetails, search, SEARCH_TYPES, usagesOf } from "./query.js";
+import { architecture, docDetails, entityDetails, findEntity, findFlow, flowDetails, HOTSPOT_QUERY_SCOPES, hotspotsOf, impactOf, rulesOf, search, SEARCH_TYPES, usagesOf, type HotspotQueryScope } from "./query.js";
 
 export const MCP_SERVER_NAME = "groundtruth";
 export const MCP_SERVER_VERSION = "0.1.0";
@@ -20,7 +20,7 @@ export interface GroundtruthMcpOptions {
 }
 
 const INSTRUCTIONS = `Groundtruth exposes a repository's architecture, compiled from source by static analysis (no LLM): workspaces, protocol edges, reference entities (CLI commands, env vars, RPC methods, HTTP routes, IPC channels, MCP tools, UI routes, schemas), execution flows, documentation drift, and structural diffs between release channels.
-Start with \`search\` to find IDs, then \`get_entity\` / \`find_usages\` / \`get_flow\`. Use \`get_architecture\` for the big picture and \`diff_channels\` for what changed between channels (breaking changes come with commit/PR evidence). Every tool accepts an optional \`channel\`. Rendered Markdown pages are available as \`docs://{channel}/{path}\` resources.`;
+Start with \`search\` to find IDs, then \`get_entity\` / \`find_usages\` / \`get_flow\`. Use \`get_architecture\` for the big picture and \`diff_channels\` for what changed between channels (breaking changes come with commit/PR evidence). Before editing, call \`get_impact\` for the blast radius of a workspace or entity, \`get_hotspots\` for files that keep absorbing fixes and files that change together, and \`get_rules\` for the repository's evidence-backed engineering rules. Every tool accepts an optional \`channel\`. Rendered Markdown pages are available as \`docs://{channel}/{path}\` resources.`;
 
 const pageCache = new WeakMap<Snapshot, Record<string, string>>();
 const diffCache = new WeakMap<Snapshot, WeakMap<Snapshot, SnapshotDiff>>();
@@ -257,6 +257,64 @@ export function createGroundtruthMcpServer(dataSource: DataSource, options: Grou
     tool(async ({ path, channel }: { path: string; channel?: string }) => {
       const loaded = await load(channel);
       return docDetails(loaded.snapshot, loaded.channel, path);
+    }),
+  );
+
+  server.registerTool(
+    "get_hotspots",
+    {
+      title: "Get bug hotspots and coupling",
+      description: "Deterministic insights from git history and the IR: files, workspaces, and entities ranked by fix and revert commits (with fix-of-fix follow-ups and sample commits/PRs), co-change pairs (temporal coupling, flagged `hiddenCoupling` when no static import connects them), and orphan contracts (RPC/HTTP/IPC/MCP with no handler or no callers).",
+      inputSchema: {
+        channel: channelArg,
+        scope: z.enum(HOTSPOT_QUERY_SCOPES).optional().describe("One section (default: all): files, workspaces, entities, co-changes, or orphans."),
+        limit: z.number().int().min(1).max(100).optional().describe("Items per section (default 10)."),
+      },
+      annotations: readOnly,
+    },
+    tool(async ({ channel, scope, limit }: { channel?: string; scope?: HotspotQueryScope; limit?: number }) => {
+      const loaded = await load(channel);
+      return hotspotsOf(loaded.snapshot, loaded.channel, { ...(scope ? { scope } : {}), ...(limit ? { limit } : {}) });
+    }),
+  );
+
+  server.registerTool(
+    "get_rules",
+    {
+      title: "Get engineering rules",
+      description: "Evidence-backed engineering rules synthesized from the code and its history (boundaries, contract wiring, co-change, hotspots, docs hygiene), each with its ratio, confidence, and citations. `format` returns them as JSON or as a ready-to-use AGENTS.md section, SKILL.md, or Cursor .mdc rule.",
+      inputSchema: {
+        channel: channelArg,
+        category: z.enum(RULE_CATEGORIES).optional().describe("Only rules of this category."),
+        format: z.enum(["json", "agents-md", "skill-md", "cursor-mdc"]).optional().describe("Output format (default json)."),
+      },
+      annotations: readOnly,
+    },
+    async ({ channel, category, format }: { channel?: string; category?: RuleCategory; format?: "json" | "agents-md" | "skill-md" | "cursor-mdc" }): Promise<CallToolResult> => {
+      try {
+        const loaded = await load(channel);
+        const rules = rulesOf(loaded.snapshot, category);
+        if (!format || format === "json") return { content: [{ type: "text", text: JSON.stringify({ channel: loaded.channel, ...(category ? { category } : {}), total: rules.length, rules }) }] };
+        const scoped: Snapshot = { ...loaded.snapshot, rules };
+        const text = format === "agents-md" ? renderAgentsRulesMarkdown(scoped) : format === "skill-md" ? renderSkillMarkdown(scoped) : renderCursorRuleMdc(scoped);
+        return { content: [{ type: "text", text }] };
+      } catch (error) {
+        return { isError: true, content: [{ type: "text", text: (error as Error).message }] };
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_impact",
+    {
+      title: "Get the blast radius",
+      description: "What a change to a workspace or entity can reach: direct dependents (importers, callers, handlers, protocol edges), transitive dependents, affected apps and runtimes, and the contracts (RPC/HTTP/IPC/MCP/CLI) in its surface.",
+      inputSchema: { id: z.string().min(1).describe("Workspace ID, package name, short name, or path; or an entity ID or exact name."), channel: channelArg },
+      annotations: readOnly,
+    },
+    tool(async ({ id, channel }: { id: string; channel?: string }) => {
+      const loaded = await load(channel);
+      return impactOf(loaded.snapshot, loaded.channel, id);
     }),
   );
 

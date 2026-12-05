@@ -1,5 +1,6 @@
 import { formatTypeShape, makeEntityId, REF_ENTITY_KINDS, repoWebUrl, type Flow, type GraphEdge, type GraphView, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape, type Workspace } from "@groundtruth/ir";
 import { diffLinkOptions, renderDiffMarkdown } from "./diff-md.js";
+import { renderInsightsPage, renderRulesPage, renderSkillMarkdown } from "./guardrails.js";
 import { attr, capitalize, cmp, code, flowDocPath, isKeyFlow, kindCounts, kindTitle, oneLine, planPages, rankFlows, relLink, rpcNamespace, shortName, shortSha, sourceLink, table, type PagePlan } from "./plan.js";
 
 const SHAPE = { maxDepth: 3, maxItems: 24, maxLength: 1200 } as const;
@@ -37,6 +38,20 @@ export function renderMarkdownPages(snapshot: Snapshot, diffs: readonly Snapshot
   for (const [key, list] of plan.schemaModules) pages.set(`reference/schemas/${key}.md`, groupPage(ctx, `reference/schemas/${key}.md`, `Schemas: ${plan.schemaLabels.get(key) ?? key}`, list));
   pages.set("changes.md", changesPage(ctx));
   pages.set("about/coverage.md", coveragePage(ctx));
+  pages.set("insights.md", renderInsightsPage(snapshot, header(ctx, "Insights and hotspots"), {
+    workspace: (id) => {
+      const name = plan.workspaces.get(id);
+      const workspace = ctx.workspaces.get(id);
+      return name && workspace ? `[${code(workspace.name)}](architecture/${name}.md)` : code(id);
+    },
+    flow: (id) => {
+      const flow = snapshot.flows.find((candidate) => candidate.id === id);
+      return flow ? `[${flow.title}](${flowDocPath(plan, id)})` : code(id);
+    },
+    entity: (id) => entityLink(ctx, "insights.md", id),
+  }));
+  pages.set("rules.md", renderRulesPage(snapshot, header(ctx, "Suggested engineering rules")));
+  pages.set("skill.md", renderSkillMarkdown(snapshot));
   for (const diff of diffs) pages.set(comparePagePath(diff), renderDiffMarkdown(diff, diffLinkOptions(snapshot)));
   return Object.fromEntries([...pages].sort(([a], [b]) => cmp(a, b)));
 }
@@ -79,6 +94,8 @@ function indexPage(ctx: Ctx): string {
   if (ctx.plan.rpcNamespaces.size > 0) lines.push(`  - RPC: ${[...ctx.plan.rpcNamespaces].map(([key, list]) => `[${groupLabel(list)}](reference/rpc/${key}.md)`).join(", ")}`);
   if (ctx.plan.httpGroups.size > 0) lines.push(`  - HTTP: ${[...ctx.plan.httpGroups.keys()].map((key) => `[${key}](reference/http/${key}.md)`).join(", ")}`);
   if (ctx.plan.schemaModules.size > 0) lines.push(`  - Schemas (${ctx.plan.schemaModules.size} pages): ${[...ctx.plan.schemaModules].map(([key, list]) => `[${ctx.plan.schemaLabels.get(key) ?? key}](reference/schemas/${key}.md) (${list.length})`).join(", ")}`);
+  lines.push("- [Insights](insights.md): bug hotspots, co-change pairs, orphan contracts, layer violations, and a suggested reading order");
+  lines.push(`- [Suggested rules](rules.md): ${snapshot.rules?.length ?? 0} evidence-backed engineering rules; [SKILL.md](skill.md) for agents`);
   lines.push("- [Changes](changes.md): releases and recent commits");
   for (const diff of ctx.diffs) lines.push(`- [Compare ${diff.base.channel} → ${diff.head.channel}](${relLink("index.md", `../${comparePagePath(diff)}`)}): ${diff.headline}`);
   lines.push("- [Coverage](about/coverage.md): what the extractors found and how complete it is", "");

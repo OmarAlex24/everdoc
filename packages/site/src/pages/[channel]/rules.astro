@@ -1,0 +1,34 @@
+---
+import { renderAgentsRulesMarkdown, renderCursorRuleMdc, renderSkillMarkdown } from "@groundtruth/llms";
+import Layout from "../../components/Layout.astro";
+import RulesExplorer from "../../islands/RulesExplorer.tsx";
+import { ruleViews } from "../../lib/insights.js";
+import { channelPaths, ctxFor, routeFor } from "../../lib/page.js";
+import { DocHeader } from "../../views/header.tsx";
+
+export function getStaticPaths() {
+  return channelPaths("rules");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const md = routeFor(`${channel}/rules`)?.md;
+const rules = ruleViews(ctx);
+const exports = [
+  { label: "Copy AGENTS.md", target: "AGENTS.md", text: renderAgentsRulesMarkdown(ctx.snapshot) },
+  { label: "Copy SKILL.md", target: ".claude/skills/<name>/SKILL.md", text: renderSkillMarkdown(ctx.snapshot) },
+  { label: "Copy .cursor/rules", target: ".cursor/rules/groundtruth.mdc", text: renderCursorRuleMdc(ctx.snapshot) },
+];
+---
+
+<Layout title="Suggested rules" channel={channel} sub="rules" {...(md ? { md } : {})}>
+  <div class="flex flex-col gap-8">
+    <DocHeader
+      ctx={ctx}
+      crumbs={[{ label: "Suggested rules" }]}
+      title="Suggested rules"
+      lede="Engineering rules turned from observed facts into durable constraints: each one states the rule, the ratio it rests on, and the commits, files, or contracts behind it."
+      md={md}
+    />
+    <RulesExplorer client:load rules={rules} exports={exports} rawHref={ctx.url("rules.md")} skillHref={ctx.url("skill.md")} />
+  </div>
+</Layout>

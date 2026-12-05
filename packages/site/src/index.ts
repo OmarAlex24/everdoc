@@ -14,7 +14,7 @@ import { countFiles } from "./node/finalize.js";
 
 export { loadSiteData, readSourceFile, type SiteData, type SiteChannel } from "./lib/data.js";
 export { channelContext, docSlug, normalizeBase, comparePair, type ChannelContext } from "./lib/context.js";
-export { planSite, channelRoutes, fileBudget, REFERENCE_SECTIONS, type SitePlan, type SiteRoute, type RouteKind, type FileBudget } from "./lib/routes.js";
+export { planSite, channelRoutes, fileBudget, visualAssetPath, REFERENCE_SECTIONS, type SitePlan, type SiteRoute, type RouteKind, type FileBudget } from "./lib/routes.js";
 export { buildSearchIndex } from "./lib/search.js";
 export { searchItems, parseQuery, SEARCH_PREFIXES } from "./lib/search-query.js";
 export { buildMapView, findView } from "./lib/graph.js";
@@ -39,6 +39,8 @@ export interface BuildSiteOptions {
   siteUrl?: string;
   /** `<sourceRoot>/<channel>/` holds each channel's materialized tree (docs and READMEs). */
   sourceRoot?: string;
+  /** `<visualsRoot>/<channel>/<flow>/<file>` holds walkthrough screenshots (`<work-dir>/visuals`, written by `grt extract`). */
+  visualsRoot?: string;
   logLevel?: "debug" | "info" | "warn" | "error" | "silent";
 }
 
@@ -74,6 +76,8 @@ export async function buildSite(options: BuildSiteOptions): Promise<BuildSiteRes
   for (const name of ["BASE_URL", "SITE", "ASSETS_PREFIX", "MODE", "DEV", "PROD", "SSR"]) delete env[name];
   if (options.sourceRoot) env["GROUNDTRUTH_SOURCE_ROOT"] = resolve(options.sourceRoot);
   else delete env["GROUNDTRUTH_SOURCE_ROOT"];
+  if (options.visualsRoot) env["GROUNDTRUTH_VISUALS_ROOT"] = resolve(options.visualsRoot);
+  else delete env["GROUNDTRUTH_VISUALS_ROOT"];
   if (options.siteUrl) env["GROUNDTRUTH_SITE_URL"] = options.siteUrl;
   else delete env["GROUNDTRUTH_SITE_URL"];
   const args = [astro, "build", "--root", SITE_ROOT, "--outDir", staging];

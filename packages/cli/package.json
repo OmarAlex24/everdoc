@@ -47,5 +47,16 @@
     "@groundtruth/sdk": "workspace:^",
     "@groundtruth/site": "workspace:^",
     "@groundtruth/summarize": "workspace:^"
+  },
+  "peerDependencies": {
+    "playwright": ">=1.40.0"
+  },
+  "peerDependenciesMeta": {
+    "playwright": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "playwright": "^1.65.2"
   }
 }

@@ -1,4 +1,4 @@
-import { formatTypeShape, makeEntityId, refEntityKindLabel, type Flow, type GraphEdge, type GraphNode, type RefEntity, type Snapshot, type SourceRef, type TypeShape, type Workspace } from "@groundtruth/ir";
+import { computeBlastRadius, entityShapes, formatTypeShape, makeEntityId, shapeReferences, refEntityKindLabel, type Hotspot, type RuleCategory, type Flow, type GraphEdge, type GraphNode, type RefEntity, type Snapshot, type SourceRef, type TypeShape, type Workspace } from "@groundtruth/ir";
 import { flowDocPath, permalink, planPages } from "@groundtruth/llms";
 
 export const SEARCH_TYPES = ["entity", "workspace", "flow", "doc"] as const;
@@ -226,7 +226,7 @@ function signature(snapshot: Snapshot, entity: RefEntity): Record<string, string
 export function usagesOf(snapshot: Snapshot, channel: string, entity: RefEntity) {
   const nodes = new Map(snapshot.graph.nodes.map((node) => [node.id, node]));
   const steps = snapshot.flows.flatMap((flow) => flow.steps.map((step, index) => ({ flow, step, index }))).filter(({ step }) => step.entity === entity.id);
-  const referencedBy = snapshot.entities.filter((other) => other.id !== entity.id && shapesOf(other).some((shape) => references(shape, entity.id)));
+  const referencedBy = snapshot.entities.filter((other) => other.id !== entity.id && entityShapes(other).some((shape) => shapeReferences(shape, entity.id)));
   const mentions = snapshot.docs.flatMap((page) => page.mentions.filter((mention) => mention.entity === entity.id).map((mention) => ({ doc: page.path, line: mention.line, text: mention.text, status: page.status ?? "fresh" })));
   const links = snapshot.docs.flatMap((page) => page.links.filter((link) => link.resolved === entity.id).map((link) => ({ doc: page.path, line: link.line, target: link.target })));
   return {
@@ -242,56 +242,6 @@ export function usagesOf(snapshot: Snapshot, channel: string, entity: RefEntity)
     referencedByCount: referencedBy.length,
     docMentions: [...mentions, ...links].slice(0, 50),
   };
-}
-
-function shapesOf(entity: RefEntity): TypeShape[] {
-  const shapes: Array<TypeShape | undefined> = [];
-  switch (entity.kind) {
-    case "rpc":
-      shapes.push(entity.input, entity.output, entity.error);
-      break;
-    case "mcp-tool":
-      shapes.push(entity.input, entity.output);
-      break;
-    case "http-route":
-      shapes.push(entity.query, entity.body, entity.response);
-      break;
-    case "ipc-channel":
-      shapes.push(entity.payload, entity.response);
-      break;
-    case "schema":
-      shapes.push(entity.shape);
-      break;
-    case "event":
-      shapes.push(entity.payload);
-      break;
-    case "config-file":
-      shapes.push(entity.shape);
-      break;
-    default:
-      break;
-  }
-  return shapes.filter((shape): shape is TypeShape => shape !== undefined);
-}
-
-function references(shape: TypeShape, target: string): boolean {
-  switch (shape.kind) {
-    case "ref":
-      return shape.target === target;
-    case "array":
-      return references(shape.element, target);
-    case "tuple":
-      return shape.elements.some((element) => references(element, target));
-    case "record":
-      return references(shape.key, target) || references(shape.value, target);
-    case "object":
-      return shape.fields.some((field) => references(field.type, target)) || (shape.additional !== undefined && references(shape.additional, target));
-    case "union":
-    case "intersection":
-      return shape.members.some((member) => references(member, target));
-    default:
-      return false;
-  }
 }
 
 /** Finds a flow by ID, exact title, page slug, or title substring. */
@@ -418,4 +368,82 @@ function oneLine(text: string): string {
 
 export function cmp(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export const HOTSPOT_QUERY_SCOPES = ["files", "workspaces", "entities", "co-changes", "orphans"] as const;
+export type HotspotQueryScope = (typeof HOTSPOT_QUERY_SCOPES)[number];
+
+const NO_INSIGHTS = "This snapshot has no insights; re-extract it with the current Groundtruth.";
+
+/** Bug hotspots, co-change pairs, and orphan contracts of a snapshot (all scopes, or one). */
+export function hotspotsOf(snapshot: Snapshot, channel: string, options: { scope?: HotspotQueryScope; limit?: number } = {}) {
+  const insights = snapshot.insights;
+  if (!insights) throw new Error(NO_INSIGHTS);
+  const limit = options.limit ?? 10;
+  const names = new Map(snapshot.workspaces.map((workspace) => [workspace.id, workspace.name]));
+  const entities = new Map(snapshot.entities.map((entity) => [entity.id, entity]));
+  const spot = (item: Hotspot) => ({
+    id: item.id,
+    ...(names.has(item.id) ? { name: names.get(item.id) } : entities.has(item.id) ? { name: entities.get(item.id)?.name, kind: entities.get(item.id)?.kind } : {}),
+    ...(item.workspace ? { workspace: names.get(item.workspace) ?? item.workspace } : {}),
+    fixCount: item.fixCount,
+    revertCount: item.revertCount,
+    followUpFixes: item.followUpFixes,
+    totalCommits: item.totalCommits,
+    fixDensity: item.fixDensity,
+    samples: item.samples.slice(0, 3),
+  });
+  const sections = {
+    files: () => insights.hotspots.files.slice(0, limit).map(spot),
+    workspaces: () => insights.hotspots.workspaces.slice(0, limit).map(spot),
+    entities: () => insights.hotspots.entities.slice(0, limit).map(spot),
+    "co-changes": () => insights.coChanges.slice(0, limit).map((pair) => ({ ...pair, ...(pair.scope === "workspace" ? { a: names.get(pair.a) ?? pair.a, b: names.get(pair.b) ?? pair.b } : {}), samples: pair.samples.slice(0, 3) })),
+    orphans: () =>
+      insights.orphans.slice(0, limit).map((orphan) => {
+        const entity = entities.get(orphan.entity);
+        return { ...orphan, name: entity?.name ?? orphan.entity, ...(orphan.workspace ? { workspace: names.get(orphan.workspace) ?? orphan.workspace } : {}), ...(entity ? { source: located(snapshot, entity.source) } : {}) };
+      }),
+  } as const;
+  const scopes = options.scope ? [options.scope] : HOTSPOT_QUERY_SCOPES;
+  return {
+    channel,
+    window: insights.window,
+    totals: { files: insights.hotspots.files.length, workspaces: insights.hotspots.workspaces.length, entities: insights.hotspots.entities.length, "co-changes": insights.coChanges.length, orphans: insights.orphans.length },
+    ...Object.fromEntries(scopes.map((scope) => [scope, sections[scope]()])),
+  };
+}
+
+/** Engineering rules, optionally restricted to one category. */
+export function rulesOf(snapshot: Snapshot, category?: RuleCategory) {
+  if (!snapshot.rules) throw new Error(NO_INSIGHTS);
+  return snapshot.rules.filter((rule) => !category || rule.category === category);
+}
+
+/** Resolves a workspace (ID, package name, short name, or path) or an entity (ID or exact name). */
+export function findImpactTarget(snapshot: Snapshot, query: string): { id: string; kind: "workspace" | "entity"; name: string } | undefined {
+  const workspace = snapshot.workspaces.find((item) => item.id === query || item.name === query || item.path === query || item.name.replace(/^@[^/]+\//, "") === query);
+  if (workspace) return { id: workspace.id, kind: "workspace", name: workspace.name };
+  const entity = findEntity(snapshot, query);
+  return entity ? { id: entity.id, kind: "entity", name: entity.name } : undefined;
+}
+
+/** Blast radius of a workspace or entity, with names and a one-line summary. */
+export function impactOf(snapshot: Snapshot, channel: string, query: string) {
+  const target = findImpactTarget(snapshot, query);
+  if (!target) throw new Error(`No workspace or entity "${query}" in channel ${channel}. Use \`search\` to find IDs.`);
+  const radius = computeBlastRadius(snapshot, target.id);
+  const byId = new Map(snapshot.workspaces.map((workspace) => [workspace.id, workspace]));
+  const describe = (id: string) => ({ id, name: byId.get(id)?.name ?? id, role: byId.get(id)?.role ?? "unknown" });
+  const total = radius.direct.length + radius.transitive.length;
+  return {
+    channel,
+    target,
+    summary: `Blast radius: ${radius.direct.length} direct · ${radius.transitive.length} transitive workspace${total === 1 ? "" : "s"} · ${radius.apps.length} app${radius.apps.length === 1 ? "" : "s"} affected`,
+    owners: radius.owners.map(describe),
+    direct: radius.direct.map(describe),
+    transitive: radius.transitive.map(describe),
+    apps: radius.apps.map(describe),
+    runtimes: radius.runtimes,
+    contracts: radius.contracts,
+  };
 }

@@ -4,6 +4,7 @@ import Layout from "../../../../components/Layout.astro";
 import { ctxFor, paramPaths, routeFor } from "../../../../lib/page.js";
 import { EntityList, entityToc } from "../../../../views/entity.tsx";
 import { DocHeader } from "../../../../views/header.tsx";
+import { BlastRadiusCard } from "../../../../views/insights.tsx";
 
 export function getStaticPaths() {
   return paramPaths("rpc-namespace", "namespace");
@@ -20,6 +21,7 @@ const groups = [{ title: label, entities: list }];
 <Layout title={`RPC · ${label}`} channel={channel} sub={`reference/rpc/${namespace}`} {...(md ? { md } : {})} toc={entityToc(ctx, groups)}>
   <div class="flex flex-col gap-10">
     <DocHeader ctx={ctx} crumbs={[{ label: "Reference", href: ctx.url("reference") }, { label: "RPC", href: ctx.url("reference/rpc") }, { label }]} title={label} mono lede={`${list.length} method${list.length === 1 ? "" : "s"}.`} md={md} />
+    <BlastRadiusCard ctx={ctx} targets={list.map((entity) => entity.id)} subject={`these ${list.length === 1 ? "method" : `${list.length} methods`}`} />
     <EntityList ctx={ctx} groups={groups} />
   </div>
 </Layout>

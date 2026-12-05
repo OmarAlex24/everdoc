@@ -3,6 +3,9 @@ import type { DocPage } from "./docs.js";
 import type { RefEntity } from "./entities.js";
 import type { ArchGraph, Flow, Workspace } from "./graph.js";
 import type { History } from "./history.js";
+import type { Insights } from "./insights.js";
+import type { EngineeringRule } from "./rules.js";
+import type { VisualFlow } from "./visual.js";
 
 /**
  * Provenance of a snapshot. Everything here is excluded from
@@ -66,5 +69,11 @@ export interface Snapshot {
   entities: RefEntity[];
   docs: DocPage[];
   history?: History;
+  /** Hotspots, co-change pairs, orphan contracts, layer violations, and the reading order. */
+  insights?: Insights;
+  /** Engineering rules synthesized from the structure, insights, and docs. */
+  rules?: EngineeringRule[];
+  /** Screenshot walkthroughs configured in `visualFlows`. */
+  visualFlows?: VisualFlow[];
   diagnostics: Diagnostic[];
 }

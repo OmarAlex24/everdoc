@@ -1,46 +1,4 @@
-import { hashValue, makeEntityId, type DocPage, type DocStatusChange, type DocsDiff, type GraphDiff, type Id, type IdSetDiff, type LayerViolation, type Role, type Snapshot } from "@groundtruth/ir";
-
-/**
- * Layer of each role, top (0) to bottom. Dependencies are expected to point down:
- * apps and CLIs → adapters → libraries → contracts. Tooling, tests, and docs sit
- * outside the stack and are never reported.
- */
-export const ROLE_LAYERS: Partial<Record<Role, number>> = {
-  app: 0,
-  server: 0,
-  client: 0,
-  web: 0,
-  desktop: 0,
-  mobile: 0,
-  cli: 0,
-  adapter: 1,
-  library: 2,
-  shared: 2,
-  contracts: 3,
-};
-
-const WORKSPACES_VIEW = makeEntityId("view", "workspaces");
-
-/** Workspaces-view edges that point up the layer stack. */
-export function layerViolations(snapshot: Snapshot): Array<Omit<LayerViolation, "status">> {
-  const view = snapshot.graph.views.find((candidate) => candidate.id === WORKSPACES_VIEW);
-  if (!view) return [];
-  const nodes = new Map(snapshot.graph.nodes.map((node) => [node.id, node]));
-  const edges = new Map(snapshot.graph.edges.map((edge) => [edge.id, edge]));
-  const out: Array<Omit<LayerViolation, "status">> = [];
-  for (const id of view.edges) {
-    const edge = edges.get(id);
-    if (!edge) continue;
-    const fromRole = nodes.get(edge.from)?.role;
-    const toRole = nodes.get(edge.to)?.role;
-    if (!fromRole || !toRole) continue;
-    const fromLayer = ROLE_LAYERS[fromRole];
-    const toLayer = ROLE_LAYERS[toRole];
-    if (fromLayer === undefined || toLayer === undefined || fromLayer <= toLayer) continue;
-    out.push({ edge: edge.id, from: edge.from, to: edge.to, fromRole, toRole });
-  }
-  return out.sort((a, b) => compare(a.edge, b.edge));
-}
+import { hashValue, layerViolations, type DocPage, type DocStatusChange, type DocsDiff, type GraphDiff, type Id, type IdSetDiff, type LayerViolation, type Snapshot } from "@groundtruth/ir";
 
 export function diffGraph(base: Snapshot, head: Snapshot): GraphDiff {
   const nodes = idSets(base.graph.nodes, head.graph.nodes);

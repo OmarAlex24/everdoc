@@ -42,6 +42,7 @@ describe("resolveConfig", () => {
       flows: { pin: [], maxKeyFlows: 12 },
       extractors: { enable: [], disable: [], custom: [] },
       llm: { mode: "off" },
+      visualFlows: [],
     });
   });
 

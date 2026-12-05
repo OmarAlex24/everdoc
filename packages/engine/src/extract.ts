@@ -7,7 +7,9 @@ import {
   computeSnapshotContentHash,
   hashValue,
   makeEntityId,
+  synthesizeRules,
   validateSnapshot,
+  workspaceDependencies,
   type Diagnostic,
   type Flow,
   type GraphEdge,
@@ -36,7 +38,9 @@ import { detectFamilies } from "./families.js";
 import { traceFlows, type FlowLink } from "./flows.js";
 import { commitDate } from "./git.js";
 import { buildGraph, type FileImport, type ResolvedLink } from "./graph.js";
-import { collectHistory, lastModified } from "./history.js";
+import { collectHistory, lastModified, readChangeLog } from "./history.js";
+import { analyzeChanges, CODE_FILE, computeInsights, INSIGHTS_WINDOW_COMMITS } from "./insights.js";
+import { ingestVisualFlows } from "./visuals.js";
 import { compileSinkPattern } from "@groundtruth/sdk";
 import { ModuleResolver, type WorkspacePackage } from "./modules.js";
 import { Program } from "./program.js";
@@ -541,6 +545,28 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   }
   time("history");
 
+  // 12b. Change history for hotspots and co-change pairs (the commit window ending at this commit).
+  let changeLog: ReturnType<typeof readChangeLog> | undefined;
+  try {
+    changeLog = readChangeLog(tree.repoDir, lock.commit, INSIGHTS_WINDOW_COMMITS);
+  } catch (error) {
+    diagnostics.push({ code: "insights/history-failed", severity: "warning", message: (error as Error).message });
+  }
+  time("insights-history");
+
+  // 12c. Visual walkthroughs (static images and `grt capture` screenshots).
+  const visualFlows = await ingestVisualFlows({
+    flows: config.visualFlows,
+    channel: lock.name,
+    commit: lock.commit,
+    repoDir: tree.repoDir,
+    configDir: config.configDir ?? process.cwd(),
+    workDir: options.workDir,
+    entities: sortedEntities,
+    report: (diagnostic) => diagnostics.push(diagnostic),
+  });
+  time("visuals");
+
   // 13. Diagnostics for unresolved sink keys (aggregated per sink).
   const unresolved = new Map<string, { count: number; first: SourceRef; fact: string }>();
   for (const fact of sinkResult.facts) {
@@ -601,9 +627,23 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
     entities: sortedEntities,
     docs,
     ...(history ? { history } : {}),
+    ...(visualFlows.length > 0 ? { visualFlows } : {}),
     diagnostics: dedupeDiagnostics(diagnostics),
   };
   sanitizeSnapshot(snapshot);
+  // 16. Insights and rules, from the assembled IR and the change history.
+  const tracked = new Set(trackedPaths);
+  const entitiesByFile = new Map<string, Id[]>();
+  for (const entity of sortedEntities) {
+    let list = entitiesByFile.get(entity.source.path);
+    if (!list) entitiesByFile.set(entity.source.path, (list = []));
+    list.push(entity.id);
+  }
+  const changes = changeLog
+    ? analyzeChanges({ records: changeLog, isFile: (path) => CODE_FILE.test(path) && tracked.has(path) && filter(path), workspaceOf: workspaceIdOf, entitiesByFile, fileImports, workspaceDeps: workspaceDependencies(snapshot) })
+    : undefined;
+  snapshot.insights = computeInsights(snapshot, changes);
+  snapshot.rules = synthesizeRules(snapshot);
   snapshot.contentHash = computeSnapshotContentHash(snapshot);
   const validation = validateSnapshot(snapshot);
   if (!validation.ok) {

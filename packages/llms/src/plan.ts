@@ -1,4 +1,4 @@
-import { formatPermalink, refEntityKindLabel, repoWebUrl, type Flow, type Id, type RefEntity, type RefEntityKind, type Snapshot, type SourceRef, type Workspace } from "@groundtruth/ir";
+import { formatPermalink, isKeyFlow, rankFlows, refEntityKindLabel, repoWebUrl, type Id, type RefEntity, type RefEntityKind, type Snapshot, type SourceRef, type Workspace } from "@groundtruth/ir";
 
 /** URL-safe slug: lowercase ASCII letters, digits, `_`, and `-`. */
 export function slug(text: string): string {
@@ -125,15 +125,7 @@ export function httpGroup(path: string): string {
   return (segments[0] === "api" || /^v\d+$/.test(segments[0] as string)) && segments[1] ? `${segments[0]}-${segments[1]}` : (segments[0] as string);
 }
 
-/** True for flows pinned in the config or tagged `key` by the engine. */
-export function isKeyFlow(flow: Flow): boolean {
-  return flow.pinned || (flow.tags?.includes("key") ?? false);
-}
-
-/** Flows in display order: key flows first, then by score, step count, and ID. */
-export function rankFlows(flows: readonly Flow[]): Flow[] {
-  return [...flows].sort((a, b) => Number(isKeyFlow(b)) - Number(isKeyFlow(a)) || (b.score ?? 0) - (a.score ?? 0) || b.steps.length - a.steps.length || cmp(a.id, b.id));
-}
+export { isKeyFlow, rankFlows };
 
 /** Markdown location of a flow: its own page, or its anchor on `flows.md`. */
 export function flowDocPath(plan: PagePlan, flowId: Id): string {

@@ -9,6 +9,7 @@ import { ctxFor, paramPaths, routeFor } from "../../../lib/page.js";
 import { WorkspaceDetails, WorkspaceSummary } from "../../../views/architecture.tsx";
 import { AiSummary } from "../../../components/summary.tsx";
 import { DocHeader } from "../../../views/header.tsx";
+import { BlastRadiusCard } from "../../../views/insights.tsx";
 
 export function getStaticPaths() {
   return paramPaths("workspace", "workspace");
@@ -30,6 +31,7 @@ const rendered = readme ? await renderDoc(ctx, readmePath, readme) : undefined;
     <DocHeader ctx={ctx} crumbs={[{ label: "Architecture", href: ctx.url("architecture") }, { label: workspace.role }]} title={workspace.name} mono lede={workspace.description} md={md} source={sourceLink(ctx, workspace.manifest)} />
     <AiSummary text={ctx.summaries?.workspaces[workspace.id]?.text} model={ctx.summaryModel} className="max-w-3xl" />
     <WorkspaceSummary ctx={ctx} workspace={workspace} entities={entities} />
+    <BlastRadiusCard ctx={ctx} targets={workspace.id} subject={workspace.name} />
     {
       view && view.nodes.length > 1 ? (
         <ArchitectureMap client:only="react" views={[view]} height={460} title="Internal map" description={view.description ?? `Modules of ${workspace.name}`} {...(ctx.headDiff?.base.channel ? { deltaBase: ctx.headDiff.base.channel } : {})}>

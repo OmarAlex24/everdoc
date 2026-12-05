@@ -89,6 +89,26 @@ export function collectHistory(input: HistoryInput): History {
   return { releases, commits };
 }
 
+export interface ChangeRecord {
+  sha: string;
+  /** ISO-8601 committer date. */
+  date: string;
+  subject: string;
+  body: string;
+  /** Repository-relative paths the commit touched. */
+  files: string[];
+}
+
+/**
+ * The last `maxCommits` non-merge commits reachable from `commit` (newest first) with the files
+ * each touched. Read-only and offline: rename detection (which needs blobs) is off and lazy
+ * fetching is disabled, so partial clones never download anything.
+ */
+export function readChangeLog(repoDir: string, commit: string, maxCommits: number): ChangeRecord[] {
+  const raw = git(repoDir, ["-c", "core.quotepath=off", "log", "--no-merges", "--no-renames", LOG_FORMAT, "--name-only", `--max-count=${maxCommits}`, commit], { env: { GIT_NO_LAZY_FETCH: "1" } });
+  return parseLog(raw).map(({ sha, date, subject, body, files }) => ({ sha, date, subject, body, files }));
+}
+
 const LOG_FORMAT = "--format=%x01%H%x00%cI%x00%an%x00%s%x00%b%x02";
 
 interface LogRecord {

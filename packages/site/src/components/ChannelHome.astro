@@ -3,6 +3,7 @@ import ArchitectureMap from "../islands/ArchitectureMap.tsx";
 import type { ChannelContext } from "../lib/context.js";
 import { buildMapView } from "../lib/graph.js";
 import { HomeBody, HomeHero } from "../views/home.tsx";
+import { InsightLinkCards, StartHereCard } from "../views/insights.tsx";
 import Layout from "./Layout.astro";
 import MapFallback from "./MapFallback.astro";
 
@@ -17,6 +18,14 @@ const system = buildMapView(ctx, "view:system");
 <Layout title={ctx.data.manifest.title} channel={ctx.channel} sub="" {...(md ? { md } : {})} wide>
   <div class="flex flex-col gap-12">
     <HomeHero ctx={ctx} />
+    {
+      ctx.snapshot.insights ? (
+        <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <StartHereCard ctx={ctx} className="lg:col-span-2" />
+          <InsightLinkCards ctx={ctx} />
+        </div>
+      ) : null
+    }
     {
       system ? (
         <ArchitectureMap client:only="react" views={[system]} height={560} compact title="System architecture" description={system.description ?? "Workspaces and the protocol edges between them."} exploreHref={ctx.url("architecture")} {...(ctx.headDiff?.base.channel ? { deltaBase: ctx.headDiff.base.channel } : {})}>

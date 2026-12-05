@@ -1,0 +1,56 @@
+---
+import Layout from "../../components/Layout.astro";
+import { StatGrid } from "../../components/site.tsx";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../../components/ui/empty.tsx";
+import InsightsTabs from "../../islands/InsightsTabs.tsx";
+import { insightsModel } from "../../lib/insights.js";
+import { channelPaths, ctxFor, formatDate, routeFor } from "../../lib/page.js";
+import { DocHeader } from "../../views/header.tsx";
+import { StartHereCard } from "../../views/insights.tsx";
+
+export function getStaticPaths() {
+  return channelPaths("insights");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const md = routeFor(`${channel}/insights`)?.md;
+const model = insightsModel(ctx);
+const window = model?.window;
+const lede = window && window.commits > 0
+  ? `Computed from the code and its last ${window.commits.toLocaleString("en-US")} commits${window.from && window.to ? ` (${formatDate(window.from)} to ${formatDate(window.to)})` : ""}: where fixes keep landing, which files change together without importing each other, and which contracts are not wired end to end.`
+  : "Where fixes keep landing, which files change together, and which contracts are not wired end to end.";
+const stats = model
+  ? [
+      { label: "Commits analyzed", value: model.window.commits.toLocaleString("en-US") },
+      { label: "Fix commits", value: model.window.fixes.toLocaleString("en-US"), ...(model.window.commits > 0 ? { hint: `${Math.round((model.window.fixes / model.window.commits) * 100)}% of commits` } : {}) },
+      { label: "Reverts", value: model.window.reverts.toLocaleString("en-US") },
+      { label: "Hidden co-change pairs", value: model.coChanges.filter((pair) => pair.hidden).length, ...(model.coChanges.some((pair) => pair.hidden) ? { tone: "warning" as const } : {}) },
+      { label: "Orphan contracts", value: model.orphans.length, ...(model.orphans.length > 0 ? { tone: "warning" as const } : {}) },
+      { label: "Layer violations", value: model.violations.length, ...(model.violations.length > 0 ? { tone: "error" as const } : {}) },
+    ]
+  : [];
+---
+
+<Layout title="Insights and hotspots" channel={channel} sub="insights" {...(md ? { md } : {})} wide>
+  <div class="flex flex-col gap-10">
+    <DocHeader ctx={ctx} crumbs={[{ label: "Insights" }]} title="Insights and hotspots" lede={lede} md={md} />
+    {
+      model ? (
+        <>
+          <StatGrid items={stats} />
+          <InsightsTabs client:load model={model} />
+          <section class="flex max-w-4xl flex-col gap-4">
+            <StartHereCard ctx={ctx} />
+          </section>
+        </>
+      ) : (
+        <Empty className="py-16">
+          <EmptyHeader>
+            <EmptyTitle>No insights for this snapshot</EmptyTitle>
+            <EmptyDescription>Insights are computed when a channel is extracted. Re-extract it with the current Groundtruth to see hotspots and coupling.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )
+    }
+  </div>
+</Layout>

@@ -11,6 +11,8 @@ export interface FinalizeOptions {
   outDir: string;
   dataDir: string;
   base?: string;
+  /** `<visualsRoot>/<channel>/<flow>/<file>`: walkthrough screenshots to copy to `assets/visuals/`. */
+  visualsRoot?: string;
   /** Prebundled Cloudflare worker (defaults to this package's `dist/worker.js`). */
   workerPath?: string;
   /**
@@ -23,6 +25,8 @@ export interface FinalizeOptions {
 
 export interface FinalizeResult {
   dataFiles: number;
+  /** Walkthrough screenshots copied. */
+  assetFiles: number;
   worker: boolean;
   /** Set when a Disallow-all `robots.txt` was written (`privacy.noindex`). */
   noindex?: true;
@@ -63,6 +67,21 @@ export function finalizeSite(options: FinalizeOptions, data: SiteData = loadSite
     }
     dataFiles++;
   }
+  let assetFiles = 0;
+  const missing: string[] = [];
+  for (const file of plan.assetFiles) {
+    const from = options.visualsRoot ? join(resolve(options.visualsRoot), file.slice("assets/visuals/".length)) : undefined;
+    if (!from || !existsSync(from)) {
+      missing.push(file);
+      continue;
+    }
+    mkdirSync(dirname(join(out, file)), { recursive: true });
+    copyFileSync(from, join(out, file));
+    assetFiles++;
+  }
+  if (missing.length > 0) {
+    throw new Error(`groundtruth: ${missing.length} walkthrough screenshot(s) not found${options.visualsRoot ? ` in ${options.visualsRoot}` : " (no visuals directory given)"}, e.g. ${missing[0]}; run grt extract with the same --work-dir`);
+  }
   const workerPath = options.workerPath ?? defaultWorkerPath();
   let worker = false;
   if (existsSync(workerPath)) {
@@ -80,7 +99,7 @@ export function finalizeSite(options: FinalizeOptions, data: SiteData = loadSite
   );
   // robots.txt is only honored at the host root; with a non-root base it is still written for proxies that serve it.
   if (noindex) write("robots.txt", "User-agent: *\nDisallow: /\n");
-  return { dataFiles, worker, ...(noindex ? { noindex: true as const } : {}) };
+  return { dataFiles, assetFiles, worker, ...(noindex ? { noindex: true as const } : {}) };
 }
 
 /** Fallback content for a data file missing from the data directory (e.g. `grt extract` without `--llms`). */

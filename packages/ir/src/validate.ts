@@ -2,7 +2,7 @@ import { EDGE_KINDS, ROLES, RUNTIMES, SCHEMA_VERSION, SEVERITIES } from "./core.
 import type { Diagnostic, SourceRef } from "./core.js";
 import { DOC_DRIFT_KINDS, DOC_STATUSES } from "./docs.js";
 import type { DocDrift, DocHeading, DocLink, DocMention, DocPage } from "./docs.js";
-import { CONFIG_FORMATS, HTTP_METHODS, IPC_DIRECTIONS, SPAWN_METHODS } from "./entities.js";
+import { CONFIG_FORMATS, HTTP_METHODS, IPC_DIRECTIONS, REF_ENTITY_KINDS, SPAWN_METHODS } from "./entities.js";
 import type {
   CliCommandEntity,
   ConfigFileEntity,
@@ -36,6 +36,12 @@ import type {
 } from "./graph.js";
 import { computeSnapshotContentHash } from "./hash.js";
 import type { CommitInfo, History, ReleaseInfo } from "./history.js";
+import { CO_CHANGE_SCOPES, ORPHAN_REASONS, READING_STEP_KINDS } from "./insights.js";
+import type { CoChange, CommitRef, Hotspot, Insights, InsightsWindow, LayerEdgeViolation, OrphanContract, ReadingStep } from "./insights.js";
+import { RULE_CATEGORIES } from "./rules.js";
+import type { EngineeringRule, RuleEvidence } from "./rules.js";
+import { VISUAL_FLOW_SOURCES } from "./visual.js";
+import type { VisualFlow, VisualFlowStep, VisualImage } from "./visual.js";
 import { PRIMITIVE_NAMES } from "./shape.js";
 import type {
   ArrayShape,
@@ -187,6 +193,11 @@ const typeCheck = (expected: string, test: (value: unknown) => boolean): Validat
 const str = typeCheck("string", (value) => typeof value === "string");
 const bool = typeCheck("boolean", (value) => typeof value === "boolean");
 const num = typeCheck("finite number", (value) => typeof value === "number" && Number.isFinite(value));
+
+const ratio = make((value, path, ctx) => {
+  if (typeof value !== "number" || !Number.isFinite(value)) ctx.fail(path, "invalid-type", `expected finite number, received ${describe(value)}`);
+  else if (value < 0 || value > 1) ctx.fail(path, "invalid-value", `expected a ratio between 0 and 1, received ${value}`);
+});
 
 const nonEmpty = make((value, path, ctx) => {
   if (typeof value !== "string") str.check(value, path, ctx);
@@ -623,6 +634,74 @@ const historyV = object<History>({
   ),
 });
 
+const commitRefV = object<CommitRef>({ sha: nonEmpty, subject: str, date: isoDate, pr: opt(int(1)) });
+
+const hotspotV = object<Hotspot>({
+  id: nonEmpty,
+  workspace: opt(nonEmpty),
+  totalCommits: int(1),
+  fixCount: int(0),
+  revertCount: int(0),
+  followUpFixes: int(0),
+  fixDensity: ratio,
+  samples: array(commitRefV),
+});
+
+const insightsV = object<Insights>({
+  window: object<InsightsWindow>({ commits: int(0), fixes: int(0), reverts: int(0), from: opt(isoDate), to: opt(isoDate) }),
+  hotspots: object<Insights["hotspots"]>({ files: array(hotspotV), workspaces: array(hotspotV), entities: array(hotspotV) }),
+  coChanges: array(
+    object<CoChange>({
+      scope: oneOf(CO_CHANGE_SCOPES),
+      a: nonEmpty,
+      b: nonEmpty,
+      coChangeCount: int(1),
+      commitsA: int(1),
+      commitsB: int(1),
+      confidence: ratio,
+      hiddenCoupling: bool,
+      samples: array(commitRefV),
+    }),
+  ),
+  orphans: array(
+    object<OrphanContract>({ entity: nonEmpty, kind: oneOf(REF_ENTITY_KINDS), reason: oneOf(ORPHAN_REASONS), handlers: int(0), callers: int(0), workspace: opt(nonEmpty) }),
+  ),
+  layerViolations: array(object<LayerEdgeViolation>({ edge: nonEmpty, from: nonEmpty, to: nonEmpty, fromRole: oneOf(ROLES), toRole: oneOf(ROLES) })),
+  readingOrder: array(object<ReadingStep>({ order: int(1), kind: oneOf(READING_STEP_KINDS), title: str, summary: str, workspaces: array(nonEmpty), flows: array(nonEmpty) })),
+});
+
+const ruleV = object<EngineeringRule>({
+  id: nonEmpty,
+  category: oneOf(RULE_CATEGORIES),
+  severity: oneOf(SEVERITIES),
+  title: nonEmpty,
+  statement: nonEmpty,
+  rationale: str,
+  confidence: ratio,
+  evidenceCount: int(0),
+  evidence: array(object<RuleEvidence>({ text: str, path: opt(relativePath), line: opt(int(1)), entity: opt(nonEmpty), workspace: opt(nonEmpty), commit: opt(commitRefV) })),
+  appliesTo: opt(array(nonEmpty)),
+});
+
+const visualImageV = object<VisualImage>({ path: relativePath, hash: hashV, width: opt(int(1)), height: opt(int(1)) });
+
+const visualFlowV = object<VisualFlow>({
+  id: nonEmpty,
+  title: str,
+  description: opt(str),
+  source: oneOf(VISUAL_FLOW_SOURCES),
+  steps: array(
+    object<VisualFlowStep>({
+      id: nonEmpty,
+      title: str,
+      caption: opt(str),
+      route: opt(nonEmpty),
+      linkedEntity: opt(nonEmpty),
+      images: object<VisualFlowStep["images"]>({ light: opt(visualImageV), dark: opt(visualImageV) }),
+    }),
+  ),
+});
+
 const metaV = object<SnapshotMeta>({
   repo: object<SnapshotMeta["repo"]>({ url: nonEmpty, name: nonEmpty }),
   privacy: opt(object<NonNullable<SnapshotMeta["privacy"]>>({ stripSourceLinks: opt(bool), noindex: opt(bool), redactedEnvDefaults: opt(int(0)) })),
@@ -645,6 +724,9 @@ const snapshotV = object<Snapshot>({
   entities: array(refEntityV),
   docs: array(docPageV),
   history: opt(historyV),
+  insights: opt(insightsV),
+  rules: opt(array(ruleV)),
+  visualFlows: opt(array(visualFlowV)),
   diagnostics: array(diagnosticV),
 });
 
@@ -669,7 +751,7 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
   const nodes = ids(snapshot.graph.nodes, "$.graph.nodes");
   const edges = ids(snapshot.graph.edges, "$.graph.edges");
   ids(snapshot.graph.views, "$.graph.views");
-  ids(snapshot.flows, "$.flows");
+  const flows = ids(snapshot.flows, "$.flows");
   const entities = ids(snapshot.entities, "$.entities");
   ids(snapshot.docs, "$.docs");
 
@@ -723,6 +805,54 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
   snapshot.history?.commits.forEach((commit, i) =>
     commit.entities?.forEach((id, j) => ref(entities, "entity", id, `$.history.commits[${i}].entities[${j}]`)),
   );
+
+  const insights = snapshot.insights;
+  if (insights) {
+    const hotspotRefs = (list: Hotspot[], path: string, set?: Set<string>, what?: string) =>
+      list.forEach((spot, i) => {
+        if (set && what) ref(set, what, spot.id, `${path}[${i}].id`);
+        ref(workspaces, "workspace", spot.workspace, `${path}[${i}].workspace`);
+      });
+    hotspotRefs(insights.hotspots.files, "$.insights.hotspots.files");
+    hotspotRefs(insights.hotspots.workspaces, "$.insights.hotspots.workspaces", workspaces, "workspace");
+    hotspotRefs(insights.hotspots.entities, "$.insights.hotspots.entities", entities, "entity");
+    insights.coChanges.forEach((pair, i) => {
+      if (pair.scope !== "workspace") return;
+      ref(workspaces, "workspace", pair.a, `$.insights.coChanges[${i}].a`);
+      ref(workspaces, "workspace", pair.b, `$.insights.coChanges[${i}].b`);
+    });
+    insights.orphans.forEach((orphan, i) => {
+      ref(entities, "entity", orphan.entity, `$.insights.orphans[${i}].entity`);
+      ref(workspaces, "workspace", orphan.workspace, `$.insights.orphans[${i}].workspace`);
+    });
+    insights.layerViolations.forEach((violation, i) => {
+      ref(edges, "edge", violation.edge, `$.insights.layerViolations[${i}].edge`);
+      ref(nodes, "node", violation.from, `$.insights.layerViolations[${i}].from`);
+      ref(nodes, "node", violation.to, `$.insights.layerViolations[${i}].to`);
+    });
+    insights.readingOrder.forEach((step, i) => {
+      step.workspaces.forEach((id, j) => ref(workspaces, "workspace", id, `$.insights.readingOrder[${i}].workspaces[${j}]`));
+      step.flows.forEach((id, j) => ref(flows, "flow", id, `$.insights.readingOrder[${i}].flows[${j}]`));
+    });
+  }
+
+  if (snapshot.rules) {
+    ids(snapshot.rules, "$.rules");
+    snapshot.rules.forEach((rule, i) =>
+      rule.evidence.forEach((item, j) => {
+        ref(entities, "entity", item.entity, `$.rules[${i}].evidence[${j}].entity`);
+        ref(workspaces, "workspace", item.workspace, `$.rules[${i}].evidence[${j}].workspace`);
+      }),
+    );
+  }
+
+  if (snapshot.visualFlows) {
+    ids(snapshot.visualFlows, "$.visualFlows");
+    snapshot.visualFlows.forEach((flow, i) => {
+      ids(flow.steps, `$.visualFlows[${i}].steps`);
+      flow.steps.forEach((step, j) => ref(entities, "entity", step.linkedEntity, `$.visualFlows[${i}].steps[${j}].linkedEntity`));
+    });
+  }
 
   snapshot.docs.forEach((page, i) =>
     page.mentions.forEach((mention, j) =>

@@ -148,6 +148,67 @@ export interface LlmConfig {
   };
 }
 
+export type VisualThemeName = "dark" | "light";
+
+/** A browser action run before a capture step's screenshot. */
+export type VisualCaptureAction =
+  | { type: "click"; selector: string }
+  | { type: "fill"; selector: string; value: string }
+  | { type: "press"; key: string }
+  | { type: "wait"; ms?: number; selector?: string };
+
+export interface VisualCaptureStep {
+  id: string;
+  title: string;
+  caption?: string;
+  /** Absolute URL to open; defaults to `readyUrl` + `route`, else the current page. */
+  url?: string;
+  /** App route to open (joined to the origin of `readyUrl`) and to show on the step. */
+  route?: string;
+  /** Reference entity the step exercises: an entity ID, a unique entity name (`GET /api/users/:id`), or a UI route path. */
+  linkedEntity?: string;
+  actions?: VisualCaptureAction[];
+  /** Screenshot only this element. */
+  selector?: string;
+  fullPage?: boolean;
+}
+
+/** Mode A: capture live screens with Playwright (`grt capture`). */
+export interface VisualCaptureConfig {
+  /** Shell command that starts the app (terminated when the capture ends). */
+  startCommand?: string;
+  /** URL polled until it answers; also the default page. */
+  readyUrl: string;
+  /** Default 60 000. */
+  readyTimeoutMs?: number;
+  /** Default 1280×800. */
+  viewport?: { width: number; height: number };
+  /** Color schemes to capture (`prefers-color-scheme`). Default `["light"]`. */
+  themes?: VisualThemeName[];
+  steps: VisualCaptureStep[];
+}
+
+/** Mode B: a pre-captured screenshot, relative to the config file (or a path in the repository). */
+export interface VisualStaticStep {
+  id: string;
+  title: string;
+  caption?: string;
+  /** App route shown in the step, e.g. `/settings`. */
+  route?: string;
+  /** Reference entity the step exercises: an entity ID, a unique entity name, or a UI route path. */
+  linkedEntity?: string;
+  image: string | { dark?: string; light?: string };
+}
+
+/** A screenshot walkthrough of a user-facing flow, rendered as a storyboard on the site. */
+export interface VisualFlowConfig {
+  id: string;
+  title: string;
+  description?: string;
+  capture?: VisualCaptureConfig;
+  steps?: VisualStaticStep[];
+}
+
 /** The `groundtruth.config.ts` schema. */
 export interface GroundtruthConfig {
   /**
@@ -170,6 +231,8 @@ export interface GroundtruthConfig {
   extractors?: ExtractorsConfig;
   llm?: LlmConfig;
   privacy?: PrivacyConfig;
+  /** Screenshot walkthroughs (`grt capture` or pre-captured images). */
+  visualFlows?: VisualFlowConfig[];
 }
 
 /** {@link RepoConfig} with defaults applied. */
@@ -241,6 +304,10 @@ export interface ResolvedConfig {
   llm: LlmConfig;
   /** Present only when the config has a `privacy` block. */
   privacy?: ResolvedPrivacy;
+  /** Validated visual flows, in config order (empty when none are configured). */
+  visualFlows: VisualFlowConfig[];
+  /** Absolute directory of the config file, set when loaded from disk; relative visual flow images resolve against it. */
+  configDir?: string;
 }
 
 export const DEFAULT_EXCLUDE: readonly string[] = [
@@ -279,6 +346,8 @@ export class ConfigError extends Error {
 }
 
 const CHANNEL_NAME = /^[a-z][a-z0-9-]*$/;
+const VISUAL_ID = /^[a-z0-9][a-z0-9-]*$/;
+const VISUAL_IMAGE = /\.(?:png|webp|jpe?g)$/i;
 
 /**
  * Validates a config and applies defaults. Collects every problem before
@@ -433,6 +502,57 @@ export function resolveConfig(config: GroundtruthConfig): ResolvedConfig {
     privacy = { stripSourceLinks: config.privacy.stripSourceLinks === true, redactEnvDefaults, noindex: config.privacy.noindex === true };
   }
 
+  // visualFlows
+  const visualFlows = config.visualFlows ?? [];
+  const flowIds = new Set<string>();
+  visualFlows.forEach((flow, index) => {
+    const path = `visualFlows[${index}]`;
+    if (typeof flow.id !== "string" || !VISUAL_ID.test(flow.id)) issue(`${path}.id`, "must be lowercase kebab-case");
+    else if (flowIds.has(flow.id)) issue(`${path}.id`, `duplicate visual flow "${flow.id}"`);
+    flowIds.add(flow.id);
+    if (typeof flow.title !== "string" || flow.title.trim() === "") issue(`${path}.title`, "must not be empty");
+    if (!flow.capture === !flow.steps) issue(path, "must set exactly one of `capture` or `steps`");
+    const stepIds = new Set<string>();
+    const checkStep = (step: { id: string; title: string }, stepPath: string) => {
+      if (typeof step.id !== "string" || !VISUAL_ID.test(step.id)) issue(`${stepPath}.id`, "must be lowercase kebab-case");
+      else if (stepIds.has(step.id)) issue(`${stepPath}.id`, `duplicate step "${step.id}"`);
+      stepIds.add(step.id);
+      if (typeof step.title !== "string" || step.title.trim() === "") issue(`${stepPath}.title`, "must not be empty");
+    };
+    if (flow.capture) {
+      const capture = flow.capture;
+      if (!/^https?:\/\//.test(capture.readyUrl ?? "")) issue(`${path}.capture.readyUrl`, "must be an http(s) URL");
+      if (capture.readyTimeoutMs !== undefined && (!Number.isInteger(capture.readyTimeoutMs) || capture.readyTimeoutMs <= 0)) issue(`${path}.capture.readyTimeoutMs`, "must be a positive integer");
+      if (capture.viewport && !(Number.isInteger(capture.viewport.width) && Number.isInteger(capture.viewport.height) && capture.viewport.width > 0 && capture.viewport.height > 0)) issue(`${path}.capture.viewport`, "width and height must be positive integers");
+      for (const theme of capture.themes ?? []) if (theme !== "dark" && theme !== "light") issue(`${path}.capture.themes`, `unknown theme "${String(theme)}" (use "dark" or "light")`);
+      if (!Array.isArray(capture.steps) || capture.steps.length === 0) issue(`${path}.capture.steps`, "must list at least one step");
+      (capture.steps ?? []).forEach((step, stepIndex) => {
+        const stepPath = `${path}.capture.steps[${stepIndex}]`;
+        checkStep(step, stepPath);
+        if (step.url !== undefined && !/^https?:\/\//.test(step.url)) issue(`${stepPath}.url`, "must be an http(s) URL");
+        (step.actions ?? []).forEach((action, actionIndex) => {
+          const actionPath = `${stepPath}.actions[${actionIndex}]`;
+          if (action.type === "click" || action.type === "fill") {
+            if (typeof action.selector !== "string" || action.selector === "") issue(`${actionPath}.selector`, "must not be empty");
+          } else if (action.type === "press") {
+            if (typeof action.key !== "string" || action.key === "") issue(`${actionPath}.key`, "must not be empty");
+          } else if (action.type !== "wait") {
+            issue(`${actionPath}.type`, 'must be "click", "fill", "press", or "wait"');
+          }
+        });
+      });
+    } else if (flow.steps) {
+      if (flow.steps.length === 0) issue(`${path}.steps`, "must list at least one step");
+      flow.steps.forEach((step, stepIndex) => {
+        const stepPath = `${path}.steps[${stepIndex}]`;
+        checkStep(step, stepPath);
+        const images = typeof step.image === "string" ? [step.image] : [step.image?.light, step.image?.dark].filter((image): image is string => image !== undefined);
+        if (images.length === 0) issue(`${stepPath}.image`, "must be a path or { light, dark } paths");
+        for (const image of images) if (!VISUAL_IMAGE.test(image)) issue(`${stepPath}.image`, `"${image}" must be a .png, .webp, .jpg, or .jpeg file`);
+      });
+    }
+  });
+
   if (issues.length > 0) throw new ConfigError(issues);
 
   const name = spec.name ?? derivedName;
@@ -465,5 +585,6 @@ export function resolveConfig(config: GroundtruthConfig): ResolvedConfig {
     extractors: { enable, disable, custom: [...custom] },
     llm,
     ...(privacy ? { privacy } : {}),
+    visualFlows,
   };
 }

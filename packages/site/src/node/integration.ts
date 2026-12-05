@@ -11,8 +11,9 @@ export function groundtruth(): AstroIntegration {
       "astro:build:done": ({ dir, logger }) => {
         const dataDir = process.env["GROUNDTRUTH_DATA_DIR"];
         if (!dataDir) throw new Error("GROUNDTRUTH_DATA_DIR is not set");
-        const result = finalizeSite({ outDir: fileURLToPath(dir), dataDir, base: process.env["GROUNDTRUTH_BASE"] ?? "/", log: (message) => logger.warn(message) }, siteData());
-        logger.info(`copied ${result.dataFiles} data files${result.worker ? ", wrote _worker.js for /mcp" : ""}`);
+        const visualsRoot = process.env["GROUNDTRUTH_VISUALS_ROOT"];
+        const result = finalizeSite({ outDir: fileURLToPath(dir), dataDir, base: process.env["GROUNDTRUTH_BASE"] ?? "/", ...(visualsRoot ? { visualsRoot } : {}), log: (message) => logger.warn(message) }, siteData());
+        logger.info(`copied ${result.dataFiles} data files, ${result.assetFiles} screenshots${result.worker ? ", wrote _worker.js for /mcp" : ""}`);
       },
     },
   };

@@ -7,8 +7,10 @@ export function getStaticPaths() {
   const out: Array<{ params: { channel: string; md: string } }> = [];
   for (const channel of data().channels) {
     const own = (route: SiteRoute) => route.channel === channel.name && route.md?.startsWith(`${channel.name}/`);
-    const kinds = new Set(["home", "architecture", "workspace", "flows", "flow", "cli", "env", "rpc-namespace", "http-group", "ipc", "mcp", "routes", "events", "processes", "config", "schema-group", "guide", "changes", "coverage"] as const);
+    const kinds = new Set(["home", "architecture", "workspace", "flows", "flow", "cli", "env", "rpc-namespace", "http-group", "ipc", "mcp", "routes", "events", "processes", "config", "schema-group", "guide", "changes", "coverage", "insights", "rules"] as const);
     for (const kind of kinds) for (const route of routes(kind)) if (own(route)) out.push({ params: { channel: channel.name, md: (route.md as string).slice(channel.name.length + 1, -3) } });
+    // The rules as an Agent Skill, linked from the rules page and llms.txt.
+    if (routes("rules").some((route) => route.channel === channel.name)) out.push({ params: { channel: channel.name, md: "skill" } });
   }
   return out;
 }

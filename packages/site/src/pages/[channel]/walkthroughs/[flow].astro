@@ -1,0 +1,37 @@
+---
+import Layout from "../../../components/Layout.astro";
+import { Badge } from "../../../components/ui/badge.tsx";
+import Storyboard from "../../../islands/Storyboard.tsx";
+import { storyboardFlow } from "../../../lib/insights.js";
+import { ctxFor, data, paramPaths } from "../../../lib/page.js";
+import { DocHeader } from "../../../views/header.tsx";
+
+export function getStaticPaths() {
+  return paramPaths("walkthrough", "flow");
+}
+const { channel, flow: id } = Astro.params as { channel: string; flow: string };
+const ctx = ctxFor(channel);
+const visual = ctx.snapshot.visualFlows?.find((candidate) => candidate.id === id);
+if (!visual) throw new Error(`Unknown walkthrough ${id}`);
+const flow = storyboardFlow(ctx, visual);
+// The other side of this channel's compare pair, when it captured the same steps.
+const diff = ctx.headDiff ?? ctx.baseDiff;
+const otherName = diff ? (ctx.headDiff ? diff.base.channel : diff.head.channel) : undefined;
+const other = otherName ? data().channels.find((candidate) => candidate.name === otherName) : undefined;
+const otherFlow = other?.snapshot.visualFlows?.find((candidate) => candidate.id === id);
+const compareSteps = otherFlow && other ? Object.fromEntries(storyboardFlow(ctx, otherFlow, other.name).steps.filter((step) => flow.steps.some((mine) => mine.id === step.id)).map((step) => [step.id, { ...(step.light ? { light: step.light } : {}), ...(step.dark ? { dark: step.dark } : {}) }])) : {};
+const compare = other && Object.keys(compareSteps).length > 0 ? { channelLabel: other.label, steps: compareSteps } : undefined;
+---
+
+<Layout title={flow.title} channel={channel} sub={`walkthroughs/${id}`} wide>
+  <div class="flex flex-col gap-8">
+    <DocHeader ctx={ctx} crumbs={[{ label: "Walkthroughs", href: ctx.url("walkthroughs") }]} title={flow.title} lede={flow.description}>
+      <div class="flex flex-wrap gap-1.5">
+        <Badge variant="outline">{`${flow.steps.length} ${flow.steps.length === 1 ? "step" : "steps"}`}</Badge>
+        <Badge variant="outline">{flow.source === "capture" ? "Captured with grt capture" : "Screenshots from the repository"}</Badge>
+        {compare ? <Badge variant="info">Compare with {compare.channelLabel}</Badge> : null}
+      </div>
+    </DocHeader>
+    <Storyboard client:load flow={flow} channelLabel={ctx.label} {...(compare ? { compare } : {})} />
+  </div>
+</Layout>

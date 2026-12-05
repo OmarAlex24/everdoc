@@ -302,7 +302,7 @@ describe("finalize", () => {
     const worker = join(root, "worker.js");
     writeFileSync(worker, 'const BASE="/__GROUNDTRUTH_BASE__/";export default {};');
     const result = finalizeSite({ outDir: out, dataDir: join(root, "data"), base: "/atlas", workerPath: worker }, data);
-    expect(result).toEqual({ dataFiles: 7, worker: true });
+    expect(result).toEqual({ dataFiles: 7, assetFiles: 0, worker: true });
     const snapshot = readFileSync(join(out, "stable/snapshot.json"), "utf8");
     expect(snapshot.split("\n")).toHaveLength(2);
     expect(JSON.parse(snapshot).contentHash).toBe(stable.contentHash);

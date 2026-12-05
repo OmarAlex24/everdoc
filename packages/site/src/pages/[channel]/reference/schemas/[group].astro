@@ -4,6 +4,7 @@ import { groupBy } from "../../../../lib/grouping.js";
 import { ctxFor, paramPaths, routeFor } from "../../../../lib/page.js";
 import { EntityList, entityToc } from "../../../../views/entity.tsx";
 import { DocHeader } from "../../../../views/header.tsx";
+import { BlastRadiusCard } from "../../../../views/insights.tsx";
 
 export function getStaticPaths() {
   return paramPaths("schema-group", "group");
@@ -19,6 +20,7 @@ const files = groupBy(list, (entity) => entity.source.path);
 <Layout title={`Schemas · ${label}`} channel={channel} sub={`reference/schemas/${group}`} {...(md ? { md } : {})} toc={files.length <= 40 ? entityToc(ctx, files) : []}>
   <div class="flex flex-col gap-10">
     <DocHeader ctx={ctx} crumbs={[{ label: "Reference", href: ctx.url("reference") }, { label: "Schemas", href: ctx.url("reference/schemas") }, { label }]} title={label} mono lede={`${list.length} schema${list.length === 1 ? "" : "s"} in ${files.length} file${files.length === 1 ? "" : "s"}.`} md={md} />
+    <BlastRadiusCard ctx={ctx} targets={list.map((entity) => entity.id)} subject={`these ${list.length === 1 ? "schema" : `${list.length} schemas`}`} />
     <EntityList ctx={ctx} groups={files} resolveRefs={false} />
   </div>
 </Layout>

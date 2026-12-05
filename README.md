@@ -114,6 +114,7 @@ grt serve --dir dist --base /atlas/ --port 4321                  # site + MCP at
 grt serve --dir dist --require-auth                              # token in $GROUNDTRUTH_TOKEN: Bearer or browser sign-in
 grt mcp --remote https://atlas.acme.dev --token-env GROUNDTRUTH_TOKEN   # MCP over stdio from a protected site
 grt pr-check --base origin/main --head HEAD --fail-on-breaking   # structural PR report (sticky comment), exit 2 on policy
+grt capture --config groundtruth.config.ts                       # screenshot visual flows with Playwright (optional peer)
 ```
 
 For every `compare` pair whose channels were extracted, `grt extract` writes `compare/<base>...<head>/diff.json`
@@ -132,10 +133,13 @@ comes from `groundtruth.json`, `<channel>/snapshot.json`, and `compare/<a>...<b>
 
 | Route | What it shows |
 | --- | --- |
-| `/{channel}` | System diagram, counts with deltas, top changes since the base channel, key flows |
-| `/{channel}/architecture`, `/architecture/<workspace>` | System, workspace, and package diagrams; edge inspector; workspace roles, dependencies, owned entities, README |
+| `/{channel}` | System diagram, counts with deltas, a "Start here" reading order, top changes since the base channel, key flows |
+| `/{channel}/architecture`, `/architecture/<workspace>` | System, workspace, and package diagrams; edge inspector; workspace roles, dependencies, owned entities, blast radius, README |
+| `/{channel}/insights` | Bug hotspots (files, workspaces, entities; fixes, reverts, fix-of-fix follow-ups, PRs), hidden co-change coupling, orphan contracts, layer violations |
+| `/{channel}/rules` | Suggested engineering rules by category with evidence, and one-click `AGENTS.md`, `SKILL.md`, and `.cursor/rules` exports |
+| `/{channel}/walkthroughs/<flow>` | Screenshot storyboards (light/dark, `←`/`→`, filmstrip, zoom, stable vs nightly side by side) |
 | `/{channel}/flows`, `/flows/<flow>` | Ranked, filterable flows with a complete/partial legend; step-through sequence diagrams (`←`/`→`) with source permalinks |
-| `/{channel}/reference/...` | CLI; env grouped by name prefix or owner (runtime vs build-time, required); RPC and HTTP by namespace; IPC; MCP; UI routes; processes by workspace; schemas by workspace |
+| `/{channel}/reference/...` | CLI; env grouped by name prefix or owner (runtime vs build-time, required); RPC and HTTP by namespace (with blast radius); IPC; MCP; UI routes; processes by workspace; schemas by workspace |
 | `/{channel}/guides/<doc>` | Repository Markdown rendered with Shiki, with a fresh/stale/broken drift banner |
 | `/{channel}/changes`, `/{channel}/about/coverage` | Releases and commits by subsystem; extractor coverage, pairing, and diagnostics |
 | `/compare/<base>...<head>` | Structural diff explorer (severity, kind, subsystem, text), graph and doc drift, release notes |
@@ -143,6 +147,21 @@ comes from `groundtruth.json`, `<channel>/snapshot.json`, and `compare/<a>...<b>
 <kbd>⌘K</kbd> searches the channel; <kbd>c</kbd> switches channel and keeps the page. Every page with a Markdown
 counterpart has a sibling `.md` (`/stable/architecture.md`), and the build copies `llms.txt`, `llms-full.txt`,
 snapshots, and diffs next to the pages.
+
+**Insights and rules** are computed at extraction, with no model: hotspots and co-change pairs from the last
+2,000 non-merge commits (fix and revert subjects, fixes within 48 hours of an earlier fix, pairs changed together in
+at least 3 commits with ≥ 50% confidence, flagged hidden when no import connects them), orphan contracts and layer
+violations from the IR, and a 3–5 step reading order from the dependency layers. Rules turn those facts into
+durable constraints ("98.2% of RPCs (270/275) are paired with handlers — do not leave new RPCs unhandled"), each
+with its confidence and citations; `/{channel}/rules.md`, `/{channel}/skill.md`, and `/{channel}/insights.md` are
+the Markdown versions. `computeBlastRadius(snapshot, id)` (from `@groundtruth/ir`) answers what a change to a
+workspace or entity reaches.
+
+**Visual walkthroughs** come from `visualFlows` in the config: either `capture` blocks that `grt capture` replays
+in a browser (it starts `startCommand`, waits for `readyUrl`, runs click/fill/press/wait actions, and saves 2x PNGs
+per theme), or `steps` pointing at screenshots already in the repository. `grt extract` copies them, content-hashed,
+into `.gt/visuals/<channel>/` and `grt build` publishes them under `assets/visuals/`. Playwright is an optional
+peer dependency (`npm i -D playwright`); without a downloaded browser, `grt capture` uses the system Chrome.
 
 **Architecture diagrams** are drawn by a deterministic, dependency-free layout engine
 (`packages/site/src/lib/diagram.ts`), not from raw coordinates:
@@ -226,7 +245,8 @@ Private code gets the same atlas without publishing anything you do not choose t
 ## MCP
 
 Tools: `search`, `get_entity`, `list_entities`, `find_usages`, `get_flow`, `diff_channels`, `get_architecture`,
-`get_doc`; resources: `docs://{channel}/{path}` for every Markdown page.
+`get_doc`, `get_hotspots` (hotspots, co-change pairs, orphans), `get_rules` (JSON, `agents-md`, `skill-md`, or
+`cursor-mdc`), and `get_impact` (blast radius); resources: `docs://{channel}/{path}` for every Markdown page.
 
 ```sh
 grt mcp --remote https://omaralex24.github.io/t3code-atlas   # stdio, backed by any deployed Groundtruth site

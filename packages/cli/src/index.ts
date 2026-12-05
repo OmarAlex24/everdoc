@@ -8,6 +8,7 @@ import { createDirectoryDataSource, createRemoteDataSource, startStdioMcpServer 
 import type { LlmConfig } from "@groundtruth/sdk";
 import { buildSite, fileBudget, loadSiteData, normalizeBase, planSite } from "@groundtruth/site";
 import { DEFAULT_MODELS, resolveLlm, summarize, type ResolvedLlm } from "@groundtruth/summarize";
+import { runCapture } from "./capture.js";
 import { doctorFile } from "./doctor.js";
 import { computeDiff, readSnapshot, writeJson, writeLlmsOutputs } from "./outputs.js";
 import { extractAll } from "./pipeline.js";
@@ -15,6 +16,7 @@ import { evaluateGates, prCheckJson, prFindings, renderPrCheckMarkdown, runPrChe
 import { serveSite } from "./serve.js";
 
 export { doctor, doctorFile, type DoctorReport } from "./doctor.js";
+export { runCapture, loadPlaywright, PLAYWRIGHT_MISSING, type CaptureOptions, type CaptureResult, type PlaywrightModule } from "./capture.js";
 export { computeDiff, readOutputDir, writeLlmsOutputs } from "./outputs.js";
 export { extractAll, type ExtractAllOptions } from "./pipeline.js";
 export { serveSite, resolveStaticFile, type ServeOptions } from "./serve.js";
@@ -31,6 +33,7 @@ Usage:
   grt mcp [--dir <outDir> | --remote <url> [--token-env <VAR>]] [--channel <name>]
   grt build [--config <file>] [--local-repo <dir>] [--out <dir>] [--work-dir <dir>] [--data-dir <dir>] [--skip-extract] [--no-cache] [--base <path>] [--site-url <url>]
   grt summarize [--config <file>] [--data-dir <dir>] [--work-dir <dir>] [--dry-run]
+  grt capture [--config <file>] [--work-dir <dir>] [--channel <name>] [--flow <id>]...
   grt serve [--dir <siteDir>] [--port <n>] [--host <addr>] [--base <path>] [--require-auth] [--token-env <VAR>]
   grt pr-check [--base <ref>] [--head <ref>] [--config <file>] [--local-repo <dir>] [--work-dir <dir>] [--format markdown|json] [--out <file>]
                [--fail-on-breaking] [--fail-on-layer-violation] [--fail-on-broken-docs] [--no-cache]
@@ -39,7 +42,7 @@ Usage:
 Options:
   --config         groundtruth.config.ts (default: ./groundtruth.config.ts)
   --local-repo     read refs and trees from a local clone (never modified)
-  --channel        extract only this channel (repeatable; default: all); default channel for mcp
+  --channel        extract only this channel (repeatable; default: all); default channel for mcp; capture: record for this channel only
   --out            refs.lock.json (resolve), output directory (extract, default .gt/out), or diff.json (diff)
   --work-dir       materialized trees and fact cache (default: ./.gt)
   --no-cache       ignore the per-file fact cache
@@ -61,6 +64,11 @@ Options:
   --format         pr-check: markdown (PR comment, default) or json
   --fail-on-*      pr-check: exit 2 when the PR adds breaking changes, layer violations, or broken doc links
   --dry-run        summarize: count slots, cache hits, and estimated tokens; no calls, no files
+  --flow           capture: only this visual flow (repeatable; default: every flow with a capture block)
+
+Visual walkthroughs: grt capture boots each visual flow's startCommand, replays its steps with
+Playwright (optional: npm i -D playwright), and saves light/dark screenshots that grt extract and
+grt build turn into storyboard pages.
 
 Summaries (optional): with llm: { mode: "surgical" } and ANTHROPIC_API_KEY, OPENAI_API_KEY, or
 GEMINI_API_KEY set, grt build writes <data-dir>/summaries.json (cached by content hash in
@@ -243,8 +251,9 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         const out = resolve(values.out ?? (configFile && config ? join(dirname(configFile), config.site.outDir) : "dist"));
         const sourceRoot = join(workDir, "src");
         const budget = fileBudget(planSite(loadSiteData(dataDir), normalizeBase(values.base)));
-        const site = await buildSite({ dataDir, outDir: out, ...(values.base ? { base: values.base } : {}), ...(siteUrl ? { siteUrl } : {}), ...(existsSync(sourceRoot) ? { sourceRoot } : {}), logLevel: values.quiet ? "error" : "warn" });
-        io.out(`site: ${budget.html} pages, ${budget.markdown} .md, ${budget.json + budget.data} data files; ${site.files} files total in ${site.durationMs} ms → ${site.outDir}`);
+        const visualsRoot = join(workDir, "visuals");
+        const site = await buildSite({ dataDir, outDir: out, ...(values.base ? { base: values.base } : {}), ...(siteUrl ? { siteUrl } : {}), ...(existsSync(sourceRoot) ? { sourceRoot } : {}), ...(existsSync(visualsRoot) ? { visualsRoot } : {}), logLevel: values.quiet ? "error" : "warn" });
+        io.out(`site: ${budget.html} pages, ${budget.markdown} .md, ${budget.json + budget.data} data files${budget.assets > 0 ? `, ${budget.assets} screenshots` : ""}; ${site.files} files total in ${site.durationMs} ms → ${site.outDir}`);
         io.out(`done in ${Math.round(performance.now() - started)} ms`);
         return 0;
       }
@@ -325,6 +334,20 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         const tripped = evaluateGates(prFindings(result), gates).filter((gate) => gate.tripped);
         for (const gate of tripped) io.err(`grt pr-check: ${gate.flag}: ${gate.count} found`);
         return tripped.length > 0 ? 2 : 0;
+      }
+      case "capture": {
+        const { values } = parseArgs({ args: [...rest], options: { config: { type: "string" }, "work-dir": { type: "string" }, channel: { type: "string" }, flow: { type: "string", multiple: true }, quiet: { type: "boolean" } } });
+        const { config } = await loadConfig(configPath(values.config));
+        if (values.channel && !config.channels.some((channel) => channel.name === values.channel)) throw new Error(`Unknown channel "${values.channel}"`);
+        const result = await runCapture({
+          config,
+          workDir: resolve(values["work-dir"] ?? ".gt"),
+          ...(values.channel ? { channel: values.channel } : {}),
+          ...(values.flow ? { flows: values.flow } : {}),
+          ...(values.quiet ? {} : { log: (message: string) => io.err(message) }),
+        });
+        io.out(`capture: ${result.screenshots.length} screenshots of ${result.flows.length} visual flow${result.flows.length === 1 ? "" : "s"} → ${result.manifestPath} (run grt extract or grt build to publish them)`);
+        return 0;
       }
       case "doctor": {
         const files = rest.filter((arg) => !arg.startsWith("-"));

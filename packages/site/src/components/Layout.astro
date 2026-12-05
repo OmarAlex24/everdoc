@@ -71,6 +71,9 @@ const groups: NavGroup[] = [
       { href: ctx.url(), label: "Overview", active: isCurrent("") },
       { href: ctx.url("architecture"), label: "Architecture", count: ctx.snapshot.workspaces.length, active: isCurrent("architecture") },
       { href: ctx.url("flows"), label: "Flows", count: ctx.snapshot.flows.length, active: isCurrent("flows") },
+      ...((ctx.snapshot.visualFlows?.length ?? 0) > 0 ? [{ href: ctx.url("walkthroughs"), label: "Walkthroughs", count: ctx.snapshot.visualFlows?.length ?? 0, active: isCurrent("walkthroughs") }] : []),
+      { href: ctx.url("insights"), label: "Insights", active: isCurrent("insights") },
+      { href: ctx.url("rules"), label: "Suggested rules", ...(ctx.snapshot.rules ? { count: ctx.snapshot.rules.length } : {}), active: isCurrent("rules") },
     ],
   },
   {

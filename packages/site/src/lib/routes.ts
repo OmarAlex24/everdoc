@@ -28,6 +28,10 @@ export type RouteKind =
   | "guide"
   | "changes"
   | "coverage"
+  | "insights"
+  | "rules"
+  | "walkthroughs"
+  | "walkthrough"
   | "compare";
 
 /** One generated HTML page. Paths have no leading slash and no extension (`stable/architecture`). */
@@ -74,6 +78,11 @@ export function channelRoutes(ctx: ChannelContext): SiteRoute[] {
   for (const name of [...plan.workspaces.values()].sort()) add(`architecture/${name}`, "workspace", name);
   add("flows", "flows");
   for (const flow of snapshot.flows) if (plan.flowPages.has(flow.id)) add(`flows/${plan.flows.get(flow.id)}`, "flow", plan.flows.get(flow.id));
+  add("insights", "insights");
+  add("rules", "rules");
+  // The index always exists (an empty state explains how to add walkthroughs); the sidebar lists it only when there are some.
+  routes.push({ path: `${channel}/walkthroughs`, kind: "walkthroughs", channel });
+  for (const flow of snapshot.visualFlows ?? []) routes.push({ path: `${channel}/walkthroughs/${flow.id}`, kind: "walkthrough", channel, param: flow.id });
   routes.push({ path: `${channel}/reference`, kind: "reference", channel });
   for (const section of REFERENCE_SECTIONS) {
     const total = section.kinds.reduce((sum, kind) => sum + (counts.get(kind) ?? 0), 0);
@@ -96,6 +105,8 @@ export interface SitePlan {
   dataFiles: string[];
   /** JSON generated per channel/compare pair for islands (search index, flows, changes). */
   jsonFiles: string[];
+  /** Screenshot assets of visual walkthroughs (`assets/visuals/<channel>/<flow>/<file>`), copied from the visuals directory. */
+  assetFiles: string[];
 }
 
 const plans = new WeakMap<SiteData, Map<string, SitePlan>>();
@@ -115,12 +126,15 @@ function computePlan(data: SiteData, base: string): SitePlan {
   const routes: SiteRoute[] = [];
   const dataFiles = ["groundtruth.json", "llms.txt"];
   const jsonFiles: string[] = [];
+  const assetFiles: string[] = [];
   const first = data.channels[0];
   if (first) routes.push({ path: "", kind: "root", channel: first.name });
   for (const { name } of data.channels) {
     routes.push(...channelRoutes(channelContext(data, name, base)));
     dataFiles.push(`${name}/snapshot.json`, `${name}/llms-full.txt`);
     jsonFiles.push(`${name}/search-index.json`, `${name}/flows.json`);
+    const snapshot = data.channels.find((channel) => channel.name === name)?.snapshot;
+    for (const flow of snapshot?.visualFlows ?? []) for (const step of flow.steps) for (const image of Object.values(step.images)) if (image) assetFiles.push(visualAssetPath(name, image.path));
   }
   for (const diff of data.diffs) {
     const pair = comparePair(diff);
@@ -129,7 +143,12 @@ function computePlan(data: SiteData, base: string): SitePlan {
     jsonFiles.push(`compare/${pair}/changes.json`);
   }
   if (data.summaries) dataFiles.push("summaries.json");
-  return { routes, dataFiles, jsonFiles };
+  return { routes, dataFiles, jsonFiles, assetFiles: [...new Set(assetFiles)].sort() };
+}
+
+/** Site path of a visual walkthrough image: `assets/visuals/<channel>/<path>`. */
+export function visualAssetPath(channel: string, path: string): string {
+  return `assets/visuals/${channel}/${path}`;
 }
 
 export interface FileBudget {
@@ -137,16 +156,19 @@ export interface FileBudget {
   markdown: number;
   json: number;
   data: number;
-  /** Pages, Markdown, JSON, and data files (bundled JS/CSS/fonts come on top, a few dozen files). */
+  /** Walkthrough screenshots. */
+  assets: number;
+  /** Pages, Markdown, JSON, data files, and screenshots (bundled JS/CSS/fonts come on top, a few dozen files). */
   total: number;
 }
 
 export function fileBudget(plan: SitePlan): FileBudget {
   const html = plan.routes.length;
-  const markdown = plan.routes.filter((route) => route.md).length;
+  const markdown = plan.routes.filter((route) => route.md).length + plan.routes.filter((route) => route.kind === "rules").length;
   const json = plan.jsonFiles.length;
   const data = plan.dataFiles.length;
-  return { html, markdown, json, data, total: html + markdown + json + data };
+  const assets = plan.assetFiles.length;
+  return { html, markdown, json, data, assets, total: html + markdown + json + data + assets };
 }
 
 /** Routes of one kind for `getStaticPaths`. */

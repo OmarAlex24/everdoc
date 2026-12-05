@@ -3,6 +3,7 @@ import {
   computeSnapshotContentHash,
   makeEdgeId,
   makeEntityId,
+  synthesizeRules,
   type RefEntity,
   type Snapshot,
   type TypeShape,
@@ -306,6 +307,36 @@ export function buildSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     ],
     ...overrides,
   };
+  snapshot.contentHash = computeSnapshotContentHash(snapshot);
+  return snapshot;
+}
+
+/**
+ * {@link buildSnapshot} with insights (a file hotspot, a hidden co-change pair, an orphan RPC, the
+ * reading order) and the rules synthesized from them, as the engine would extract them.
+ */
+export function buildInsightfulSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
+  const base = buildSnapshot(overrides);
+  const commit = { sha: "f".repeat(40), subject: "fix(server): handle missing threads (#51)", date: "2026-10-30T09:00:00Z", pr: 51 };
+  const snapshot: Snapshot = {
+    ...base,
+    insights: {
+      window: { commits: 120, fixes: 30, reverts: 2, from: "2026-09-01T00:00:00Z", to: "2026-11-01T12:00:00Z" },
+      hotspots: {
+        files: [{ id: "apps/server/src/http.ts", workspace: ws.server, totalCommits: 12, fixCount: 8, revertCount: 1, followUpFixes: 3, fixDensity: 0.667, samples: [commit] }],
+        workspaces: [{ id: ws.server, totalCommits: 40, fixCount: 15, revertCount: 1, followUpFixes: 5, fixDensity: 0.375, samples: [commit] }],
+        entities: [{ id: e.http, workspace: ws.server, totalCommits: 12, fixCount: 8, revertCount: 1, followUpFixes: 3, fixDensity: 0.667, samples: [commit] }],
+      },
+      coChanges: [{ scope: "file", a: "apps/server/src/http.ts", b: "apps/web/src/rpc.ts", coChangeCount: 6, commitsA: 12, commitsB: 7, confidence: 0.857, hiddenCoupling: true, samples: [commit] }],
+      orphans: [{ entity: e.rpc, kind: "rpc", reason: "no-callers", handlers: 1, callers: 0 }],
+      layerViolations: [],
+      readingOrder: [
+        { order: 1, kind: "core", title: "Read the core", summary: "The servers: @acme/server.", workspaces: [ws.server], flows: [] },
+        { order: 2, kind: "apps", title: "Follow the apps and entrypoints", summary: "Apps: @acme/web.", workspaces: [ws.web], flows: [makeEntityId("flow", "create-thread")] },
+      ],
+    },
+  };
+  snapshot.rules = synthesizeRules(snapshot);
   snapshot.contentHash = computeSnapshotContentHash(snapshot);
   return snapshot;
 }

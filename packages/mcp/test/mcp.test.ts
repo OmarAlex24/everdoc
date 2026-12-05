@@ -8,7 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildSnapshot } from "../../ir/test/fixture.js";
+import { buildInsightfulSnapshot, buildSnapshot } from "../../ir/test/fixture.js";
 import { createDirectoryDataSource, createGroundtruthMcpServer, createMcpFetchHandler, createRemoteDataSource, type DataSource } from "../src/index.js";
 
 let dir: string;
@@ -37,7 +37,7 @@ const call = async (name: string, args: Record<string, unknown>, target: Client 
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "grt-mcp-"));
-  const stable = buildSnapshot();
+  const stable = buildInsightfulSnapshot();
   const nightly = nightlySnapshot(stable);
   const diff = diffSnapshots(stable, nightly);
   for (const [channel, snapshot] of [["stable", stable], ["nightly", nightly]] as const) {
@@ -62,11 +62,73 @@ afterAll(async () => {
 describe("MCP server over in-memory transport", () => {
   it("advertises every tool and the docs:// resource template", async () => {
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name).sort()).toEqual(["diff_channels", "find_usages", "get_architecture", "get_doc", "get_entity", "get_flow", "list_entities", "search"]);
+    expect(tools.map((tool) => tool.name).sort()).toEqual(["diff_channels", "find_usages", "get_architecture", "get_doc", "get_entity", "get_flow", "get_hotspots", "get_impact", "get_rules", "list_entities", "search"]);
     expect(tools.every((tool) => tool.annotations?.readOnlyHint === true)).toBe(true);
     const { resourceTemplates } = await client.listResourceTemplates();
     expect(resourceTemplates.map((template) => template.uriTemplate)).toEqual(["docs://{channel}/{+path}"]);
     expect(client.getInstructions()).toContain("diff_channels");
+  });
+
+  it("get_hotspots: file, workspace, and entity hotspots, co-change pairs, and orphans", async () => {
+    const all = await call("get_hotspots", {});
+    expect(all.window).toMatchObject({ commits: 120, fixes: 30, reverts: 2 });
+    expect(all.totals).toEqual({ files: 1, workspaces: 1, entities: 1, "co-changes": 1, orphans: 1 });
+    expect(all.files[0]).toMatchObject({ id: "apps/server/src/http.ts", workspace: "@acme/server", fixCount: 8, revertCount: 1, followUpFixes: 3, fixDensity: 0.667 });
+    expect(all.files[0].samples[0]).toMatchObject({ pr: 51 });
+    expect(all.workspaces[0]).toMatchObject({ id: "workspace:@acme/server", name: "@acme/server" });
+    expect(all.entities[0]).toMatchObject({ name: "GET /api/threads/:id", kind: "http-route" });
+    const pairs = await call("get_hotspots", { scope: "co-changes" });
+    expect(Object.keys(pairs).sort()).toEqual(["channel", "co-changes", "totals", "window"]);
+    expect(pairs["co-changes"][0]).toMatchObject({ a: "apps/server/src/http.ts", b: "apps/web/src/rpc.ts", coChangeCount: 6, confidence: 0.857, hiddenCoupling: true });
+    const orphans = await call("get_hotspots", { scope: "orphans", limit: 1 });
+    expect(orphans.orphans[0]).toMatchObject({ entity: "rpc:thread.create", name: "thread.create", reason: "no-callers", source: { path: "packages/contracts/src/rpc.ts", line: 20 } });
+  });
+
+  it("get_rules: JSON by category, or AGENTS.md / SKILL.md / Cursor .mdc text", async () => {
+    const json = await call("get_rules", {});
+    expect(json.total).toBe(2);
+    expect(json.rules.map((rule: { category: string }) => rule.category)).toEqual(["co-change", "hotspot"]);
+    expect((await call("get_rules", { category: "hotspot" })).rules).toHaveLength(1);
+    const text = async (format: string, category?: string) => {
+      const result = await client.callTool({ name: "get_rules", arguments: { format, ...(category ? { category } : {}) } });
+      return (result.content as Array<{ text: string }>)[0]?.text ?? "";
+    };
+    expect(await text("agents-md")).toMatch(/^## Engineering rules\n/);
+    expect(await text("skill-md")).toMatch(/^---\nname: acme-acme-engineering-rules\ndescription: /);
+    const cursor = await text("cursor-mdc", "hotspot");
+    expect(cursor).toMatch(/^---\ndescription: .*\nglobs:\nalwaysApply: true\n---\n/);
+    expect(cursor).toContain("## Hotspots");
+    expect(cursor).not.toContain("## Co-change");
+  });
+
+  it("get_impact: direct and transitive blast radius of workspaces and entities", async () => {
+    const server = await call("get_impact", { id: "server" });
+    expect(server.target).toEqual({ id: "workspace:@acme/server", kind: "workspace", name: "@acme/server" });
+    expect(server.summary).toBe("Blast radius: 1 direct · 0 transitive workspace · 2 apps affected");
+    expect(server.direct).toEqual([{ id: "workspace:@acme/web", name: "@acme/web", role: "web" }]);
+    expect(server.apps.map((app: { name: string }) => app.name)).toEqual(["@acme/server", "@acme/web"]);
+    expect(server.runtimes).toEqual(["browser", "node"]);
+    expect(server.contracts).toMatchObject({ cli: 1, http: 0, rpc: 0 });
+    const schema = await call("get_impact", { id: "schema:Thread" });
+    expect(schema.target.kind).toBe("entity");
+    expect(schema.contracts.rpc).toBe(1);
+    await expect(call("get_impact", { id: "nope" })).rejects.toThrow(/No workspace or entity "nope"/);
+  });
+
+  it("explains that snapshots without insights need re-extraction", async () => {
+    const old = mkdtempSync(join(tmpdir(), "grt-mcp-old-"));
+    try {
+      mkdirSync(join(old, "stable"), { recursive: true });
+      writeFileSync(join(old, "stable", "snapshot.json"), canonicalStringify(buildSnapshot()));
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await createGroundtruthMcpServer(createDirectoryDataSource(old)).connect(b);
+      const oldClient = new Client({ name: "old", version: "1" });
+      await oldClient.connect(a);
+      await expect(call("get_hotspots", {}, oldClient)).rejects.toThrow(/no insights; re-extract/);
+      await oldClient.close();
+    } finally {
+      rmSync(old, { recursive: true, force: true });
+    }
   });
 
   it("search: scored results across entities, workspaces, flows, and docs", async () => {
@@ -205,7 +267,7 @@ describe("createMcpFetchHandler (stateless Streamable HTTP)", () => {
     expect(Object.keys(body.result.capabilities).sort()).toEqual(expect.arrayContaining(["resources", "tools"]));
 
     const list = await rpc(handler, "/mcp", { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
-    expect(((await list.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(8);
+    expect(((await list.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(11);
 
     const searched = await rpc(handler, "/nightly/mcp", { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "search", arguments: { query: "thread.archive" } } });
     const payload = JSON.parse(((await searched.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]?.text ?? "{}");
