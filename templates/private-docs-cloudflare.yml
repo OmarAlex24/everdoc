@@ -1,0 +1,103 @@
+# Private architecture docs for the repository this workflow lives in, deployed to Cloudflare Pages.
+# Copy to .github/workflows/groundtruth-docs.yml next to a groundtruth.config.ts such as:
+#
+#   export default defineConfig({
+#     repo: ".",                                   // this repository; permalinks follow `origin`
+#     channels: { stable: { tag: /^v\d+\.\d+\.\d+$/ }, main: { branch: "main" } },
+#     compare: [{ base: "stable", head: "main" }],
+#     privacy: { stripSourceLinks: false, redactEnvDefaults: "secrets", noindex: true },
+#   });
+#
+# Repository secrets: CLOUDFLARE_API_TOKEN (Pages: Edit), CLOUDFLARE_ACCOUNT_ID, and optionally
+# GROUNDTRUTH_TOKEN (bearer token for /mcp, synced to the Pages project on every deploy).
+# Repository variables: CLOUDFLARE_PAGES_PROJECT, and optionally GROUNDTRUTH_PROTECT_ALL=true to
+# require the token on every route (agents only; put people behind Cloudflare Access instead).
+name: Private docs
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: groundtruth-docs
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+      HAS_TOKEN: ${{ secrets.GROUNDTRUTH_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Every tag and the full history: channels, release history, and diff evidence.
+          fetch-depth: 0
+
+      - name: Check out Groundtruth
+        uses: actions/checkout@v4
+        with:
+          repository: OmarAlex24/groundtruth
+          path: .groundtruth-fw
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: .groundtruth-fw/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: .groundtruth-fw/pnpm-lock.yaml
+
+      - name: Build Groundtruth
+        working-directory: .groundtruth-fw
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -s "$PWD/packages/cli/bin/grt.js" "$RUNNER_TEMP/bin/grt"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Restore the fact cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .gt/cache
+          key: gt-facts-${{ github.sha }}
+          restore-keys: gt-facts-
+
+      # repo: "." reads this checkout (refs and blobs only; nothing is fetched or modified).
+      - name: Build the atlas
+        env:
+          # "true" routes every request through _worker.js, which then requires the token everywhere.
+          GROUNDTRUTH_PROTECT_ALL: ${{ vars.GROUNDTRUTH_PROTECT_ALL }}
+        run: |
+          grt build --config groundtruth.config.ts --out dist
+          grt doctor dist/*/snapshot.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the fact cache
+        uses: actions/cache/save@v4
+        with:
+          path: .gt/cache
+          key: gt-facts-${{ github.sha }}
+
+      - name: Sync GROUNDTRUTH_TOKEN to the Pages project
+        if: env.HAS_TOKEN == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GROUNDTRUTH_TOKEN: ${{ secrets.GROUNDTRUTH_TOKEN }}
+        run: printf '%s' "$GROUNDTRUTH_TOKEN" | npx --yes wrangler pages secret put GROUNDTRUTH_TOKEN --project-name "$PROJECT"
+
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }} --branch=main

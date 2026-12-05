@@ -1,0 +1,101 @@
+# Groundtruth PR diff gate: compares the PR head with its base branch structurally (APIs, env vars,
+# CLI flags, layer violations, docs drift) and keeps one sticky comment on the PR up to date.
+# Copy to .github/workflows/groundtruth-pr-check.yml. Works without a groundtruth.config.ts
+# (defaults apply); with one, its include/exclude, docs, and groups are used.
+name: Groundtruth PR check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: groundtruth-pr-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BASE_REF: ${{ github.base_ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history: base..head commits become evidence for each change.
+          fetch-depth: 0
+
+      - name: Check out Groundtruth
+        uses: actions/checkout@v4
+        with:
+          repository: OmarAlex24/groundtruth
+          path: .groundtruth-fw
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: .groundtruth-fw/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: .groundtruth-fw/pnpm-lock.yaml
+
+      - name: Build Groundtruth
+        working-directory: .groundtruth-fw
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -s "$PWD/packages/cli/bin/grt.js" "$RUNNER_TEMP/bin/grt"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # Per-file facts are cached by git blob SHA: only files the PR touched are parsed.
+      - name: Restore the fact cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .gt/cache
+          key: gt-facts-${{ github.event.pull_request.head.sha }}
+          restore-keys: gt-facts-
+
+      - name: grt pr-check
+        id: check
+        run: |
+          set +e
+          # Add --fail-on-layer-violation and/or --fail-on-broken-docs to enforce more policies.
+          grt pr-check --base "origin/$BASE_REF" --head HEAD --out .gt/pr-check.md --fail-on-breaking
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          cat .gt/pr-check.md >> "$GITHUB_STEP_SUMMARY"
+          [ "$code" -le 2 ] || exit "$code"
+
+      - name: Save the fact cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .gt/cache
+          key: gt-facts-${{ github.event.pull_request.head.sha }}
+
+      # Fork PRs get a read-only token; their report is in the job summary instead.
+      - name: Upsert the sticky PR comment
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("node:fs");
+            const marker = "<!-- groundtruth:pr-check -->";
+            const body = fs.readFileSync(".gt/pr-check.md", "utf8");
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const existing = comments.find((comment) => comment.user?.type === "Bot" && comment.body?.startsWith(marker));
+            if (existing) await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number, body });
+
+      - name: Enforce the policy
+        if: steps.check.outputs.code != '0'
+        run: |
+          echo "::error::Groundtruth policy gate failed (see the PR comment or job summary)"
+          exit 1

@@ -1,0 +1,20 @@
+# Build context is the repository root (`docker build -f docker/Dockerfile .`); BuildKit reads this
+# file because it sits next to the Dockerfile. Only sources and manifests enter the context: no
+# local installs or builds, no git metadata, and no secrets.
+**/node_modules
+**/dist
+**/.astro
+**/coverage
+**/*.tsbuildinfo
+**/*.log
+.git
+.github
+.gt
+.groundtruth
+**/.env
+**/.env.*
+!**/.env.example
+docker
+templates
+docs
+packages/*/test
