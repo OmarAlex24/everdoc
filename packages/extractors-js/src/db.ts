@@ -430,8 +430,90 @@ function parseQuery(t: Token[], source: SourceRef, sqlText: string): DatabaseQue
   };
 }
 
+const SQL_CLAUSE_AFTER_FROM = new Set([
+  ";", ",", ")", "WHERE", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL",
+  "ON", "USING", "GROUP", "ORDER", "LIMIT", "OFFSET", "HAVING", "UNION", "INTERSECT",
+  "EXCEPT", "WINDOW", "RETURNING", "FOR", "SET",
+]);
+
+function isTitleCaseWord(text: string): boolean {
+  return text.length >= 2 && text[0]! >= "A" && text[0]! <= "Z" && text[1]! >= "a" && text[1]! <= "z";
+}
+
+/** Structural SQL check so natural-language prose strings in JS/TS are never parsed as queries. */
+function hasValidSqlGrammar(t: Token[], embedded: boolean): boolean {
+  if (t.length < 3) return false;
+  const first = t[0]?.upper ?? "";
+  if (first === "CREATE") return t.some((tok, idx) => idx > 0 && idx <= 3 && /^(TABLE|INDEX|VIEW|TRIGGER)$/.test(tok.upper));
+  if (first === "ALTER") return t[1]?.upper === "TABLE" && t[2]?.kind === "ident";
+  if (first === "PRAGMA") return t[1]?.kind === "ident" && (t[2]?.text === "=" || t[2]?.text === "(");
+  const start = first === "WITH" ? parseCtes(t).end : 0;
+  if (first === "WITH" && start === 0) return false;
+  const op = t[start]?.upper ?? "";
+  if (op === "UPDATE") {
+    let i = start + 1;
+    if (is(t[i], "OR") && t[i + 1]?.kind === "ident") i += 2;
+    const name = objectName(t, i);
+    if (!name) return false;
+    let j = name.end;
+    if (is(t[j], "AS") && t[j + 1]?.kind === "ident") j += 2;
+    else if (t[j]?.kind === "ident" && t[j]?.upper !== "SET") j += 1;
+    return is(t[j], "SET") && t[j + 1]?.kind === "ident" && t[j + 2]?.text === "=";
+  }
+  if (op === "INSERT") {
+    let i = start + 1;
+    if (is(t[i], "OR") && t[i + 1]?.kind === "ident") i += 2;
+    if (!is(t[i], "INTO")) return false;
+    const name = objectName(t, i + 1);
+    if (!name) return false;
+    const next = t[name.end];
+    return next?.text === "(" || next?.upper === "VALUES" || next?.upper === "SELECT" || next?.upper === "DEFAULT";
+  }
+  if (op === "DELETE") {
+    if (!is(t[start + 1], "FROM")) return false;
+    const name = objectName(t, start + 2);
+    if (!name) return false;
+    let j = name.end;
+    if (is(t[j], "AS") && t[j + 1]?.kind === "ident") j += 2;
+    else if (t[j]?.kind === "ident" && !SQL_CLAUSE_AFTER_FROM.has(t[j]!.upper)) j += 1;
+    const next = t[j];
+    if (next !== undefined && !SQL_CLAUSE_AFTER_FROM.has(next.upper) && !SQL_CLAUSE_AFTER_FROM.has(next.text)) return false;
+    // Reject title-case English prose like "Delete from workspace" with no SQL clauses.
+    if (embedded && next === undefined && isTitleCaseWord(t[start]!.text)) return false;
+    return true;
+  }
+  if (op === "SELECT") {
+    let depth = 0, bareRun = 0, fromIdx = -1;
+    for (let i = start + 1; i < t.length; i++) {
+      const tok = t[i]!;
+      if (tok.text === "(") { depth++; bareRun = 0; continue; }
+      if (tok.text === ")") { depth = Math.max(0, depth - 1); bareRun = 0; continue; }
+      if (depth === 0 && tok.upper === "FROM") { fromIdx = i; break; }
+      if (depth === 0) {
+        if (tok.kind === "ident" && !tok.quoted && !KEYWORDS.has(tok.upper) && tok.upper !== "DISTINCT" && tok.upper !== "ALL") {
+          bareRun++;
+          if (bareRun >= 3) return false;
+        } else {
+          bareRun = 0;
+        }
+      }
+    }
+    if (fromIdx < 0) return false;
+    const name = objectName(t, fromIdx + 1);
+    if (!name) return false;
+    let j = name.end;
+    if (is(t[j], "AS") && t[j + 1]?.kind === "ident") j += 2;
+    else if (t[j]?.kind === "ident" && !SQL_CLAUSE_AFTER_FROM.has(t[j]!.upper)) j += 1;
+    const next = t[j];
+    if (next !== undefined && !SQL_CLAUSE_AFTER_FROM.has(next.upper) && !SQL_CLAUSE_AFTER_FROM.has(next.text)) return false;
+    if (embedded && next === undefined && isTitleCaseWord(t[start]!.text)) return false;
+    return true;
+  }
+  return false;
+}
+
 interface ParsedSql { tables: ParsedTable[]; alters: ParsedAlter[]; indexes: ParsedIndex[]; pragmas: Array<{ enabled: boolean; source: SourceRef }>; queries: DatabaseQuery[] }
-function parseSqlStatement(text: string, source: SourceRef, dialect: DatabaseDialect, includeQueries: boolean): ParsedSql {
+function parseSqlStatement(text: string, source: SourceRef, dialect: DatabaseDialect, includeQueries: boolean, embedded = false): ParsedSql {
   const out: ParsedSql = { tables: [], alters: [], indexes: [], pragmas: [], queries: [] };
   const t = lex(text);
   if (t.length === 0) return out;
@@ -442,7 +524,7 @@ function parseSqlStatement(text: string, source: SourceRef, dialect: DatabaseDia
     const alter = parseAlter(t, source); if (alter) out.alters.push(alter);
   } else if (is(t[0], "PRAGMA")) {
     const pragma = parsePragma(t, source); if (pragma) out.pragmas.push(pragma);
-  } else if (includeQueries && /^(SELECT|INSERT|UPDATE|DELETE|WITH)$/.test(t[0]?.upper ?? "")) {
+  } else if (includeQueries && /^(SELECT|INSERT|UPDATE|DELETE|WITH)$/.test(t[0]?.upper ?? "") && hasValidSqlGrammar(t, embedded)) {
     const query = parseQuery(t, source, text); if (query) out.queries.push(query);
   }
   return out;
@@ -459,8 +541,7 @@ function cook(raw: string): string {
   });
 }
 function sqlLike(text: string): boolean {
-  const first = lex(text)[0]?.upper ?? "";
-  return ["CREATE", "ALTER", "PRAGMA", "SELECT", "INSERT", "UPDATE", "DELETE", "WITH"].includes(first);
+  return hasValidSqlGrammar(lex(text), true);
 }
 function scanTemplate(text: string, start: number): { end: number; raw: string; dynamic: boolean } {
   let i = start + 1, raw = "", dynamic = false, depth = 0;
@@ -818,7 +899,7 @@ export function analyzeDatabase(input: AnalyzeDatabaseInput): DatabaseSchema {
     const embedded = isSql ? [{ text: file.text, start: 0, end: file.text.length }] : isJs ? extractJsSql(file.text) : extractRustSql(file.text);
     const dialect = dialectFor(file, driverFiles.size > 0);
     for (const part of embedded) for (const statement of splitSqlStatements(part.text, part.start)) {
-      const parsed = parseSqlStatement(statement.text, refAt(ls, file.path, statement.start), dialect, isSql || isJs);
+      const parsed = parseSqlStatement(statement.text, refAt(ls, file.path, statement.start), dialect, isSql || isJs, !isSql);
       defs.push(...parsed.tables); alters.push(...parsed.alters); indexes.push(...parsed.indexes); pragmas.push(...parsed.pragmas); queries.push(...parsed.queries);
     }
   }

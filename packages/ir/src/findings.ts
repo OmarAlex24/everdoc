@@ -140,6 +140,7 @@ export function applyFindingGates(candidates: readonly FindingCandidate[], conte
   for (const candidate of candidates) fired.set(candidate.check, (fired.get(candidate.check) ?? 0) + 1);
   const ignore = context.ignore ?? [];
   const out: Finding[] = [];
+  const seenIds = new Set<string>();
   const workspaceOfPath = (path: string): Id | undefined => {
     let best: Workspace | undefined;
     for (const workspace of context.workspaces ?? []) {
@@ -159,6 +160,8 @@ export function applyFindingGates(candidates: readonly FindingCandidate[], conte
     const total = context.candidateTotals?.[candidate.check] ?? 0;
     if (total >= 5 && (fired.get(candidate.check) ?? 0) / total > 0.2) continue;
     if (suppressed(candidate, ignore)) continue;
+    if (seenIds.has(candidate.id)) continue;
+    seenIds.add(candidate.id);
     const { key: _key, receiver: _receiver, unresolved: _unresolved, ...finding } = candidate;
     out.push(finding);
   }

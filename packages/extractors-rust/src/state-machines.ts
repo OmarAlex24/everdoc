@@ -99,11 +99,14 @@ function source(path: string, line: number, symbol?: string): SourceRef {
   return { path, line, ...(symbol ? { symbol } : {}) };
 }
 
+const LIFECYCLE_NAME = /(?:State|Status|Phase|Stage|Lifecycle|Mode)s?$/;
+
 function collectCandidates(parsed: readonly ParsedInput[]): Candidate[] {
   const out: Candidate[] = [];
   for (const item of parsed) {
     for (const declaration of item.file.items) {
       if (declaration.kind !== "enum" || declaration.variants.length < 3) continue;
+      if (!LIFECYCLE_NAME.test(declaration.name)) continue;
       addEnum(item, declaration, out);
     }
   }

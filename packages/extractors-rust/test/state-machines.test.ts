@@ -137,4 +137,25 @@ describe("Rust implicit state machines", () => {
     const b = extractRustStateMachines({ "src/z.rs": "pub enum Unused { A, B, C }", "src/a.rs": source });
     expect(a).toEqual(b);
   });
+
+  it("ignores non-lifecycle Rust enums such as Request or ErrorCode", () => {
+    const machines = extractRustStateMachines({
+      "src/protocol.rs": `
+        pub enum ErrorCode {
+          NotFound,
+          Unauthorized,
+          Internal,
+          Expired,
+        }
+        pub fn map_error(code: ErrorCode) -> ErrorCode {
+          match code {
+            ErrorCode::NotFound => ErrorCode::Internal,
+            ErrorCode::Unauthorized => ErrorCode::Expired,
+            _ => ErrorCode::Internal,
+          }
+        }
+      `,
+    });
+    expect(machines).toEqual([]);
+  });
 });
