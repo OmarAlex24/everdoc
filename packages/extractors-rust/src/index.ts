@@ -36,6 +36,15 @@ export { lex, type Token, type TokenKind } from "./lexer.js";
 export { parseRust, type RustFile, type Item, type StrExpr } from "./parse.js";
 export { rustIndex, RustIndex, type CrateInfo, type FnEntry } from "./resolve.js";
 export { rustTypeShape } from "./shapes.js";
+export {
+  extractImplicitRustStateMachines,
+  extractRustStateMachines,
+  type ImplicitStateMachine,
+  type NonExhaustiveSwitch,
+  type RustStateMachineSourceFile,
+  type RustStateMachineSourceFiles,
+  type StateMachineTransition,
+} from "./state-machines.js";
 
 /**
  * Every built-in Rust/polyglot extractor pack, in execution order. Discovery packs come first

@@ -20,6 +20,20 @@ export { cliExtractor, dbExtractor, envExtractor, eventsExtractor, httpExtractor
 export { schemaIndex, shapeContext, isDiscriminatedUnion } from "./schemas.js";
 export * as db from "./db.js";
 export * as dbChecks from "./db-checks.js";
+export {
+  auditStateMachines,
+  extractImplicitStateMachines,
+  extractJsStateMachines,
+  extractStateMachines,
+  renderStateMachineMermaid,
+  type Finding,
+  type FindingEvidence,
+  type ImplicitStateMachine,
+  type NonExhaustiveSwitch,
+  type StateMachineSourceFile,
+  type StateMachineSourceFiles,
+  type StateMachineTransition,
+} from "./state-machines.js";
 export { toShape, fieldInfo, type ShapeContext } from "./util.js";
 
 /** Every built-in JS/TS extractor pack, in execution order. */
