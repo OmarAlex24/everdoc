@@ -54,9 +54,10 @@ describe("CLI quickstart", () => {
 
   it("shortens descriptions to fit a narrow column and handles a binary without a root command", () => {
     const long = command(["acme", "sync"], cliWorkspace, { description: "Synchronize every workspace with the remote registry and report the packages that drifted since the last run" });
-    const lines = commandLines([long], 58);
-    expect(lines.length).toBeLessThanOrEqual(58);
+    const lines = commandLines([long]);
+    expect(lines.length).toBeLessThanOrEqual(50);
     expect(lines).toMatch(/^acme sync {2}# Synchronize .*…$/);
+    expect(commandLines([long], 80).length).toBeLessThanOrEqual(80);
     const rootless = cliQuickstart(withCli([long], [workspace(cliWorkspace, "@acme/cli", [{ path: "apps/cli/src/cli.ts", symbol: "acme" }])]));
     expect(rootless?.usage).toBe("acme <command>");
     expect(rootless?.flags).toEqual([]);

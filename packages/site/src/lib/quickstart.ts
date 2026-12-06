@@ -71,9 +71,10 @@ export function cliQuickstart(snapshot: Snapshot, limit = 6): CliQuickstart | un
 
 /**
  * Lines `<command>  # <description>` with the comments aligned, for a copyable code block; each line
- * fits in `columns` characters (descriptions are shortened, never below 24 characters).
+ * fits in `columns` characters, the width of a half-column code block next to the right rail
+ * (descriptions are shortened, never below 24 characters).
  */
-export function commandLines(commands: readonly CliCommandEntity[], columns = 58): string {
+export function commandLines(commands: readonly CliCommandEntity[], columns = 50): string {
   const width = Math.max(0, ...commands.map((command) => command.command.join(" ").length));
   const max = Math.max(24, columns - width - 4);
   return commands
