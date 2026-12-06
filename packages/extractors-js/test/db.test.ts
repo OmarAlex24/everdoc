@@ -412,3 +412,123 @@ describe("database audit calibration", () => {
     expect(checks(model)).not.toContain("db/redundant-index");
   });
 });
+
+describe("database migration replay and one-time SQL", () => {
+  const abc = "CREATE TABLE a (id integer PRIMARY KEY, data text); CREATE TABLE b (id integer PRIMARY KEY); CREATE TABLE c (id integer PRIMARY KEY);";
+  const findingsFor = (model: ReturnType<typeof analyzeDatabase>, check: string) => auditDatabase(model).filter((finding) => finding.check === check);
+
+  it("removes tables and indexes that a later migration drops", () => {
+    const model = analyzeDatabase({ files: [
+      file("db/migrations/0001_init.sql", `${abc}
+        CREATE TABLE legacy_events (kind text, payload text);
+        CREATE TABLE audit (id integer PRIMARY KEY, a_id integer REFERENCES a(id), kind text);
+        CREATE INDEX idx_audit_kind ON audit (kind);
+        CREATE INDEX idx_audit_kind_a ON audit (kind, a_id);
+      `),
+      file("db/migrations/0002_cleanup.sql", `
+        DROP TABLE IF EXISTS legacy_events;
+        DROP INDEX IF EXISTS idx_audit_kind;
+      `),
+      file("src/q.ts", "export const q = `SELECT payload FROM legacy_events WHERE kind = ?`;"),
+    ] });
+    expect(byTable(model, "legacy_events")).toBeUndefined();
+    expect(model.droppedTables).toEqual(["legacy_events"]);
+    expect(byTable(model, "audit")?.indexes.map((index) => index.name)).toEqual(["idx_audit_kind_a"]);
+    const found = auditDatabase(model).map((finding) => `${finding.check} ${finding.title}`);
+    expect(found.filter((line) => line.includes("legacy_events"))).toEqual([]);
+    expect(findingsFor(model, "db/redundant-index")).toEqual([]);
+  });
+
+  it("keeps tables that are dropped and recreated, with only the definitions after the drop", () => {
+    const model = analyzeDatabase({ files: [
+      file("migrations/001.sql", `${abc} CREATE TABLE notes (body text, author integer REFERENCES a(id)); CREATE INDEX idx_notes_body ON notes (body);`),
+      file("migrations/002.sql", "DROP TABLE notes; CREATE TABLE notes (id integer PRIMARY KEY, body text);"),
+    ] });
+    expect(byTable(model, "notes")).toMatchObject({ primaryKey: ["id"], foreignKeys: [], indexes: [] });
+    expect(byTable(model, "notes")?.columns.map((column) => column.name)).toEqual(["id", "body"]);
+    expect(checks(model)).not.toContain("db/missing-primary-key");
+    expect(checks(model)).not.toContain("db/fk-missing-index");
+  });
+
+  it("follows the SQLite table-rebuild pattern through ALTER TABLE ... RENAME TO", () => {
+    const model = analyzeDatabase({ files: [
+      file("migrations/001.sql", `${abc} CREATE TABLE users (email text);`),
+      file("migrations/002.sql", "CREATE TABLE users_new (id integer PRIMARY KEY, email text); INSERT INTO users_new (email) SELECT email FROM users; DROP TABLE users; ALTER TABLE users_new RENAME TO users;"),
+      file("src/q.ts", "export const q = `SELECT id FROM users WHERE id = ?`;"),
+    ] });
+    expect(byTable(model, "users_new")).toBeUndefined();
+    expect(byTable(model, "users")).toMatchObject({ primaryKey: ["id"] });
+    expect(checks(model)).not.toContain("db/missing-primary-key");
+    expect(checks(model)).not.toContain("db/query-unknown-table");
+  });
+
+  it("never drops Prisma or Drizzle tables, nor tables dropped by embedded test SQL", () => {
+    const model = analyzeDatabase({ files: [
+      file("db/schema.sql", abc),
+      file("prisma/schema.prisma", "model Account {\n  id Int @id\n}\n"),
+      file("prisma/zz_drop.sql", "DROP TABLE \"Account\";"),
+      file("test/reset.ts", "export const reset = `DROP TABLE a`;"),
+    ] });
+    expect(byTable(model, "Account")).toBeDefined();
+    expect(byTable(model, "a")).toBeDefined();
+  });
+
+  it("still reports problems on tables and indexes that remain after migrations", () => {
+    const model = analyzeDatabase({ files: [
+      file("migrations/001.sql", `${abc} CREATE TABLE logs (msg text); CREATE TABLE gone (msg text);`),
+      file("migrations/002.sql", "DROP TABLE gone;"),
+      file("src/q.ts", "export const q = `SELECT * FROM missing_table`;"),
+    ] });
+    expect(findingsFor(model, "db/missing-primary-key").map((finding) => finding.title)).toEqual(["Table logs has no primary key"]);
+    expect(findingsFor(model, "db/query-unknown-table").map((finding) => finding.title)).toEqual(["Static SQL references unknown table missing_table"]);
+  });
+
+  it("recognizes every CTE of a multi-CTE statement, including CTEs after INSERT INTO", () => {
+    const model = analyzeDatabase({ files: [file("schema.sql", abc), file("src/q.ts", `
+      export const q1 = \`WITH RECURSIVE x AS (SELECT id FROM a), y AS (SELECT id FROM x), z AS (SELECT y.id FROM y JOIN x ON x.id = y.id) SELECT * FROM z\`;
+      export const q2 = \`INSERT INTO b (id) WITH x AS (SELECT id FROM a), y AS (SELECT id FROM x) SELECT id FROM y\`;
+      export const q3 = \`WITH x AS (SELECT id FROM a), y AS (SELECT id FROM missing_table) SELECT * FROM y\`;
+    `)] });
+    expect(model.queries.find((query) => query.sql.startsWith("INSERT"))?.ctes).toEqual(["x", "y"]);
+    expect(findingsFor(model, "db/query-unknown-table").map((finding) => finding.title)).toEqual(["Static SQL references unknown table missing_table"]);
+  });
+
+  it("knows CREATE TEMP TABLE with declared columns and never asks temp tables for a primary key", () => {
+    const model = analyzeDatabase({ files: [file("schema.sql", abc), file("src/session.ts", `
+      export const t1 = \`CREATE TEMP TABLE IF NOT EXISTS pending_ids (id integer, note text)\`;
+      export const t2 = \`CREATE GLOBAL TEMPORARY TABLE scratch_rows (value text)\`;
+      export const q1 = \`SELECT note FROM pending_ids WHERE id = ?\`;
+      export const q2 = \`SELECT value FROM scratch_rows\`;
+    `)] });
+    expect(byTable(model, "pending_ids")).toMatchObject({ temporary: true });
+    expect(byTable(model, "scratch_rows")).toMatchObject({ temporary: true });
+    expect(checks(model)).not.toContain("db/missing-primary-key");
+    expect(checks(model)).not.toContain("db/query-unknown-table");
+  });
+
+  it("treats migration-framework bookkeeping tables as known", () => {
+    const model = analyzeDatabase({ files: [file("schema.sql", abc), file("src/migrate.ts", `
+      export const q1 = \`SELECT version FROM schema_migrations ORDER BY version\`;
+      export const q2 = \`SELECT * FROM _prisma_migrations\`;
+      export const q3 = \`SELECT * FROM __drizzle_migrations\`;
+      export const q4 = \`SELECT version_num FROM alembic_version\`;
+      export const q5 = \`SELECT * FROM flyway_schema_history\`;
+      export const q6 = \`SELECT * FROM knex_migrations_lock\`;
+      export const q7 = \`SELECT * FROM migrations_log\`;
+    `)] });
+    expect(findingsFor(model, "db/query-unknown-table").map((finding) => finding.title)).toEqual(["Static SQL references unknown table migrations_log"]);
+  });
+
+  it("skips unindexed-filter checks in one-time migrations and scripts but not in application code", () => {
+    const schema = "CREATE TABLE jobs (id integer PRIMARY KEY, status text);";
+    const query = "export const q = `SELECT id FROM jobs WHERE status = ?`;";
+    const model = analyzeDatabase({ files: [
+      file("schema.sql", schema),
+      file("db/migrations/0003_backfill.ts", query),
+      file("packages/db/migration/backfill.ts", query),
+      file("scripts/reindex.ts", query),
+      file("src/jobs.ts", query),
+    ] });
+    expect(findingsFor(model, "db/unindexed-query-filter").map((finding) => finding.location.path)).toEqual(["src/jobs.ts"]);
+  });
+});

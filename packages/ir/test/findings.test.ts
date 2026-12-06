@@ -201,6 +201,67 @@ describe("synthesizeFindings", () => {
     expect(flagged.find((finding) => finding.title.includes("ACME_MOBILE_API_KEY"))?.evidence.map((item) => item.text)).toEqual(["read in client workspace @acme/mobile"]);
   });
 
+  it("reports duplicate HTTP routes only when one source file registers the same method and path twice", () => {
+    const base = synthesisSnapshot();
+    const route = (path: string, file: string, line: number, definitions: Array<[string, number]> = []): RefEntity =>
+      ({
+        id: makeEntityId("http-route", "GET", path),
+        kind: "http-route",
+        name: `GET ${path}`,
+        method: "GET",
+        path,
+        source: { path: file, line },
+        workspace: wsId("@acme/contracts"),
+        attributes: definitions.length > 1 ? { framework: "effect-httpapi", routeDefinitions: definitions.length, definitionSources: JSON.stringify(definitions.map(([p, l]) => ({ path: p, line: l }))) } : { framework: "effect-httpapi" },
+      }) as RefEntity;
+    const snapshot: Snapshot = {
+      ...base,
+      entities: [
+        ...base.entities,
+        // Two server contracts in separate files share a well-known path: not a duplicate.
+        route("/.well-known/oauth-protected-resource", "packages/contracts/src/apiA.ts", 4, [["packages/contracts/src/apiA.ts", 4], ["packages/contracts/src/apiB.ts", 9]]),
+        // The same router file registers one path twice: a real duplicate.
+        route("/health", "apps/server/src/routes.ts", 3, [["apps/server/src/routes.ts", 3], ["apps/server/src/routes.ts", 12]]),
+        // Distinct entities whose paths normalize to the same route in one file are duplicates; across files they are not.
+        route("/users", "apps/server/src/users.ts", 5),
+        route("/users/", "apps/server/src/users.ts", 8),
+        route("/teams", "apps/server/src/teams.ts", 5),
+        route("/teams/", "apps/admin/src/teams.ts", 5),
+        ...["/a", "/b", "/c", "/d", "/e", "/f", "/g", "/h", "/i", "/j", "/k", "/l"].map((path) => route(path, "apps/server/src/routes.ts", 20)),
+      ].sort((a, b) => (a.id < b.id ? -1 : 1)),
+    };
+    const duplicates = synthesizeFindings(snapshot).filter((finding) => finding.check === "http/duplicate-route");
+    expect(duplicates.map((finding) => finding.title).sort()).toEqual([
+      "HTTP route `GET /health` is defined more than once",
+      // Both spellings share one normalized key and location, so they collapse into one finding.
+      "HTTP route `GET /users` is defined more than once",
+    ]);
+    expect(duplicates.find((finding) => finding.title.includes("/health"))?.why).toContain("2 times in apps/server/src/routes.ts");
+  });
+
+  it("demotes framework-public client tokens to hygiene but keeps real secrets and unprefixed tokens as defects", () => {
+    const base = synthesisSnapshot();
+    const env = (name: string, readers: string[] = []): RefEntity =>
+      ({ id: makeEntityId("env-var", name), kind: "env-var", name, source: { path: "apps/web/src/env.ts", line: 1 }, secret: true, attributes: { readWorkspaces: JSON.stringify(readers.map(wsId).sort()) } }) as RefEntity;
+    const tokens = ["VITE_ANALYTICS_TOKEN", "NEXT_PUBLIC_MAPBOX_TOKEN", "EXPO_PUBLIC_INGEST_TOKEN", "PUBLIC_POSTHOG_TOKEN", "REACT_APP_SENTRY_TOKEN"];
+    const secrets = ["VITE_API_SECRET", "NEXT_PUBLIC_PRIVATE_KEY", "NEXT_PUBLIC_API_KEY", "VITE_SERVICE_ACCOUNT_TOKEN", "PUBLIC_SIGNING_KEY_TOKEN"];
+    const snapshot: Snapshot = {
+      ...base,
+      entities: [
+        ...base.entities,
+        ...tokens.map((name) => env(name)),
+        ...secrets.map((name) => env(name)),
+        env("ACME_WEB_TOKEN", ["@acme/web"]),
+        ...Array.from({ length: 50 }, (_, i) => ({ ...env(`ACME_SETTING_${String(i).padStart(2, "0")}`), secret: false }) as RefEntity),
+      ].sort((a, b) => (a.id < b.id ? -1 : 1)),
+    };
+    const flagged = synthesizeFindings(snapshot).filter((finding) => finding.check === "security/secret-in-client-runtime");
+    const tierOf = (name: string) => flagged.find((finding) => finding.title.includes(`\`${name}\``))?.tier;
+    for (const name of tokens) expect([name, tierOf(name)]).toEqual([name, "hygiene"]);
+    for (const name of [...secrets, "ACME_WEB_TOKEN"]) expect([name, tierOf(name)]).toEqual([name, "defect"]);
+    expect(flagged.find((finding) => finding.tier === "hygiene")?.severity).toBe("info");
+  });
+
   it("suppresses configured findings and enriches hotspot history", () => {
     const snapshot = synthesisSnapshot();
     snapshot.insights = {

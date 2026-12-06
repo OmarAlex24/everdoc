@@ -281,6 +281,11 @@ function staticBoolean(value: unknown): boolean | undefined {
   return item.kind === "literal" && typeof item.value === "boolean" ? item.value : undefined;
 }
 
+/** Env prefixes that frameworks inline into client bundles on purpose. */
+const PUBLIC_ENV_PREFIX = /^(?:VITE|NEXT_PUBLIC|EXPO_PUBLIC|PUBLIC|REACT_APP)_/;
+/** Name fragments that mark secret material even behind a public prefix. */
+const SECRET_MATERIAL = /SECRET|PRIVATE_?KEY|PASSWORD|PASSWD|API_?KEY|ACCESS_?KEY|SERVICE_?ACCOUNT|CREDENTIAL|SIGNING_?KEY/i;
+
 function normalizeRoutePath(path: string): string {
   return path.length > 1 ? path.replace(/\/+$/, "") : path;
 }
@@ -427,24 +432,27 @@ export function synthesizeFindings(snapshot: Snapshot, options: SynthesizeFindin
   // Duplicate HTTP routes.
   const routes = snapshot.entities.filter((entity): entity is HttpRouteEntity => entity.kind === "http-route");
   candidateTotals["http/duplicate-route"] = routes.length;
-  const routeGroups = new Map<string, HttpRouteEntity[]>();
+  // Only registrations in the same source file provably share one router or server; separate files may
+  // declare distinct APIs (for example two server contracts in a shared package) that happen to share a path.
+  const routeFiles = new Map<string, Map<string, number>>();
   for (const route of routes) {
-    const key = `${route.workspace ?? ""}\0${route.method}\0${normalizeRoutePath(route.path)}`;
-    const list = routeGroups.get(key) ?? [];
-    list.push(route);
-    routeGroups.set(key, list);
+    const refs = decodeJson<SourceRef[]>(route.attributes?.["definitionSources"]) ?? [route.source];
+    const key = `${route.method}\0${normalizeRoutePath(route.path)}`;
+    const byFile = routeFiles.get(key) ?? new Map<string, number>();
+    for (const ref of refs) byFile.set(ref.path, (byFile.get(ref.path) ?? 0) + 1);
+    routeFiles.set(key, byFile);
   }
-  const duplicated = new Set<string>();
-  for (const list of routeGroups.values()) if (list.length > 1) for (const route of list) duplicated.add(`${route.id}\0definitions`);
   for (const route of routes) {
-    const definitions = numAttr(route, "routeDefinitions") ?? 0;
-    const duplicate = duplicated.has(`${route.id}\0definitions`) || definitions > 1;
-    if (!duplicate) continue;
+    const byFile = routeFiles.get(`${route.method}\0${normalizeRoutePath(route.path)}`);
+    const refs = decodeJson<SourceRef[]>(route.attributes?.["definitionSources"]) ?? [route.source];
+    const file = [...new Set(refs.map((ref) => ref.path))].sort(cmp).find((path) => (byFile?.get(path) ?? 0) > 1);
+    if (file === undefined) continue;
+    const definitions = byFile?.get(file) ?? 2;
     add({
       check: "http/duplicate-route",
       tier: "defect",
       title: `HTTP route \`${route.method} ${route.path}\` is defined more than once`,
-      why: `The same normalized method and path appears ${Math.max(definitions, 2)} times in workspace ${route.workspace ?? "(unknown)"}; one registration can shadow the other.`,
+      why: `The same normalized method and path is registered ${definitions} times in ${file}; one registration can shadow the other.`,
       fix: "Keep one handler for the normalized method+path, or change one route so both endpoints are distinct.",
       location: route.source,
       key: `${route.method} ${normalizeRoutePath(route.path)}`,
@@ -534,14 +542,21 @@ export function synthesizeFindings(snapshot: Snapshot, options: SynthesizeFindin
     }
     const reads = decodeJson<string[]>(entity.attributes?.["readWorkspaces"]) ?? (entity.workspace ? [entity.workspace] : []);
     const clientReads = reads.filter((workspace) => isClientOnly(workspaces.get(workspace)?.runtimes ?? []));
-    const publicPrefix = /^(?:VITE|NEXT_PUBLIC)_/.test(entity.name);
+    const publicPrefix = PUBLIC_ENV_PREFIX.test(entity.name);
     if (entity.secret === true && (clientReads.length > 0 || publicPrefix)) {
+      // Framework-public `*_TOKEN` values are usually publishable client tokens (analytics ingest, maps, ...);
+      // still worth a look, but not a proven leak unless the name also says secret, key, or password.
+      const publishable = publicPrefix && /TOKEN/i.test(entity.name) && !SECRET_MATERIAL.test(entity.name);
       add({
         check: "security/secret-in-client-runtime",
-        tier: "defect",
-        title: `Secret \`${entity.name}\` reaches a client runtime`,
-        why: publicPrefix ? "A public-framework prefix bundles this secret into client code." : `It is read in ${clientReads.map((id) => workspaces.get(id)?.name ?? id).join(", ")}.`,
-        fix: "Move the secret behind a server/API boundary and expose only a non-secret public value.",
+        tier: publishable ? "hygiene" : "defect",
+        title: publishable ? `Public token \`${entity.name}\` is bundled into client code` : `Secret \`${entity.name}\` reaches a client runtime`,
+        why: publishable
+          ? "A public-framework prefix deliberately bundles this token into client code; that is only safe for publishable, scope-restricted tokens."
+          : publicPrefix ? "A public-framework prefix bundles this secret into client code." : `It is read in ${clientReads.map((id) => workspaces.get(id)?.name ?? id).join(", ")}.`,
+        fix: publishable
+          ? "Confirm the token is publishable and restricted (for example ingest-only or domain-locked); otherwise move it behind a server/API boundary."
+          : "Move the secret behind a server/API boundary and expose only a non-secret public value.",
         location: entity.source,
         key: entity.name,
         entity: entity.id,

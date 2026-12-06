@@ -1,5 +1,7 @@
+import type { FindingCandidate } from "@everdoc/ir";
+import { createMemoryFactStore, resolveConfig } from "@everdoc/sdk";
 import { describe, expect, it } from "vitest";
-import { auditStateMachines, extractImplicitStateMachines, renderStateMachineMermaid, type ImplicitStateMachine } from "../src/index.js";
+import { auditStateMachines, extractImplicitStateMachines, renderStateMachineMermaid, stateMachinesExtractor, type ImplicitStateMachine } from "../src/index.js";
 
 function machine(machines: readonly ImplicitStateMachine[], name: string): ImplicitStateMachine {
   const found = machines.find((item) => item.name === name);
@@ -392,5 +394,55 @@ describe("JavaScript/TypeScript implicit state machines", () => {
     });
     expect(machines).toEqual([]);
     expect(auditStateMachines(machines)).toEqual([]);
+  });
+});
+
+describe("state-machine snapshot findings", () => {
+  it("forwards only proven invalid transition targets; heuristic switch and reachability checks stay audit-only", async () => {
+    const files: Record<string, string> = {
+      "src/order-state.ts": `
+        export type OrderStatus = "idle" | "placed" | "paid" | "shipped" | "cancelled";
+        export const initialOrder: { status: OrderStatus } = { status: "idle" };
+        export function advance(status: OrderStatus): OrderStatus {
+          switch (status) {
+            case "idle": return "placed";
+            case "placed": return "paid";
+            case "paid": return "shipped";
+          }
+          return status;
+        }
+      `,
+      "src/ticket-transitions.ts": `
+        export type TicketStatus = "open" | "closed" | "cancelled" | "archived";
+        export const TICKET_TRANSITIONS: Record<TicketStatus, TicketStatus[]> = {
+          open: ["closed"],
+          closed: ["archived"],
+          archived: ["cancled"],
+          cancelled: [],
+        };
+      `,
+    };
+    const audited = new Set(auditStateMachines(extractImplicitStateMachines(files)).map((finding) => finding.check));
+    expect(audited).toContain("state-machine/unreachable-state");
+    expect(audited).toContain("state-machine/invalid-transition-target");
+
+    const findings: FindingCandidate[] = [];
+    await stateMachinesExtractor.link?.({
+      config: resolveConfig({ repo: { url: "https://github.com/acme/orders" } }),
+      facts: createMemoryFactStore([]),
+      workspaces: [],
+      files: Object.keys(files),
+      workspaceOf: () => undefined,
+      readFile: async (path) => files[path] ?? "",
+      addFinding: (finding) => findings.push(finding),
+      addEntity: () => {},
+      addLink: () => {},
+      addNode: () => {},
+      addEdge: () => {},
+      addFlow: () => {},
+      addImport: () => {},
+      report: () => {},
+    });
+    expect([...new Set(findings.map((finding) => finding.check))]).toEqual(["state-machine/invalid-transition-target"]);
   });
 });

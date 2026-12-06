@@ -28,12 +28,21 @@ export interface DatabaseQueryTable { table: string; access: DatabaseAccess }
 export interface DatabaseQuery { operation: DatabaseOperation; tables: DatabaseQueryTable[]; columns: DatabaseQueryColumn[]; ctes: string[]; source: SourceRef; sql: string }
 export interface DatabaseDriverUse { module: string; source: SourceRef }
 export interface DatabaseForeignKeysPragma { enabled: boolean; seen: boolean; sources: Array<{ enabled: boolean; source: SourceRef }> }
-export interface DatabaseSchema { tables: DatabaseTable[]; queries: DatabaseQuery[]; foreignKeysPragma: DatabaseForeignKeysPragma; sqliteDrivers: DatabaseDriverUse[] }
+export interface DatabaseSchema {
+  tables: DatabaseTable[]; queries: DatabaseQuery[]; foreignKeysPragma: DatabaseForeignKeysPragma; sqliteDrivers: DatabaseDriverUse[];
+  /** Tables that SQL migrations created and later dropped or renamed away; they no longer exist but are not unknown names either. */
+  droppedTables?: string[];
+}
 export interface AnalyzeDatabaseInput { files: readonly DatabaseSourceFile[]; program?: ProgramView }
 
 interface ParsedTable extends Omit<DatabaseTable, "definitionSources" | "readers" | "writers"> {}
 interface ParsedAlter { table: string; column: DatabaseColumn; source: SourceRef }
 interface ParsedIndex extends DatabaseIndex { table: string }
+/** Ordered DDL that removes or renames schema objects: `DROP TABLE`, `DROP INDEX`, `ALTER TABLE ... RENAME TO`. */
+type ParsedDdl =
+  | { kind: "drop-table"; names: string[]; source: SourceRef }
+  | { kind: "drop-index"; names: string[]; source: SourceRef }
+  | { kind: "rename-table"; from: string; to: string; qualified: string; source: SourceRef };
 interface Token { text: string; upper: string; kind: "ident" | "string" | "number" | "symbol"; quoted?: boolean; start: number; end: number }
 interface Statement { text: string; start: number; end: number }
 interface Embedded { text: string; start: number; end: number }
@@ -225,7 +234,10 @@ function parseColumnDef(t: Token[], a: number, b: number, source: SourceRef): { 
 
 function parseCreateTable(t: Token[], source: SourceRef, dialect: DatabaseDialect): ParsedTable | undefined {
   let i = 1, temporary = false, virtual = false;
+  if (is(t[i], "OR") && is(t[i + 1], "REPLACE")) i += 2;
+  if (is(t[i], "GLOBAL") || is(t[i], "LOCAL")) i++;
   if (is(t[i], "TEMP") || is(t[i], "TEMPORARY")) { temporary = true; i++ }
+  else if (is(t[i], "UNLOGGED")) i++;
   if (is(t[i], "VIRTUAL")) { virtual = true; i++ }
   if (!is(t[i], "TABLE")) return undefined;
   i++;
@@ -285,17 +297,41 @@ function parseCreateTable(t: Token[], source: SourceRef, dialect: DatabaseDialec
   return table;
 }
 
-function parseAlter(t: Token[], source: SourceRef): ParsedAlter | undefined {
+function parseAlter(t: Token[], source: SourceRef): ParsedAlter | ParsedDdl | undefined {
   if (!is(t[1], "TABLE")) return undefined;
-  const name = objectName(t, 2);
+  let start = 2;
+  if (is(t[start], "IF") && is(t[start + 1], "EXISTS")) start += 2;
+  if (is(t[start], "ONLY")) start++;
+  const name = objectName(t, start);
   if (!name) return undefined;
   let i = name.end;
+  if (is(t[i], "RENAME") && is(t[i + 1], "TO")) {
+    const to = objectName(t, i + 2);
+    return to ? { kind: "rename-table", from: name.name, to: to.name, qualified: to.qualified, source } : undefined;
+  }
   if (!is(t[i], "ADD")) return undefined;
   i++;
   if (is(t[i], "COLUMN")) i++;
   if (is(t[i], "IF") && is(t[i + 1], "NOT") && is(t[i + 2], "EXISTS")) i += 3;
   const parsed = parseColumnDef(t, i, t.length, source);
   return parsed.column ? { table: name.name, column: parsed.column, source } : undefined;
+}
+/** `DROP TABLE|INDEX [CONCURRENTLY] [IF EXISTS] a[, b...]` (MySQL `DROP INDEX name ON table` drops by name too). */
+function parseDrop(t: Token[], source: SourceRef): ParsedDdl | undefined {
+  const kind = is(t[1], "TABLE") ? "drop-table" : is(t[1], "INDEX") ? "drop-index" : undefined;
+  if (!kind) return undefined;
+  let i = 2;
+  if (is(t[i], "CONCURRENTLY")) i++;
+  if (is(t[i], "IF") && is(t[i + 1], "EXISTS")) i += 2;
+  const names: string[] = [];
+  for (;;) {
+    const name = objectName(t, i);
+    if (!name) break;
+    names.push(name.name);
+    if (t[name.end]?.text !== ",") break;
+    i = name.end + 1;
+  }
+  return names.length ? { kind, names, source } : undefined;
 }
 function parseCreateIndex(t: Token[], source: SourceRef): ParsedIndex | undefined {
   let i = 1, unique = false;
@@ -333,10 +369,11 @@ function parsePragma(t: Token[], source: SourceRef): { enabled: boolean; source:
   return undefined;
 }
 
-function parseCtes(t: Token[]): { names: string[]; end: number } {
+/** CTE names declared by the `WITH` clause starting at `start`, and the index of the token after the clause. */
+function parseCtes(t: Token[], start = 0): { names: string[]; end: number } {
   const names: string[] = [];
-  if (!is(t[0], "WITH")) return { names, end: 0 };
-  let i = 1;
+  if (!is(t[start], "WITH")) return { names, end: start };
+  let i = start + 1;
   if (is(t[i], "RECURSIVE")) i++;
   for (;;) {
     const name = t[i];
@@ -368,8 +405,14 @@ function clauseEnd(t: Token[], start: number): number {
   }
   return t.length;
 }
+/** Every CTE name in a statement, including `WITH` clauses nested in subqueries or after `INSERT INTO ... (cols)`. */
+function allCteNames(t: Token[]): string[] {
+  const names = new Set<string>();
+  for (let i = 0; i < t.length; i++) if (is(t[i], "WITH")) for (const name of parseCtes(t, i).names) names.add(name);
+  return [...names];
+}
 function parseQuery(t: Token[], source: SourceRef, sqlText: string): DatabaseQuery | undefined {
-  const ctes = parseCtes(t);
+  const ctes = { ...parseCtes(t), names: allCteNames(t) };
   let op = t[ctes.end];
   if (!op || !/^(SELECT|INSERT|UPDATE|DELETE)$/.test(op.upper)) op = t.find((x) => /^(SELECT|INSERT|UPDATE|DELETE)$/.test(x.upper));
   if (!op) return undefined;
@@ -527,16 +570,20 @@ function hasValidSqlGrammar(t: Token[], embedded: boolean): boolean {
   return false;
 }
 
-interface ParsedSql { tables: ParsedTable[]; alters: ParsedAlter[]; indexes: ParsedIndex[]; pragmas: Array<{ enabled: boolean; source: SourceRef }>; queries: DatabaseQuery[] }
+interface ParsedSql { tables: ParsedTable[]; alters: ParsedAlter[]; indexes: ParsedIndex[]; ddl: ParsedDdl[]; pragmas: Array<{ enabled: boolean; source: SourceRef }>; queries: DatabaseQuery[] }
 function parseSqlStatement(text: string, source: SourceRef, dialect: DatabaseDialect, includeQueries: boolean, embedded = false): ParsedSql {
-  const out: ParsedSql = { tables: [], alters: [], indexes: [], pragmas: [], queries: [] };
+  const out: ParsedSql = { tables: [], alters: [], indexes: [], ddl: [], pragmas: [], queries: [] };
   const t = lex(text);
   if (t.length === 0) return out;
   if (is(t[0], "CREATE")) {
     const table = parseCreateTable(t, source, dialect); if (table) out.tables.push(table);
     const index = parseCreateIndex(t, source); if (index) out.indexes.push(index);
   } else if (is(t[0], "ALTER")) {
-    const alter = parseAlter(t, source); if (alter) out.alters.push(alter);
+    const alter = parseAlter(t, source);
+    if (alter && "kind" in alter) { if (!embedded) out.ddl.push(alter) } else if (alter) out.alters.push(alter);
+  } else if (is(t[0], "DROP")) {
+    // Drops and renames only count in SQL files, where path order is migration order; embedded SQL may be test teardown.
+    const drop = embedded ? undefined : parseDrop(t, source); if (drop) out.ddl.push(drop);
   } else if (is(t[0], "PRAGMA")) {
     const pragma = parsePragma(t, source); if (pragma) out.pragmas.push(pragma);
   } else if (includeQueries && /^(SELECT|INSERT|UPDATE|DELETE|WITH)$/.test(t[0]?.upper ?? "") && hasValidSqlGrammar(t, embedded)) {
@@ -653,6 +700,71 @@ function shapeFor(type: string): TypeShape {
   if (/^bool/.test(x)) return { kind: "primitive", name: "boolean" };
   if (/^(?:date|time|timestamp|datetime)/.test(x)) return { kind: "primitive", name: "date" };
   return { kind: "opaque", text: type.replace(/\s+/g, " ").trim() || "unknown" };
+}
+
+/**
+ * Replays SQL `DROP TABLE`, `DROP INDEX`, and `ALTER TABLE ... RENAME TO` in source order (path, then
+ * position; migration directories sort chronologically). Definitions made before a table is dropped are
+ * discarded, renamed tables carry their earlier definitions to the new name, and dropped indexes disappear.
+ * `ALTER`/`CREATE INDEX` statements that precede any `CREATE TABLE` of their table keep the order-tolerant
+ * merge. Without any drop or rename this is the identity.
+ */
+function applyDdl(defs: ParsedTable[], alters: ParsedAlter[], indexes: ParsedIndex[], ddl: ParsedDdl[]): { defs: ParsedTable[]; alters: ParsedAlter[]; indexes: ParsedIndex[]; dropped: string[] } {
+  if (ddl.length === 0) return { defs, alters, indexes, dropped: [] };
+  interface Identity { name: string; qualified?: string; defs: ParsedTable[]; alters: ParsedAlter[]; indexes: ParsedIndex[] }
+  type Event = { order: number; source: SourceRef } & ({ kind: "create"; def: ParsedTable } | { kind: "alter"; alter: ParsedAlter } | { kind: "index"; index: ParsedIndex } | { kind: "ddl"; ddl: ParsedDdl });
+  const events: Event[] = [
+    ...defs.map((def) => ({ order: 0, source: def.source, kind: "create" as const, def })),
+    ...alters.map((alter) => ({ order: 1, source: alter.source, kind: "alter" as const, alter })),
+    ...indexes.map((index) => ({ order: 2, source: index.source, kind: "index" as const, index })),
+    ...ddl.map((item) => ({ order: 3, source: item.source, kind: "ddl" as const, ddl: item })),
+  ].sort((a, b) => compareRefs(a.source, b.source) || a.order - b.order);
+  const live = new Map<string, Identity>(), pending = new Map<string, { alters: ParsedAlter[]; indexes: ParsedIndex[] }>(), dropped = new Set<string>(), everDefined = new Set<string>();
+  const pendingFor = (name: string) => { let p = pending.get(name); if (!p) pending.set(name, (p = { alters: [], indexes: [] })); return p };
+  for (const event of events) {
+    if (event.kind === "create") {
+      let id = live.get(event.def.name);
+      if (!id) live.set(event.def.name, (id = { name: event.def.name, defs: [], alters: [], indexes: [] }));
+      everDefined.add(event.def.name);
+      id.defs.push(event.def);
+      const early = pending.get(event.def.name);
+      if (early) { id.alters.push(...early.alters); id.indexes.push(...early.indexes); pending.delete(event.def.name) }
+    } else if (event.kind === "alter") {
+      const id = live.get(event.alter.table);
+      if (id) id.alters.push(event.alter); else pendingFor(event.alter.table).alters.push(event.alter);
+    } else if (event.kind === "index") {
+      const id = live.get(event.index.table);
+      if (id) id.indexes.push(event.index); else pendingFor(event.index.table).indexes.push(event.index);
+    } else if (event.ddl.kind === "drop-table") {
+      for (const name of event.ddl.names) {
+        if (live.delete(name) || everDefined.has(name)) dropped.add(name);
+        pending.delete(name);
+      }
+    } else if (event.ddl.kind === "drop-index") {
+      const names = new Set(event.ddl.names);
+      for (const id of live.values()) id.indexes = id.indexes.filter((ix) => !names.has(ix.name ?? ""));
+      for (const p of pending.values()) p.indexes = p.indexes.filter((ix) => !names.has(ix.name ?? ""));
+    } else {
+      const id = live.get(event.ddl.from);
+      if (!id || live.has(event.ddl.to)) continue;
+      live.delete(event.ddl.from);
+      dropped.add(event.ddl.from);
+      dropped.delete(event.ddl.to);
+      everDefined.add(event.ddl.to);
+      id.name = event.ddl.to; id.qualified = event.ddl.qualified;
+      live.set(event.ddl.to, id);
+    }
+  }
+  const out = { defs: [] as ParsedTable[], alters: [] as ParsedAlter[], indexes: [] as ParsedIndex[] };
+  for (const id of live.values()) {
+    out.defs.push(...id.defs.map((def) => (def.name === id.name ? def : { ...def, name: id.name, qualifiedName: id.qualified ?? id.name })));
+    out.alters.push(...id.alters.map((alter) => (alter.table === id.name ? alter : { ...alter, table: id.name })));
+    out.indexes.push(...id.indexes.map((index) => (index.table === id.name ? index : { ...index, table: id.name })));
+  }
+  // Statements that never met a CREATE TABLE keep the order-tolerant merge (the table may be declared elsewhere).
+  for (const p of pending.values()) { out.alters.push(...p.alters); out.indexes.push(...p.indexes) }
+  for (const name of live.keys()) dropped.delete(name);
+  return { ...out, dropped: [...dropped].sort(cmp) };
 }
 
 interface Builder { table: DatabaseTable; columns: Map<string, DatabaseColumn> }
@@ -906,27 +1018,30 @@ export function analyzeDatabase(input: AnalyzeDatabaseInput): DatabaseSchema {
   const lineMaps = new Map(files.map((f) => [f.path, lines(f.text)]));
   const drivers = files.flatMap((f) => scanDrivers(f, lineMaps.get(f.path) as Lines)).sort((a, b) => cmp(a.module, b.module) || compareRefs(a.source, b.source));
   const driverFiles = new Set(drivers.map((d) => d.source.path));
-  const defs: ParsedTable[] = [], alters: ParsedAlter[] = [], indexes: ParsedIndex[] = [], pragmas: Array<{ enabled: boolean; source: SourceRef }> = [], queries: DatabaseQuery[] = [];
+  const sqlDefs: ParsedTable[] = [], declarative: ParsedTable[] = [], sqlAlters: ParsedAlter[] = [], sqlIndexes: ParsedIndex[] = [], ddl: ParsedDdl[] = [], pragmas: Array<{ enabled: boolean; source: SourceRef }> = [], queries: DatabaseQuery[] = [];
   for (const file of files) {
     const ls = lineMaps.get(file.path) as Lines;
-    if (/\.prisma$/i.test(file.path)) { defs.push(...extractPrisma(file, ls)); continue }
+    if (/\.prisma$/i.test(file.path)) { declarative.push(...extractPrisma(file, ls)); continue }
     const isSql = /\.sql$/i.test(file.path), isJs = JS_FILE.test(file.path), isRs = /\.rs$/i.test(file.path);
     if (!isSql && !isJs && !isRs) continue;
     const embedded = isSql ? [{ text: file.text, start: 0, end: file.text.length }] : isJs ? extractJsSql(file.text) : extractRustSql(file.text);
     const dialect = dialectFor(file, driverFiles.size > 0);
     for (const part of embedded) for (const statement of splitSqlStatements(part.text, part.start)) {
       const parsed = parseSqlStatement(statement.text, refAt(ls, file.path, statement.start), dialect, isSql || isJs, !isSql);
-      defs.push(...parsed.tables); alters.push(...parsed.alters); indexes.push(...parsed.indexes); pragmas.push(...parsed.pragmas); queries.push(...parsed.queries);
+      sqlDefs.push(...parsed.tables); sqlAlters.push(...parsed.alters); sqlIndexes.push(...parsed.indexes); ddl.push(...parsed.ddl); pragmas.push(...parsed.pragmas); queries.push(...parsed.queries);
     }
   }
-  defs.push(...extractDrizzle(files, input.program));
-  const tables = mergeParts(defs, alters, indexes);
+  declarative.push(...extractDrizzle(files, input.program));
+  // Prisma and Drizzle declare the current schema, so SQL drops and renames only replay over SQL DDL.
+  const replayed = applyDdl(sqlDefs, sqlAlters, sqlIndexes, ddl);
+  const tables = mergeParts([...replayed.defs, ...declarative], replayed.alters, replayed.indexes);
+  const dropped = replayed.dropped.filter((name) => !tables.some((table) => table.name === name));
   const byName = new Map(tables.map((t) => [t.name, t]));
   for (const t of tables) for (const fk of t.foreignKeys) if (fk.targetColumns.length === 0 && byName.get(fk.targetTable)?.primaryKey.length === 1) fk.targetColumns = [(byName.get(fk.targetTable) as DatabaseTable).primaryKey[0] as string];
   queries.sort((a, b) => compareRefs(a.source, b.source) || cmp(a.sql, b.sql));
   attachQueries(tables, queries);
   const pragmaSources = pragmas.sort((a, b) => compareRefs(a.source, b.source)).map((p) => ({ enabled: p.enabled, source: p.source }));
-  return { tables, queries, foreignKeysPragma: { enabled: pragmaSources.some((p) => p.enabled), seen: pragmaSources.length > 0, sources: pragmaSources }, sqliteDrivers: drivers };
+  return { tables, queries, foreignKeysPragma: { enabled: pragmaSources.some((p) => p.enabled), seen: pragmaSources.length > 0, sources: pragmaSources }, sqliteDrivers: drivers, ...(dropped.length ? { droppedTables: dropped } : {}) };
 }
 
 function fieldFor(c: DatabaseColumn): Field {

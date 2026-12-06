@@ -1,5 +1,5 @@
 import { ModuleResolver, Program, matchSinks, registerMemberSinks, registerSinks, summarizeModule, type ModuleSummary } from "@everdoc/engine";
-import type { RefEntity } from "@everdoc/ir";
+import { makeEntityId, type RefEntity } from "@everdoc/ir";
 import { compileSinkPattern, createMemoryFactStore, resolveConfig, type EntityLink, type Extractor } from "@everdoc/sdk";
 import { describe, expect, it } from "vitest";
 import { cliExtractor, envExtractor, eventsExtractor, httpExtractor, ipcExtractor, mcpExtractor, rpcExtractor, schemasExtractor } from "../src/index.js";
@@ -151,6 +151,52 @@ describe("Effect packs", () => {
     expect(entities.get("http-route:GET:/health")).toBeDefined();
   });
 
+  it("pairs long HttpApiBuilder .handle chains and applies HttpApiGroup prefixes to the endpoints added before them", async () => {
+    const many = Array.from({ length: 24 }, (_, i) => `ep${String(i).padStart(2, "0")}`);
+    const { entities, linkCount } = await run(
+      {
+        "contracts/voice.ts": `
+          import { HttpApi, HttpApiEndpoint, HttpApiGroup } from "@effect/platform";
+          const speak = HttpApiEndpoint.post("speak", "/speak");
+          export class VoiceGroup extends HttpApiGroup.make("voice")
+            .add(HttpApiEndpoint.get("models", "/models"))
+            .add(speak)
+            .prefix("/api/voice")
+            .add(HttpApiEndpoint.get("status", "/status"))
+            .prefix("/v1") {}
+          export class BulkGroup extends HttpApiGroup.make("bulk")
+            ${many.map((name) => `.add(HttpApiEndpoint.get("${name}", "/bulk/${name}"))`).join("\n            ")} {}
+          export class Api extends HttpApi.make("api").add(VoiceGroup).add(BulkGroup) {}
+        `,
+        "server/voice.ts": `
+          import { HttpApiBuilder } from "@effect/platform";
+          import { Effect } from "effect";
+          import { Api } from "../contracts/voice.ts";
+          export const VoiceLive = HttpApiBuilder.group(Api, "voice", (handlers) =>
+            handlers
+              .handle("models", () => Effect.succeed([]))
+              .handle("speak", ({ payload }) => Effect.succeed(payload))
+              .handle("status", () => Effect.succeed("ok")));
+          export const BulkLive = HttpApiBuilder.group(Api, "bulk", (handlers) =>
+            handlers
+              ${many.map((name) => `.handle("${name}", () => Effect.void)`).join("\n              ")});
+        `,
+        "web/client.ts": `
+          export const models = () => fetch("/v1/api/voice/models");
+        `,
+      },
+      [schemasExtractor, httpExtractor],
+    );
+    const id = (method: string, path: string) => makeEntityId("http-route", method, path);
+    expect(entities.get(id("GET", "/v1/api/voice/models"))).toMatchObject({ attributes: { endpoint: "models" } });
+    expect(entities.get(id("GET", "/models"))).toBeUndefined();
+    expect(linkCount(id("GET", "/v1/api/voice/models"), "handle")).toBe(1);
+    expect(linkCount(id("GET", "/v1/api/voice/models"), "call")).toBe(1);
+    expect(linkCount(id("POST", "/v1/api/voice/speak"), "handle")).toBe(1);
+    expect(linkCount(id("GET", "/v1/status"), "handle")).toBe(1);
+    for (const name of many) expect([name, linkCount(id("GET", `/bulk/${name}`), "handle")]).toEqual([name, 1]);
+  });
+
   it("extracts Effect AI tools with spread options, PubSub events, and processes", async () => {
     const { entities, linkCount } = await run(
       {
@@ -201,6 +247,59 @@ describe("Effect packs", () => {
     expect(linkCount("ipc-channel:preview%3Ainput", "call")).toBe(1);
     expect(linkCount("ipc-channel:preview%3Apick", "handle")).toBe(1);
     expect(linkCount("ipc-channel:preview%3Apick", "call")).toBe(1);
+  });
+});
+
+describe("Electron per-WebContents IPC receivers", () => {
+  it("pairs <receiver>.ipc handlers on bound, parameter, and imported WebContents receivers", async () => {
+    const { entities, linkCount } = await run(
+      {
+        "main.ts": `
+          import { BrowserWindow, type WebContents } from "electron";
+          export function wire(win: BrowserWindow) {
+            const wc = win.webContents;
+            wc.ipc.on("panel:event", (_e, payload) => payload);
+          }
+          export function register(target: WebContents) {
+            target.ipc.handle("panel:pick", () => ({ ok: true }));
+            target.ipc.handleOnce("panel:first", () => 1);
+          }
+          const view = new BrowserWindow({});
+          view.webContents.ipc.once("panel:ready", () => undefined);
+        `,
+        "preload.ts": `
+          import { ipcRenderer } from "electron";
+          export const event = (p: unknown) => ipcRenderer.send("panel:event", p);
+          export const pick = () => ipcRenderer.invoke("panel:pick");
+          export const first = () => ipcRenderer.invoke("panel:first");
+          export const ready = () => ipcRenderer.send("panel:ready");
+        `,
+      },
+      [ipcExtractor],
+    );
+    for (const channel of ["panel:event", "panel:ready"]) {
+      expect(entities.get(makeEntityId("ipc-channel", channel))?.attributes).toMatchObject({ listenMain: true, send: true });
+      expect(linkCount(makeEntityId("ipc-channel", channel), "handle")).toBe(1);
+    }
+    for (const channel of ["panel:pick", "panel:first"]) {
+      expect(entities.get(makeEntityId("ipc-channel", channel))?.attributes).toMatchObject({ handle: true, invoke: true });
+      expect(linkCount(makeEntityId("ipc-channel", channel), "handle")).toBe(1);
+    }
+  });
+
+  it("ignores .ipc receivers in modules that do not import electron", async () => {
+    const { entities } = await run(
+      {
+        "bus.ts": `
+          export function attach(node: { ipc: { on(name: string, fn: () => void): void; handle(name: string, fn: () => void): void } }) {
+            node.ipc.on("cluster:join", () => undefined);
+            node.ipc.handle("cluster:status", () => undefined);
+          }
+        `,
+      },
+      [ipcExtractor],
+    );
+    expect([...entities.keys()].filter((id) => id.startsWith("ipc-channel:"))).toEqual([]);
   });
 });
 

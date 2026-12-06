@@ -1429,11 +1429,18 @@ export function renderStateMachineMermaid(machine: ImplicitStateMachine): string
 
 const JS_TS_SOURCE = /\.[cm]?[jt]sx?$/;
 
-/** Built-in extractor running deterministic implicit state-machine checks on analyzed JS/TS files. */
+/**
+ * Checks forwarded into snapshot findings. Non-exhaustive switches and unreachable states stay available
+ * through {@link auditStateMachines}, but without a type checker and whole-program dataflow they misfire on
+ * real repositories (and `tsc`/`rustc` already check exhaustiveness), so only proven invalid targets are reported.
+ */
+const REPORTED_CHECKS: ReadonlySet<string> = new Set(["state-machine/invalid-transition-target"]);
+
+/** Built-in extractor reporting proven implicit state-machine defects in analyzed JS/TS files. */
 export const stateMachinesExtractor = defineExtractor({
   name: "state-machines",
   version: "1",
-  description: "Implicit state-machine transitions and deterministic state checks for JS/TS",
+  description: "Implicit state-machine transitions and proven invalid-transition checks for JS/TS",
   async link(ctx) {
     if (!ctx.addFinding) return;
     const sources: StateMachineSourceFile[] = [];
@@ -1450,6 +1457,7 @@ export const stateMachinesExtractor = defineExtractor({
     if (sources.length === 0) return;
     const machines = extractImplicitStateMachines(sources);
     for (const finding of auditStateMachines(machines)) {
+      if (!REPORTED_CHECKS.has(finding.check)) continue;
       const workspace = finding.workspace ?? ctx.workspaceOf(finding.location.path);
       ctx.addFinding({ ...finding, ...(workspace ? { workspace } : {}) });
     }

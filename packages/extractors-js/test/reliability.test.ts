@@ -293,6 +293,44 @@ export function Component() { useEffect(() => { window.addEventListener("input",
     expect(findings[0]).toMatchObject({ basis: "proven", severity: "risk", location: { path: "a.tsx", line: 3 } });
   });
 
+  it("does not flag listeners registered by nested helpers when the effect itself returns a cleanup", () => {
+    const program = makeProgram({
+      "a.tsx": `import { useEffect } from "react";
+export function Preview({ url }: { url: string }) {
+  useEffect(() => {
+    const controller = new AbortController();
+    const worker = new Worker(new URL("./render.worker.ts", import.meta.url), { type: "module" });
+    function start() {
+      worker.addEventListener("message", (event) => console.log(event.data));
+      worker.addEventListener("error", () => controller.abort());
+    }
+    start();
+    return () => { controller.abort(); worker.terminate(); };
+  }, [url]);
+  return null;
+}
+`,
+    });
+    expect(checks(audit(program))).not.toContain("react/uncleaned-effect-listener");
+  });
+
+  it("still flags nested-helper listeners when the effect returns no cleanup", () => {
+    const program = makeProgram({
+      "a.tsx": `import { useEffect } from "react";
+export function Preview({ url }: { url: string }) {
+  useEffect(() => {
+    const worker = new Worker(url);
+    function start() { worker.addEventListener("message", (event) => console.log(event.data)); }
+    start();
+  }, [url]);
+  return null;
+}
+`,
+    });
+    const findings = audit(program).filter((finding) => finding.check === "react/uncleaned-effect-listener");
+    expect(findings.map((finding) => finding.location.line)).toEqual([5]);
+  });
+
   it("does not flag effects returning a cleanup function", () => {
     const program = makeProgram({
       "a.tsx": `import { useEffect } from "react";
