@@ -476,6 +476,8 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
     const ws = link.workspace ?? workspaceIdOf(link.source.path);
     if (ws) out.workspace = ws;
     if (link.role === "spawn" && entity.kind === "external-process") out.target = entity.command;
+    if (entity.kind === "rpc" && entity.transport) out.transport = entity.transport;
+    if (entity.kind === "http-route" && typeof entity.attributes?.["framework"] === "string") out.framework = entity.attributes["framework"];
     if (link.handler) out.handler = link.handler;
     if (link.calls) out.calls = link.calls.map((call) => ({ ...call, source: cleanRef(call.source), ...(call.target ? { target: cleanRef(call.target) } : {}) }));
     return out;

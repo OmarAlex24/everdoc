@@ -84,6 +84,8 @@ export interface CallRec {
   col: number;
   f: number;
   nw?: 1;
+  /** Discarded result: the call is the bare expression of an expression statement. */
+  d?: 1;
 }
 
 export type RefCtx = "computed-key" | "computed-member" | "argument" | "property" | "element" | "other";
@@ -154,7 +156,7 @@ export interface ModuleSummary {
   pk?: string[];
 }
 
-export const SUMMARY_VERSION = 8;
+export const SUMMARY_VERSION = 9;
 
 /** True when a cached summary was produced with the same workspace classification of its imports. */
 export function summaryValidFor(summary: ModuleSummary, packages: ReadonlySet<string>): boolean {

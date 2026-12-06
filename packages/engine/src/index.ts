@@ -17,6 +17,7 @@ export * from "./classify.js";
 export * from "./families.js";
 export * from "./graph.js";
 export * from "./flows.js";
+export * from "./reachability.js";
 export * from "./docs.js";
 export * from "./history.js";
 export * from "./insights.js";

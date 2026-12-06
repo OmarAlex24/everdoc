@@ -168,6 +168,8 @@ export interface CallSite {
   args: StaticValue[];
   /** Function index of the enclosing function, if any. */
   fn?: number;
+  /** True when the call result is discarded (the call is a bare expression statement). */
+  discarded?: true;
 }
 
 export type ReferenceContext = "computed-key" | "computed-member" | "argument" | "property" | "element" | "other";
@@ -231,6 +233,32 @@ export interface FunctionInfo {
   parent?: number;
   source: SourceRef;
   params: string[];
+}
+
+
+/** Finds the implementation function inside a static handler-like value, following nested calls, wrappers, and alternatives. */
+export function findFunctionValue(program: ProgramView, value: StaticValue | undefined, depth = 0): { module: string; fn: number } | undefined {
+  if (!value || depth > 4) return undefined;
+  const resolved = program.deref(value);
+  switch (resolved.kind) {
+    case "function":
+      return { module: resolved.module, fn: resolved.fn };
+    case "call": {
+      for (const arg of [...resolved.args].reverse()) {
+        const found = findFunctionValue(program, arg, depth + 1);
+        if (found) return found;
+      }
+      return resolved.callee.kind === "call" ? findFunctionValue(program, resolved.callee, depth + 1) : undefined;
+    }
+    case "alt":
+      for (const option of resolved.options) {
+        const found = findFunctionValue(program, option, depth + 1);
+        if (found) return found;
+      }
+      return undefined;
+    default:
+      return undefined;
+  }
 }
 
 /**

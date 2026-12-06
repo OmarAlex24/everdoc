@@ -93,7 +93,6 @@ const NOISE_GLOBALS = new Set([
   "queueMicrotask",
   "setTimeout",
   "clearTimeout",
-  "setInterval",
   "clearInterval",
 ]);
 
@@ -182,6 +181,7 @@ class Summarizer {
   private readonly fnStack: number[] = [];
   private readonly fnIndex = new Map<Node, number>();
   private readonly fnNames = new Map<Node, string>();
+  private readonly discardedCalls = new Set<Node>();
   private readonly decls = new Map<string, DeclRec>();
   private readonly exportsMap = new Map<string, string>();
   private budget = 0;
@@ -493,7 +493,7 @@ class Summarizer {
         this.prescan(body.body ?? body.statements ?? [], scope);
         for (const statement of body.body ?? body.statements ?? []) this.walk(statement, body, "body");
       } else if (body) {
-        if (rec.n !== undefined && rec.p === -1) rec.r = [this.sym(body, RETURN_BUDGET)];
+        rec.r = [this.sym(body, RETURN_BUDGET)];
         this.walk(body, node, "body");
       }
     } finally {
@@ -585,10 +585,15 @@ class Summarizer {
         return;
       case "ReturnStatement": {
         const fn = this.currentFn;
-        if (fn >= 0 && node.argument && (this.out.fns[fn] as FnRec).n !== undefined && (this.out.fns[fn] as FnRec).p === -1) {
+        if (fn >= 0 && node.argument) {
           const rec = this.out.fns[fn] as FnRec;
           if ((rec.r?.length ?? 0) < 6) (rec.r ??= []).push(this.sym(node.argument, RETURN_BUDGET));
         }
+        break;
+      }
+      case "ExpressionStatement": {
+        const discarded = bareCall(node.expression);
+        if (discarded) this.discardedCalls.add(discarded);
         break;
       }
       case "VariableDeclarator": {
@@ -679,6 +684,7 @@ class Summarizer {
     });
     const rec: CallRec = { c: callee2, a: args, l, col, f: this.currentFn };
     if (node.type === "NewExpression") rec.nw = 1;
+    if (this.discardedCalls.has(node)) rec.d = 1;
     this.out.calls.push(rec);
     // Dynamic `import("x")` and `require("x")` inside functions still count as dependencies.
   }
@@ -1168,6 +1174,12 @@ function unwrap(node: Node): Node {
     current = current.expression;
   }
   return current;
+}
+
+/** The call node when an expression is exactly a (possibly wrapped) call, otherwise undefined. */
+function bareCall(node: Node): Node | undefined {
+  const target = unwrap(node);
+  return target?.type === "CallExpression" || target?.type === "NewExpression" ? target : undefined;
 }
 
 function requireOf(init: Node): string | undefined {

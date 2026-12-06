@@ -517,6 +517,7 @@ export class Program implements ProgramView {
       args: rec.a.map((arg) => this.evalSym(module, arg)),
     };
     if (rec.f >= 0) site.fn = rec.f;
+    if (rec.d === 1) site.discarded = true;
     return site;
   }
 
