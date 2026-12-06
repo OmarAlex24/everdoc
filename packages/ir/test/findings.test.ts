@@ -224,4 +224,22 @@ describe("snapshot validation of findings", () => {
     const unknown = validateSnapshot(snapshot, { verifyHash: false });
     expect(unknown.ok ? [] : unknown.errors.map((error) => `${error.code} ${error.path}`)).toContain("unknown-key $.findings[0].extra");
   });
+
+  it("deduplicates candidates with identical finding IDs in applyFindingGates", () => {
+    const dup: FindingCandidate = {
+      id: "db/query-unknown-table/same",
+      check: "db/query-unknown-table",
+      tier: "defect",
+      basis: "proven",
+      severity: "error",
+      title: "Query references unknown table",
+      why: "Table is missing from migrations.",
+      fix: "Add a migration or fix the table name.",
+      location: { path: "apps/server/src/db.ts", line: 12 },
+      evidence: [],
+    };
+    const gated = applyFindingGates([dup, { ...dup }], {});
+    expect(gated).toHaveLength(1);
+    expect(gated[0]?.id).toBe(dup.id);
+  });
 });

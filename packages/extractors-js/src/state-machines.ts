@@ -127,6 +127,7 @@ interface TransitionObs {
   typeHints: string[];
   write?: "assignment" | "return" | "setter" | "table";
   table?: boolean;
+  tableId?: string;
 }
 
 interface SwitchObs {
@@ -843,14 +844,34 @@ function transitionTargets(value: Node): Array<{ literal: StateLiteral; event?: 
   return literal ? [{ literal, node: expr }] : [];
 }
 
+function isPrimitiveValueMapAnnotation(annotation: Node): boolean {
+  const type = annotationType(annotation);
+  if (!type || type.type !== "TSTypeReference") return false;
+  const typeName = expressionText(type.typeName);
+  if (typeName !== "Record" && typeName !== "Map" && typeName !== "ReadonlyMap") return false;
+  const params = type.typeArguments?.params ?? type.typeParameters?.params ?? [];
+  const valueType = params[1];
+  if (!valueType) return false;
+  return (
+    valueType.type === "TSStringKeyword" ||
+    valueType.type === "TSNumberKeyword" ||
+    valueType.type === "TSBooleanKeyword" ||
+    (valueType.type === "TSArrayType" &&
+      (valueType.elementType?.type === "TSStringKeyword" || valueType.elementType?.type === "TSNumberKeyword" || valueType.elementType?.type === "TSBooleanKeyword"))
+  );
+}
+
 function analyzeTransitionTable(declarator: Node, context: ScanContext): void {
   if (declarator?.id?.type !== "Identifier" || !declarator.init) return;
+  if (isPrimitiveValueMapAnnotation(declarator.id.typeAnnotation)) return;
   const name = declarator.id.name as string;
   const annotationHints = typeHintsFromAnnotation(declarator.id.typeAnnotation);
   const initHints = typeReferenceNames(declarator.init.typeArguments ?? declarator.init.typeParameters);
   const typeHints = uniqueSorted([...context.typeHints, ...annotationHints, ...initHints]);
   const tableish = /transition|state|next/i.test(name) || annotationHints.length > 0 || initHints.length > 0;
   if (!tableish) return;
+  const tableSource = ref(context.file, declarator);
+  const tableId = `${tableSource.path}:${tableSource.line ?? 0}:${name}`;
   const entries = [...tableEntriesFromObject(declarator.init), ...tableEntriesFromMap(declarator.init)];
   for (const entry of entries) {
     for (const target of transitionTargets(entry.value)) {
@@ -861,6 +882,7 @@ function analyzeTransitionTable(declarator: Node, context: ScanContext): void {
         source: ref(context.file, target.node),
         typeHints,
         table: true,
+        tableId,
       });
     }
   }
@@ -1140,9 +1162,29 @@ export function extractImplicitStateMachines(files: StateMachineSourceFiles): Im
   const evidence = new Map<Candidate, TransitionObs[]>();
 
   for (const file of analyzed) {
+    // Pre-validate transition tables per (tableId, candidate): a lookup map whose values are
+    // mostly non-state strings (e.g. i18n keys or UI labels) is not a state transition table.
+    const tableBuckets = new Map<string, Array<{ obs: TransitionObs; chosen: { candidate: Candidate; from: string; to: string } }>>();
+    const nonTableMatched: Array<{ obs: TransitionObs; chosen: { candidate: Candidate; from: string; to: string } }> = [];
     for (const obs of file.transitions) {
       const chosen = chooseTransitionCandidate(obs, candidates);
       if (!chosen) continue;
+      if (obs.tableId) {
+        const key = `${obs.tableId}\0${chosen.candidate.key}`;
+        const bucket = tableBuckets.get(key) ?? [];
+        bucket.push({ obs, chosen });
+        tableBuckets.set(key, bucket);
+      } else {
+        nonTableMatched.push({ obs, chosen });
+      }
+    }
+    const accepted = [...nonTableMatched];
+    for (const bucket of tableBuckets.values()) {
+      const candidate = bucket[0]!.chosen.candidate;
+      const validCount = bucket.filter((entry) => candidate.stateSet.has(entry.chosen.to)).length;
+      if (validCount >= 2 && validCount * 2 >= bucket.length) accepted.push(...bucket);
+    }
+    for (const { obs, chosen } of accepted) {
       const list = transitions.get(chosen.candidate) ?? [];
       list.push({ from: chosen.from, to: chosen.to, ...(obs.event ? { event: obs.event } : {}), source: obs.source });
       transitions.set(chosen.candidate, list);
@@ -1177,7 +1219,8 @@ export function extractImplicitStateMachines(files: StateMachineSourceFiles): Im
     if (rawTransitions.length < 2) continue;
     if (!lifecycleEvidence(candidate, evidence.get(candidate) ?? [])) continue;
     const sorted = sortTransitions(rawTransitions);
-    if (sorted.length < 2) continue;
+    const validTransitions = sorted.filter((transition) => candidate.stateSet.has(transition.to));
+    if (sorted.length < 2 || validTransitions.length === 0) continue;
     const initialStates = uniqueSorted((initials.get(candidate) ?? []).map((item) => item.value).filter((value) => candidate.stateSet.has(value)));
     const incoming = new Set(sorted.map((transition) => transition.to));
     const stateSources: Record<string, SourceRef | undefined> = {};

@@ -371,4 +371,26 @@ describe("JavaScript/TypeScript implicit state machines", () => {
     });
     expect(machines.map((m) => m.name)).toEqual(["ConnectionState"]);
   });
+
+  it("ignores i18n and label lookup maps instead of reporting invalid transition targets", () => {
+    const machines = extractImplicitStateMachines({
+      "src/permissions.ts": `
+        export type Permission = "fill" | "inject" | "totp" | "update" | "delete";
+        export const PERM_LABELS: Record<Permission, string> = {
+          fill: "perm_fill",
+          inject: "perm_inject",
+          totp: "perm_totp",
+          update: "perm_update",
+          delete: "perm_delete",
+        };
+        export const NEXT_LABELS = {
+          fill: "want_fill",
+          inject: "want_inject",
+          totp: "want_totp",
+        };
+      `,
+    });
+    expect(machines).toEqual([]);
+    expect(auditStateMachines(machines)).toEqual([]);
+  });
 });

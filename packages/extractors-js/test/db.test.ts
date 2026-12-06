@@ -269,4 +269,28 @@ describe("database audit checks", () => {
       expect(finding.location.path).toBe("schema.sql");
     }
   });
+
+  it("ignores English UI prose strings that start with SQL verbs", () => {
+    const model = analyzeDatabase({
+      files: [
+        file("schema.sql", "CREATE TABLE a (id integer PRIMARY KEY); CREATE TABLE b (id integer PRIMARY KEY); CREATE TABLE c (id integer PRIMARY KEY);"),
+        file(
+          "src/copy.ts",
+          `
+            export const COPY = {
+              del: "Delete from a background process",
+              delShort: "Delete from workspace",
+              upd: "Update environment settings in app",
+              sel: "Select a file from the sidebar",
+              selShort: "Select item from list",
+              ins: "Insert into a document",
+              withText: "With this option enabled, tasks run faster.",
+            };
+          `,
+        ),
+      ],
+    });
+    expect(model.queries).toEqual([]);
+    expect(checks(model)).not.toContain("db/query-unknown-table");
+  });
 });
