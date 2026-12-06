@@ -1,6 +1,6 @@
 import type { Id, Severity } from "./core.js";
 import { refEntityKindLabel, type RefEntityKind } from "./entities.js";
-import { APP_ROLES, ROLE_LAYERS, workspaceDependencies, workspaceDependents, type CommitRef } from "./insights.js";
+import { APP_ROLES, ROLE_LAYERS, externalRpcScopes, isExternalRpcScope, layeredWorkspaceEdges, workspaceDependencies, workspaceDependents, type CommitRef } from "./insights.js";
 import type { Snapshot } from "./snapshot.js";
 
 /**
@@ -107,11 +107,9 @@ function boundaryRules(snapshot: Snapshot): EngineeringRule[] {
       appliesTo: [workspace.path === "." ? "**" : `${workspace.path}/**`],
     });
   }
-  // The layer stack as a whole.
-  const view = snapshot.graph.views.find((candidate) => candidate.id === "view:workspaces");
+  // The layer stack as a whole (evaluated on uncollapsed workspace edges, matching `layerViolations`).
   const nodes = new Map(snapshot.graph.nodes.map((node) => [node.id, node]));
-  const edges = new Map(snapshot.graph.edges.map((edge) => [edge.id, edge]));
-  const layered = (view?.edges ?? []).map((id) => edges.get(id)).filter((edge) => edge && ROLE_LAYERS[nodes.get(edge.from)?.role ?? "unknown"] !== undefined && ROLE_LAYERS[nodes.get(edge.to)?.role ?? "unknown"] !== undefined);
+  const layered = layeredWorkspaceEdges(snapshot);
   if (layered.length >= MIN_CONVENTION_SAMPLE) {
     const ok = layered.length - violations.length;
     const label = (id: Id) => nodes.get(id)?.label ?? id;
@@ -136,13 +134,20 @@ function contractRules(snapshot: Snapshot): EngineeringRule[] {
   const rules: EngineeringRule[] = [];
   const byId = new Map(snapshot.workspaces.map((workspace) => [workspace.id, workspace]));
   const orphans = snapshot.insights?.orphans ?? [];
+  const externalScopes = externalRpcScopes(snapshot);
   const entities = new Map(snapshot.entities.map((entity) => [entity.id, entity]));
   for (const kind of CONTRACT_KINDS) {
     const list = snapshot.entities.filter((entity) => entity.kind === kind);
     if (list.length < MIN_CONVENTION_SAMPLE) continue;
     const label = refEntityKindLabel(kind, 2);
-    // Wiring: share of contracts with a handler (main→renderer IPC pushes have none by design).
-    const wired = list.filter((entity) => typeof entity.attributes?.["handlers"] === "number" && !(entity.kind === "ipc-channel" && entity.direction === "main-to-renderer"));
+    // Wiring: share of contracts expected to have a handler in this repository
+    // (main→renderer IPC pushes and external-server RPC client stubs have none by design).
+    const wired = list.filter((entity) => {
+      if (typeof entity.attributes?.["handlers"] !== "number") return false;
+      if (entity.kind === "ipc-channel" && entity.direction === "main-to-renderer") return false;
+      if (isExternalRpcScope(entity, externalScopes) && (entity.attributes["handlers"] as number) === 0 && ((entity.attributes["callers"] as number | undefined) ?? 0) > 0) return false;
+      return true;
+    });
     const handled = wired.filter((entity) => (entity.attributes?.["handlers"] as number) > 0);
     const unhandled = orphans.filter((orphan) => orphan.kind === kind && orphan.reason === "no-handler");
     if (wired.length >= MIN_CONVENTION_SAMPLE && handled.length / wired.length >= DOMINANT_SHARE && kind !== "mcp-tool") {
@@ -161,20 +166,21 @@ function contractRules(snapshot: Snapshot): EngineeringRule[] {
         }),
       });
     }
-    // Callers: only for kinds called from inside the repository.
+    // Callers: only for internal contracts expected to be called from inside the repository.
     if (kind === "rpc" || kind === "ipc-channel") {
-      const called = handled.filter((entity) => (entity.attributes?.["callers"] as number) > 0);
+      const internalHandled = handled.filter((entity) => !isExternalRpcScope(entity, externalScopes));
+      const called = internalHandled.filter((entity) => (entity.attributes?.["callers"] as number) > 0);
       const uncalled = orphans.filter((orphan) => orphan.kind === kind && orphan.reason === "no-callers");
-      if (handled.length >= MIN_CONVENTION_SAMPLE && called.length / handled.length >= DOMINANT_SHARE && uncalled.length > 0) {
+      if (internalHandled.length >= MIN_CONVENTION_SAMPLE && called.length / internalHandled.length >= DOMINANT_SHARE && uncalled.length > 0) {
         rules.push({
           id: `contract/${key(kind)}-called`,
           category: "contract",
           severity: "info",
           title: `Remove or wire ${label} nothing calls`,
-          statement: `${formatPercent(called.length / handled.length)} of handled ${label} (${called.length}/${handled.length}) have a caller in the repository; ${plural(uncalled.length, `${refEntityKindLabel(kind)} has`, `${label} have`)} a handler but no caller — confirm an external client uses them or delete them.`,
+          statement: `${formatPercent(called.length / internalHandled.length)} of handled ${label} (${called.length}/${internalHandled.length}) have a caller in the repository; ${plural(uncalled.length, `${refEntityKindLabel(kind)} has`, `${label} have`)} a handler but no caller — confirm an external client uses them or delete them.`,
           rationale: "Contracts with handlers and no callers are dead code unless an external client calls them.",
-          confidence: round(called.length / handled.length),
-          evidenceCount: handled.length,
+          confidence: round(called.length / internalHandled.length),
+          evidenceCount: internalHandled.length,
           evidence: uncalled.slice(0, MAX_EVIDENCE).map((orphan) => {
             const entity = entities.get(orphan.entity);
             return { text: `${entity?.name ?? orphan.entity} has ${plural(orphan.handlers, "handler")} and no caller`, entity: orphan.entity, ...(entity ? { path: entity.source.path, ...(entity.source.line ? { line: entity.source.line } : {}) } : {}) };

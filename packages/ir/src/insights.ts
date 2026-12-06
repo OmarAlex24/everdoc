@@ -1,7 +1,7 @@
 import type { Id, Role, Runtime } from "./core.js";
 import type { LayerViolation } from "./diff.js";
 import type { RefEntity, RefEntityKind } from "./entities.js";
-import { isKeyFlow, rankFlows, type Flow, type Workspace } from "./graph.js";
+import { isKeyFlow, rankFlows, type Flow, type GraphEdge, type Workspace } from "./graph.js";
 import { makeEntityId } from "./ids.js";
 import type { TypeShape } from "./shape.js";
 import type { Snapshot } from "./snapshot.js";
@@ -147,19 +147,42 @@ export const APP_ROLES: ReadonlySet<Role> = new Set(["app", "server", "client", 
 
 const WORKSPACES_VIEW = makeEntityId("view", "workspaces");
 
-/** Workspaces-view edges that point up the layer stack. */
-export function layerViolations(snapshot: Snapshot): LayerEdgeViolation[] {
-  const view = snapshot.graph.views.find((candidate) => candidate.id === WORKSPACES_VIEW);
-  if (!view) return [];
+/**
+ * Workspace-to-workspace import edges whose endpoints both have a layered role. Uses uncollapsed
+ * workspace edges (`edge.kind === "imports"` between two `workspace` nodes) so family collapsing
+ * (which folds a family's `contracts`/`core` members into an `adapter` node) never invents false
+ * upward edges. Falls back to `view:workspaces` edges for synthetic snapshots without direct
+ * workspace edges.
+ */
+export function layeredWorkspaceEdges(snapshot: Snapshot): Array<{ edge: GraphEdge; fromRole: Role; toRole: Role }> {
   const nodes = new Map(snapshot.graph.nodes.map((node) => [node.id, node]));
-  const edges = new Map(snapshot.graph.edges.map((edge) => [edge.id, edge]));
-  const out: LayerEdgeViolation[] = [];
-  for (const id of view.edges) {
-    const edge = edges.get(id);
-    if (!edge) continue;
+  const workspaceEdges = snapshot.graph.edges.filter(
+    (edge) => edge.kind === "imports" && nodes.get(edge.from)?.kind === "workspace" && nodes.get(edge.to)?.kind === "workspace",
+  );
+  let candidates: GraphEdge[];
+  if (workspaceEdges.length > 0) {
+    candidates = workspaceEdges;
+  } else {
+    const view = snapshot.graph.views.find((candidate) => candidate.id === WORKSPACES_VIEW);
+    if (!view) return [];
+    const byId = new Map(snapshot.graph.edges.map((edge) => [edge.id, edge]));
+    candidates = view.edges.map((id) => byId.get(id)).filter((edge): edge is GraphEdge => edge !== undefined);
+  }
+  const out: Array<{ edge: GraphEdge; fromRole: Role; toRole: Role }> = [];
+  for (const edge of candidates) {
     const fromRole = nodes.get(edge.from)?.role;
     const toRole = nodes.get(edge.to)?.role;
     if (!fromRole || !toRole) continue;
+    if (ROLE_LAYERS[fromRole] === undefined || ROLE_LAYERS[toRole] === undefined) continue;
+    out.push({ edge, fromRole, toRole });
+  }
+  return out.sort((a, b) => cmp(a.edge.id, b.edge.id));
+}
+
+/** Workspace import edges that point up the layer stack. */
+export function layerViolations(snapshot: Snapshot): LayerEdgeViolation[] {
+  const out: LayerEdgeViolation[] = [];
+  for (const { edge, fromRole, toRole } of layeredWorkspaceEdges(snapshot)) {
     const fromLayer = ROLE_LAYERS[fromRole];
     const toLayer = ROLE_LAYERS[toRole];
     if (fromLayer === undefined || toLayer === undefined || fromLayer <= toLayer) continue;
@@ -177,15 +200,52 @@ const numberAttr = (entity: RefEntity, key: string): number | undefined => {
   return typeof value === "number" ? value : undefined;
 };
 
+function rpcScopeKey(entity: RefEntity): string {
+  const enumName = entity.attributes?.["enum"];
+  if (typeof enumName === "string" && enumName.length > 0) return `enum:${entity.workspace ?? entity.source.path}:${enumName}`;
+  const transport = entity.kind === "rpc" ? (entity.transport ?? "") : "";
+  return `ws:${entity.workspace ?? entity.source.path}:${transport}`;
+}
+
+/**
+ * RPC protocol scopes (by workspace+transport, or workspace+enum for Rust serde protocols) that
+ * behave as one-sided external boundaries: at least two RPCs, none of which has both a handler and
+ * a caller inside the repository. Active one-sided methods in such a scope talk to or are called by
+ * an external process/service rather than another workspace in this repo.
+ */
+export function externalRpcScopes(snapshot: Snapshot): Set<string> {
+  const stats = new Map<string, { total: number; paired: number }>();
+  for (const entity of snapshot.entities) {
+    if (entity.kind !== "rpc") continue;
+    const handlers = numberAttr(entity, "handlers");
+    const callers = numberAttr(entity, "callers");
+    if (handlers === undefined || callers === undefined) continue;
+    const scope = rpcScopeKey(entity);
+    const entry = stats.get(scope) ?? { total: 0, paired: 0 };
+    entry.total++;
+    if (handlers > 0 && callers > 0) entry.paired++;
+    stats.set(scope, entry);
+  }
+  const external = new Set<string>();
+  for (const [scope, entry] of stats) if (entry.total >= 2 && entry.paired === 0) external.add(scope);
+  return external;
+}
+
+/** True when `entity` is an RPC belonging to an external-boundary scope (see {@link externalRpcScopes}). */
+export function isExternalRpcScope(entity: RefEntity, externalScopes: ReadonlySet<string>): boolean {
+  return entity.kind === "rpc" && externalScopes.has(rpcScopeKey(entity));
+}
+
 /**
  * Contracts that are not wired end to end, from the handler/caller counts the engine pairs:
- * - `rpc`, `ipc-channel`: no handler, or a handler but no caller in the repository;
+ * - `rpc`: no handler, or a handler with no caller for internal protocols; one-sided external
+ *   protocol scopes (no method in the scope has both a handler and a caller in-repo) skip active
+ *   client-only and server-only methods while still flagging dead (`handlers === 0 && callers === 0`) ones;
+ * - `ipc-channel`: no handler, or a handler with no caller (main→renderer pushes skipped by design);
  * - `http-route`, `mcp-tool`: no handler (their callers are usually external clients).
- *
- * IPC channels pushed from main to the renderer (`webContents.send` → `ipcRenderer.on`) have no
- * main-process handler by design and are skipped, as are entities the extractors could not pair.
  */
 export function findOrphanContracts(snapshot: Snapshot): OrphanContract[] {
+  const externalScopes = externalRpcScopes(snapshot);
   const out: OrphanContract[] = [];
   for (const entity of snapshot.entities) {
     if (!(ORPHAN_KINDS as readonly string[]).includes(entity.kind)) continue;
@@ -195,7 +255,11 @@ export function findOrphanContracts(snapshot: Snapshot): OrphanContract[] {
     const definitions = numberAttr(entity, "definitions") ?? 0;
     if (handlers === undefined || callers === undefined) continue;
     let reason: OrphanReason | undefined;
-    if (entity.kind === "rpc" || entity.kind === "ipc-channel") {
+    if (entity.kind === "rpc") {
+      const external = isExternalRpcScope(entity, externalScopes);
+      if (handlers === 0 && (!external || callers === 0)) reason = "no-handler";
+      else if (handlers > 0 && callers === 0 && !external) reason = "no-callers";
+    } else if (entity.kind === "ipc-channel") {
       if (handlers === 0) reason = "no-handler";
       else if (callers === 0) reason = "no-callers";
     } else if (entity.kind === "http-route") {

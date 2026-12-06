@@ -10,7 +10,7 @@ import type { RepoSource } from "./resolve.js";
 export const MAX_FILE_BYTES = 1024 * 1024;
 
 // `target` is Cargo's build output directory.
-const EXCLUDED_DIRS = new Set(["node_modules", "vendor", "dist", "build", "__tests__", "coverage", "out", "target"]);
+const EXCLUDED_DIRS = new Set(["node_modules", "vendor", "dist", "build", "__tests__", "__mocks__", "__fixtures__", "coverage", "out", "target"]);
 const LOCKFILES = new Set([
   "pnpm-lock.yaml",
   "package-lock.json",
@@ -26,7 +26,7 @@ const LOCKFILES = new Set([
   "go.sum",
 ]);
 const GENERATED = /\.(gen|generated)\.[cm]?[jt]sx?$|\.d\.[cm]?ts$|\.min\.js$/;
-const TESTS = /\.(test|spec|e2e|bench|stories)\.[a-z0-9]+$/i;
+const TESTS = /\.(test|spec|e2e|bench|stories|fixture|fixtures|mock|mocks)\.[a-z0-9]+$/i;
 // Rust integration tests and benches (`<crate>/tests/**`, `<crate>/benches/**`), test-only modules
 // (`tests.rs`, `foo_tests.rs`), and Swift test targets (`AppTests/**`).
 const RUST_TESTS = /(^|\/)(tests|benches)\/.*\.rs$|(^|\/)(tests?|[\w-]+_tests?)\.rs$/;

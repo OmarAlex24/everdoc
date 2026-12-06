@@ -130,11 +130,69 @@ describe("orphan contracts", () => {
     // MCP tools defined with a handler (definitions > 0) and HTTP routes with handlers are wired.
     expect(orphans.some((orphan) => orphan.kind === "mcp-tool" || orphan.kind === "http-route")).toBe(false);
   });
+
+  it("treats one-sided external RPC scopes as external boundaries while still flagging dead methods", () => {
+    const base = layered();
+    const extWs = id("@x/ext-protocol");
+    const daemonWs = id("@x/daemon");
+    const extRpc = (method: string, handlers: number, callers: number): RefEntity =>
+      ({ id: makeEntityId("rpc", method), kind: "rpc", name: method, method, transport: "effect-rpc", source: { path: "packages/ext-protocol/src/rpc.ts", line: 1 }, workspace: extWs, attributes: { definitions: 1, handlers, callers } }) as RefEntity;
+    const rustRpc = (method: string, handlers: number, callers: number): RefEntity =>
+      ({ id: makeEntityId("rpc", `Command.${method}`), kind: "rpc", name: `Command.${method}`, method, namespace: "Command", transport: "json", source: { path: "native/daemon/src/main.rs", line: 1 }, workspace: daemonWs, attributes: { definitions: 1, handlers, callers, framework: "serde", language: "rust", enum: "Command" } }) as RefEntity;
+    const snapshot: Snapshot = {
+      ...base,
+      entities: [
+        ...base.entities,
+        // External bidirectional client/callback protocol (0 paired in-repo): active one-sided RPCs are not orphans.
+        extRpc("ext/auth", 0, 1),
+        extRpc("ext/logout", 0, 1),
+        extRpc("ext/read_file", 2, 0),
+        extRpc("ext/write_file", 2, 0),
+        // Cross-language Rust command enum (0 callers in Rust): handled variants are not orphans, dead variant is.
+        rustRpc("configure", 1, 0),
+        rustRpc("shutdown", 1, 0),
+        rustRpc("unused", 0, 0),
+      ].sort((a, b) => (a.id < b.id ? -1 : 1)),
+    };
+    const orphans = findOrphanContracts(snapshot);
+    expect(orphans.map((orphan) => `${orphan.reason} ${orphan.entity}`)).toEqual([
+      "no-callers rpc:thread.export",
+      "no-handler ipc-channel:app%3Aopen",
+      "no-handler rpc:Command.unused",
+      "no-handler rpc:thread.ghost",
+    ]);
+    const rules = synthesizeRules({ ...snapshot, insights: { ...insightsFor(snapshot), orphans } });
+    // External client stubs (ext/auth, ext/logout) do not inflate unhandled RPC counts;
+    // external callbacks and Rust daemon commands do not inflate uncalled RPC counts.
+    expect(rules.find((rule) => rule.id === "contract/rpc-handled")?.statement).toContain("(9/11)");
+    expect(rules.find((rule) => rule.id === "contract/rpc-called")?.statement).toContain("(4/5)");
+  });
 });
 
 describe("layer violations", () => {
   it("reports workspaces-view edges that point up the stack", () => {
     expect(layerViolations(layered())).toEqual([{ edge: makeEdgeId(W.shared, "imports", W.web), from: W.shared, to: W.web, fromRole: "library", toRole: "web" }]);
+  });
+
+  it("evaluates uncollapsed workspace edges so family collapsing does not invent upward edges", () => {
+    const base = layered();
+    const defs = id("@x/storage-definitions");
+    const family = makeEntityId("family", "storage");
+    const validEdge: GraphEdge = { id: makeEdgeId(W.shared, "imports", defs), from: W.shared, to: defs, kind: "imports" };
+    // Collapsed view edge mimics graph.ts folding `storage-definitions` (contracts) into `family:storage` (adapter).
+    const collapsedEdge: GraphEdge = { id: makeEdgeId(W.shared, "imports", family), from: W.shared, to: family, kind: "imports" };
+    const snapshot: Snapshot = {
+      ...base,
+      workspaces: [...base.workspaces, workspace(defs, "packages/storage-definitions", "contracts", ["node"], [])],
+      graph: {
+        nodes: [...base.graph.nodes, { id: defs, kind: "workspace", label: "@x/storage-definitions", workspace: defs, role: "contracts", parent: family }],
+        edges: [...base.graph.edges, validEdge, collapsedEdge],
+        views: base.graph.views.map((view) => ({ ...view, edges: [...view.edges, collapsedEdge.id] })),
+      },
+    };
+    expect(layerViolations(snapshot)).toEqual([{ edge: makeEdgeId(W.shared, "imports", W.web), from: W.shared, to: W.web, fromRole: "library", toRole: "web" }]);
+    const rules = synthesizeRules({ ...snapshot, insights: insightsFor(snapshot) });
+    expect(rules.find((rule) => rule.id === "boundary/layer-stack")?.statement).toContain("5 of 6 layered workspace edges");
   });
 });
 

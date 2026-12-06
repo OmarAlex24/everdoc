@@ -88,8 +88,73 @@ export function parseMarkdown(path: string, text: string): ParsedDoc {
   return { title: title ?? posix.basename(path).replace(/\.(md|mdx)$/i, ""), headings, links, codeSpans };
 }
 
+/**
+ * Standard OS, shell, XDG, Windows, proxy, and runtime environment variables that repositories read
+ * from the host rather than defining as their own configuration contract.
+ */
+const STANDARD_ENV_VARS = new Set([
+  "PATH",
+  "HOME",
+  "USER",
+  "USERNAME",
+  "LOGNAME",
+  "SHELL",
+  "PWD",
+  "OLDPWD",
+  "TERM",
+  "COLORTERM",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TZ",
+  "EDITOR",
+  "VISUAL",
+  "PAGER",
+  "DISPLAY",
+  "WAYLAND_DISPLAY",
+  "SSH_AUTH_SOCK",
+  "SSH_CONNECTION",
+  "SSH_CLIENT",
+  "SSH_TTY",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_STATE_HOME",
+  "XDG_RUNTIME_DIR",
+  "XDG_CONFIG_DIRS",
+  "XDG_DATA_DIRS",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "USERPROFILE",
+  "HOMEPATH",
+  "HOMEDRIVE",
+  "COMSPEC",
+  "SYSTEMROOT",
+  "WINDIR",
+  "PROGRAMFILES",
+  "PATHEXT",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "NO_PROXY",
+  "NO_COLOR",
+  "FORCE_COLOR",
+  "CLICOLOR",
+  "CLICOLOR_FORCE",
+  "CI",
+  "NODE_ENV",
+  "NODE_OPTIONS",
+  "NODE_EXTRA_CA_CERTS",
+]);
+
 /** Keys under which an entity may be mentioned in prose code spans. */
 function mentionKeys(entity: RefEntity): string[] {
+  // External binaries and standard host env vars are not symbols defined by the repository.
+  if (entity.kind === "external-process") return [];
+  if (entity.kind === "env-var" && STANDARD_ENV_VARS.has(entity.name)) return [];
   const keys = new Set<string>([entity.name]);
   switch (entity.kind) {
     case "rpc":
@@ -107,9 +172,9 @@ function mentionKeys(entity: RefEntity): string[] {
       break;
     case "cli-command":
       keys.add(entity.command.join(" "));
-      if (entity.command.length > 1) keys.add(entity.command.slice(1).join(" "));
-      break;
-    case "external-process":
+      // Only add multi-word subcommands (e.g. `service restart`); bare single words like `start`
+      // collide with ordinary prose and method names.
+      if (entity.command.length > 2) keys.add(entity.command.slice(1).join(" "));
       break;
     default:
       break;
@@ -195,7 +260,7 @@ export function analyzeDocs(input: DocsInput): DocPage[] {
           seenMentions.add(key);
           mentions.push({ entity, text: span.text, line: span.line });
         }
-      } else if (input.drift && ENV_LIKE.test(text) && (envPrefixes.get(text.split("_")[0] as string) ?? 0) >= 3) {
+      } else if (input.drift && ENV_LIKE.test(text) && !STANDARD_ENV_VARS.has(text) && (envPrefixes.get(text.split("_")[0] as string) ?? 0) >= 3) {
         drift.push({ kind: "unknown-entity", severity: "info", message: `\`${text}\` looks like an environment variable but none is read in code`, line: span.line });
       }
     }

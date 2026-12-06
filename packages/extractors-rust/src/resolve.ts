@@ -355,18 +355,28 @@ export class RustIndex {
   private arms?: Map<string, HandlerArm[]>;
 
   /**
-   * Match arms that dispatch an enum variant (their body calls something), by `Enum::Variant`.
-   * Arms inside the enum's own `impl` (helpers such as `fn name(&self)`) are left out.
+   * Match arms that dispatch an enum variant, by `Enum::Variant`.
+   * Arms inside the enum's own `impl` (helpers such as `fn name(&self)`) and pure data-mapping
+   * matches where no arm in the enclosing function calls anything are left out; control-flow or
+   * assignment arms (e.g. `Command::Shutdown => break`, `Command::SetFlag(v) => flag = v`) inside
+   * a dispatching function are kept.
    */
   handlerArms(): Map<string, HandlerArm[]> {
     if (this.arms) return this.arms;
     const out = new Map<string, HandlerArm[]>();
     for (const file of [...this.files.values()].sort((a, b) => (a.path < b.path ? -1 : 1))) {
       const fns = this.fnsOf(file.path);
+      const dispatching = new Set<string>();
       for (const arm of file.data.arms) {
         if (arm.c.length === 0) continue;
         const fn = arm.f !== undefined ? fns[arm.f] : undefined;
         if (fn?.impl === arm.e) continue;
+        dispatching.add(`${arm.f ?? ""}\0${arm.e}`);
+      }
+      for (const arm of file.data.arms) {
+        const fn = arm.f !== undefined ? fns[arm.f] : undefined;
+        if (fn?.impl === arm.e) continue;
+        if (arm.c.length === 0 && !dispatching.has(`${arm.f ?? ""}\0${arm.e}`)) continue;
         push(out, `${arm.e}::${arm.v}`, {
           crate: file.crate,
           source: { path: file.path, line: arm.l, ...(fn ? { symbol: fn.name } : {}) },

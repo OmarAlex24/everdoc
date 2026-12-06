@@ -152,6 +152,10 @@ describe("pattern matching", () => {
     expect(defaultExclusion(".repos/x/a.ts")).toBe("dot-directory");
     expect(defaultExclusion("packages/a/node_modules/x.js")).toBe("node_modules/");
     expect(defaultExclusion("src/a.test.ts")).toBe("test");
+    expect(defaultExclusion("src/a.fixture.mjs")).toBe("test");
+    expect(defaultExclusion("src/a.mock.ts")).toBe("test");
+    expect(defaultExclusion("src/__mocks__/client.ts")).toBe("__mocks__/");
+    expect(defaultExclusion("src/__fixtures__/sample.ts")).toBe("__fixtures__/");
     expect(defaultExclusion("src/routeTree.gen.ts")).toBe("generated");
     expect(defaultExclusion("src/types.d.ts")).toBe("generated");
     expect(defaultExclusion("pnpm-lock.yaml")).toBe("lockfile");
@@ -305,6 +309,42 @@ describe("docs", () => {
     expect(a?.drift.map((drift) => drift.kind)).toEqual(["broken-link", "broken-link", "stale-mention"]);
     expect(a?.status).toBe("broken");
     expect(pages.find((page) => page.path === "docs/b.md")?.status).toBe("fresh");
+  });
+
+  it("ignores external binaries, standard host env vars, and single-word CLI subcommands in doc drift", () => {
+    const pages = analyzeDocs({
+      pages: new Map([
+        ["docs/guide.md", "# Guide\nMake sure `make` is on your `PATH`, set `XDG_STATE_HOME` or `ACME_GONE`, call `start`, and run `service restart`."],
+      ]),
+      trackedFiles: new Set(["docs/guide.md", "scripts/build.ts", "src/boot.ts", "src/cli.ts"]),
+      entities: [
+        { id: makeEntityId("external-process", "make"), kind: "external-process", name: "make", command: "make", via: "spawn", source: { path: "scripts/build.ts", line: 1 } },
+        { id: makeEntityId("env-var", "PATH"), kind: "env-var", name: "PATH", source: { path: "src/boot.ts", line: 2 } },
+        { id: makeEntityId("env-var", "XDG_CONFIG_HOME"), kind: "env-var", name: "XDG_CONFIG_HOME", source: { path: "src/boot.ts", line: 3 } },
+        { id: makeEntityId("env-var", "XDG_DATA_HOME"), kind: "env-var", name: "XDG_DATA_HOME", source: { path: "src/boot.ts", line: 4 } },
+        { id: makeEntityId("env-var", "XDG_CACHE_HOME"), kind: "env-var", name: "XDG_CACHE_HOME", source: { path: "src/boot.ts", line: 5 } },
+        { id: makeEntityId("env-var", "ACME_ONE"), kind: "env-var", name: "ACME_ONE", source: { path: "src/boot.ts", line: 6 } },
+        { id: makeEntityId("env-var", "ACME_TWO"), kind: "env-var", name: "ACME_TWO", source: { path: "src/boot.ts", line: 7 } },
+        { id: makeEntityId("env-var", "ACME_THREE"), kind: "env-var", name: "ACME_THREE", source: { path: "src/boot.ts", line: 8 } },
+        { id: makeEntityId("cli-command", "acme", "start"), kind: "cli-command", name: "acme start", command: ["acme", "start"], flags: [], args: [], source: { path: "src/cli.ts", line: 1 } },
+        { id: makeEntityId("cli-command", "acme", "service", "restart"), kind: "cli-command", name: "acme service restart", command: ["acme", "service", "restart"], flags: [], args: [], source: { path: "src/cli.ts", line: 10 } },
+      ],
+      lastModified: new Map([
+        ["docs/guide.md", "2026-01-01T00:00:00Z"],
+        ["scripts/build.ts", "2026-02-01T00:00:00Z"],
+        ["src/boot.ts", "2026-02-01T00:00:00Z"],
+        ["src/cli.ts", "2026-02-01T00:00:00Z"],
+      ]),
+      drift: true,
+    });
+    const guide = pages[0];
+    // Only the multi-word subcommand `service restart` matches; `make`, `PATH`, and `start` do not.
+    expect(guide?.mentions.map((mention) => mention.entity)).toEqual([makeEntityId("cli-command", "acme", "service", "restart")]);
+    // `ACME_GONE` is flagged as unknown-entity, while standard `XDG_STATE_HOME` is not.
+    expect(guide?.drift.map((drift) => [drift.kind, drift.message])).toEqual([
+      ["unknown-entity", "`ACME_GONE` looks like an environment variable but none is read in code"],
+      ["stale-mention", "`service restart` is defined in src/cli.ts, changed 2026-02-01 after this page (2026-01-01)"],
+    ]);
   });
 });
 

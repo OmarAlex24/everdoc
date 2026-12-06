@@ -288,6 +288,43 @@ describe("rust-schemas and rust-rpc", () => {
     expect(linksOf("rpc:Request.shutdown", "call")).toEqual([]);
     expect(entities.has("rpc:Event.Started")).toBe(false);
   });
+
+  it("recognizes control-flow and assignment match arms in a dispatcher while ignoring pure data helpers", async () => {
+    const { linksOf } = await analyze({
+      "Cargo.toml": `[package]\nname = "daemon"\nversion = "0.1.0"\n`,
+      "src/main.rs": `
+use serde::Deserialize;
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+enum Command {
+    Configure { interval: u64 },
+    SetStreaming { enabled: bool },
+    Shutdown,
+}
+fn label(cmd: &Command) -> &'static str {
+    match cmd {
+        Command::Configure { .. } => "configure",
+        Command::SetStreaming { .. } => "setStreaming",
+        Command::Shutdown => "shutdown",
+    }
+}
+fn run(commands: Vec<Command>) {
+    let mut streaming = false;
+    for cmd in commands {
+        match cmd {
+            Command::Configure { interval } => apply(interval),
+            Command::SetStreaming { enabled } => streaming = enabled,
+            Command::Shutdown => break,
+        }
+    }
+}
+fn apply(_interval: u64) {}
+`,
+    });
+    expect(linksOf("rpc:Command.configure", "handle").map((link) => link.source.symbol)).toEqual(["run"]);
+    expect(linksOf("rpc:Command.setStreaming", "handle").map((link) => link.source.symbol)).toEqual(["run"]);
+    expect(linksOf("rpc:Command.shutdown", "handle").map((link) => link.source.symbol)).toEqual(["run"]);
+  });
 });
 
 describe("rust-index", () => {
