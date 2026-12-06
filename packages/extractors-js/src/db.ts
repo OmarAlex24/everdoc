@@ -1,5 +1,6 @@
 import { canonicalStringify, computeShapeHash, makeEntityId, normalizeTypeShape, type Field, type Id, type SchemaEntity, type SourceRef, type TypeShape } from "@everdoc/ir";
 import { defineExtractor, staticString, type ProgramView, type StaticValue } from "@everdoc/sdk";
+import { auditDatabase } from "./db-checks.js";
 
 export type DatabaseDialect = "sql" | "sqlite" | "postgres" | "mysql";
 export type DatabaseOperation = "select" | "insert" | "update" | "delete";
@@ -898,6 +899,26 @@ export const dbExtractor = defineExtractor({
       for (const source of table.definitionSources) ctx.addLink({ entity: id, role: "define", source });
       for (const source of table.readers) ctx.addLink({ entity: id, role: "read", source });
       for (const source of table.writers) ctx.addLink({ entity: id, role: "write", source });
+    }
+    if (ctx.addFinding) {
+      for (const finding of auditDatabase(model)) {
+        const workspace = finding.workspace ?? ctx.workspaceOf(finding.location.path);
+        ctx.addFinding({
+          id: finding.id,
+          check: finding.check,
+          tier: finding.tier,
+          basis: finding.basis,
+          severity: finding.severity,
+          title: finding.title,
+          why: finding.why,
+          fix: finding.fix,
+          ...(finding.docs[0] ? { docs: finding.docs[0] } : {}),
+          location: finding.location,
+          ...(workspace ? { workspace } : {}),
+          ...(finding.entity ? { entity: finding.entity } : {}),
+          evidence: finding.evidence,
+        });
+      }
     }
   },
 });

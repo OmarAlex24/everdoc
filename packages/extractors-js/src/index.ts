@@ -15,9 +15,10 @@ import { reliabilityExtractor } from "./reliability.js";
 import { routesExtractor } from "./routes.js";
 import { rpcExtractor } from "./rpc.js";
 import { schemasExtractor } from "./schemas.js";
+import { stateMachinesExtractor } from "./state-machines.js";
 import { workspacesExtractor } from "./workspaces.js";
 
-export { cliExtractor, dbExtractor, envExtractor, eventsExtractor, httpExtractor, ipcExtractor, mcpExtractor, reliabilityExtractor, routesExtractor, rpcExtractor, schemasExtractor, workspacesExtractor };
+export { cliExtractor, dbExtractor, envExtractor, eventsExtractor, httpExtractor, ipcExtractor, mcpExtractor, reliabilityExtractor, routesExtractor, rpcExtractor, schemasExtractor, stateMachinesExtractor, workspacesExtractor };
 export { schemaIndex, shapeContext, isDiscriminatedUnion } from "./schemas.js";
 export * as db from "./db.js";
 export * as dbChecks from "./db-checks.js";
@@ -51,5 +52,6 @@ export const jsExtractors: readonly Extractor[] = [
   routesExtractor,
   eventsExtractor,
   dbExtractor,
+  stateMachinesExtractor,
   reliabilityExtractor,
 ];

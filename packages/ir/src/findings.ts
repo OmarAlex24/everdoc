@@ -84,6 +84,8 @@ export interface SynthesizeFindingsOptions {
   ignore?: readonly FindingIgnoreRule[];
   /** Extractor facts retained by the engine for checks that are about call sites rather than entities. */
   facts?: readonly FindingFact[];
+  /** Additional finding candidates emitted by extractors during the link phase (filtered through the same hard gates). */
+  extra?: readonly FindingCandidate[];
   /** Config-shaped alternative to `ignore`. */
   findings?: { ignore?: readonly FindingIgnoreRule[] };
 }
@@ -609,7 +611,7 @@ export function synthesizeFindings(snapshot: Snapshot, options: SynthesizeFindin
     });
   }
 
-  const candidates = drafts.map(materialize);
+  const candidates = [...drafts.map(materialize), ...(options.extra ?? [])];
   const gated = applyFindingGates(candidates, { workspaces: snapshot.workspaces, candidateTotals, ignore: options.ignore ?? options.findings?.ignore ?? [] });
   const hotspots = new Map((snapshot.insights?.hotspots.files ?? []).map((spot) => [spot.id, spot]));
   return gated.map((finding) => {

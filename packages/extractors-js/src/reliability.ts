@@ -1,4 +1,4 @@
-import { computeShapeHash, hashValue, type Flow, type Id, type RefEntity, type Runtime, type SourceRef, type TypeShape, type Workspace } from "@everdoc/ir";
+import { computeShapeHash, findingSeverity, hashValue, type FindingCandidate, type Flow, type Id, type RefEntity, type RuleEvidence, type Runtime, type SourceRef, type TypeShape, type Workspace } from "@everdoc/ir";
 import { defineExtractor, findFunctionValue, getEntry, splitCalleeName, unwrapPipe, type CallSite, type EntityLink, type ProgramView, type StaticValue } from "@everdoc/sdk";
 
 /** Effect major lines whose API names are recognized by this pack. */
@@ -182,6 +182,50 @@ export const reliabilityExtractor = defineExtractor({
     { id: "global-web-socket", callee: "WebSocket", fact: "reliability.resource", follow: false },
     { id: "node-create-server", module: ["http", "node:http", "https", "node:https", "net", "node:net"], callee: "**.createServer", fact: "reliability.resource", follow: false, matchByName: false },
   ],
+  async link(ctx) {
+    if (!ctx.program || !ctx.addFinding) return;
+    const manifests: ReliabilityManifest[] = [];
+    for (const workspace of ctx.workspaces) {
+      if (!workspace.manifest.path.endsWith("package.json")) continue;
+      try {
+        const parsed = JSON.parse(await ctx.readFile(workspace.manifest.path)) as ReliabilityManifest;
+        manifests.push({ ...parsed, path: workspace.manifest.path, workspace: workspace.id });
+      } catch {
+        // Ignore unreadable or non-JSON manifests.
+      }
+    }
+    const findings = auditReliability({
+      program: ctx.program,
+      workspaces: ctx.workspaces,
+      manifests,
+      ...(ctx.entities ? { entities: ctx.entities } : {}),
+      ...(ctx.links ? { links: ctx.links } : {}),
+    });
+    for (const item of findings) {
+      const workspace = item.workspace ?? ctx.workspaceOf(item.location.path);
+      const evidence: RuleEvidence[] = item.evidence.map((entry) => ({
+        text: entry.value !== undefined ? `${entry.label}: ${String(entry.value)}` : entry.label,
+        ...(entry.location ? { path: entry.location.path, ...(entry.location.line !== undefined ? { line: entry.location.line } : {}) } : {}),
+      }));
+      const candidate: FindingCandidate = {
+        id: item.id,
+        check: item.check,
+        tier: item.severity,
+        basis: item.basis,
+        severity: findingSeverity(item.severity),
+        title: item.title,
+        why: item.why,
+        fix: item.fix,
+        ...(item.docs ? { docs: item.docs } : {}),
+        location: item.location,
+        ...(workspace ? { workspace } : {}),
+        ...(item.entity ? { entity: item.entity } : {}),
+        evidence,
+        ...(item.peers ? { peers: { comply: item.peers.conforming, total: item.peers.total, samples: [] } } : {}),
+      };
+      ctx.addFinding(candidate);
+    }
+  },
 });
 
 /**

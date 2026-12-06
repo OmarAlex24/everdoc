@@ -347,4 +347,28 @@ describe("JavaScript/TypeScript implicit state machines", () => {
       "
     `);
   });
+
+  it("ignores kind-tagged data unions unless the type name denotes a lifecycle", () => {
+    const machines = extractImplicitStateMachines({
+      "src/ast.ts": `
+        export type ValueNode = { kind: "literal" } | { kind: "object" } | { kind: "array" } | { kind: "ref" };
+        export function normalize(node: ValueNode): ValueNode {
+          switch (node.kind) {
+            case "literal": return { kind: "object" };
+            case "object": return { kind: "array" };
+            default: return node;
+          }
+        }
+        export type ConnectionState = { kind: "idle" } | { kind: "connecting" } | { kind: "ready" };
+        export function step(s: ConnectionState): ConnectionState {
+          switch (s.kind) {
+            case "idle": return { kind: "connecting" };
+            case "connecting": return { kind: "ready" };
+            case "ready": return s;
+          }
+        }
+      `,
+    });
+    expect(machines.map((m) => m.name)).toEqual(["ConnectionState"]);
+  });
 });
