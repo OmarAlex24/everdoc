@@ -1,0 +1,272 @@
+import { ModuleResolver, Program, summarizeModule } from "@everdoc/engine";
+import { createMemoryFactStore, resolveConfig, type EntityLink } from "@everdoc/sdk";
+import type { RefEntity } from "@everdoc/ir";
+import { describe, expect, it } from "vitest";
+import { analyzeDatabase, databaseTableEntityId, dbExtractor, renderErMermaid } from "../src/db.js";
+import { auditDatabase } from "../src/db-checks.js";
+
+const file = (path: string, text: string) => ({ path, text });
+const byTable = (model: ReturnType<typeof analyzeDatabase>, name: string) => model.tables.find((table) => table.name === name);
+const checks = (model: ReturnType<typeof analyzeDatabase>) => auditDatabase(model).map((finding) => finding.check);
+
+function programFor(files: Record<string, string>): Program {
+  const summaries = new Map(Object.entries(files).map(([path, text]) => [path, summarizeModule(path, text, { sinks: [], packages: [] })]));
+  return new Program(summaries, new ModuleResolver(new Set(Object.keys(files)), [], "/acme"));
+}
+
+async function runExtractor(files: Record<string, string>, program?: Program) {
+  const entities = new Map<string, RefEntity>();
+  const links: EntityLink[] = [];
+  await dbExtractor.link?.({
+    config: resolveConfig({ repo: { url: "https://github.com/acme/atlas" } }),
+    facts: createMemoryFactStore([]),
+    workspaces: [],
+    ...(program ? { program } : {}),
+    files: Object.keys(files),
+    workspaceOf: () => undefined,
+    readFile: async (path) => files[path] ?? "",
+    addEntity: (entity) => entities.set(entity.id, entity),
+    addLink: (link) => links.push(link),
+    addNode: () => {},
+    addEdge: () => {},
+    addFlow: () => {},
+    addImport: () => {},
+    report: () => {},
+  });
+  return { entities, links };
+}
+
+describe("database atlas extraction", () => {
+  it("extracts SQL migrations, alters, keys, indexes, and query accesses", () => {
+    const model = analyzeDatabase({ files: [file("migrations/001.sql", `
+      CREATE TABLE orgs (id integer PRIMARY KEY, name text NOT NULL);
+      CREATE TABLE users (
+        id integer PRIMARY KEY,
+        org_id integer NOT NULL REFERENCES orgs(id),
+        email text NOT NULL UNIQUE,
+        status text,
+        CONSTRAINT fk_users_org FOREIGN KEY (org_id) REFERENCES orgs(id)
+      );
+      ALTER TABLE users ADD COLUMN age integer;
+      CREATE INDEX idx_users_org_status ON users (org_id, status);
+      SELECT * FROM users WHERE org_id = ? ORDER BY status;
+      UPDATE users SET status = ? WHERE email = ?;
+    `)] });
+    const users = byTable(model, "users");
+    expect(users).toMatchObject({ dialect: "sql", primaryKey: ["id"] });
+    expect(users?.columns.map((column) => column.name)).toEqual(["id", "org_id", "email", "status", "age"]);
+    expect(users?.foreignKeys).toHaveLength(1);
+    expect(users?.foreignKeys[0]).toMatchObject({ columns: ["org_id"], targetTable: "orgs", targetColumns: ["id"] });
+    expect(users?.indexes.some((index) => index.columns.join(",") === "org_id,status")).toBe(true);
+    expect(users?.readers).toHaveLength(1);
+    expect(users?.writers).toHaveLength(1);
+    expect(model.queries[0]?.columns).toEqual(expect.arrayContaining([
+      expect.objectContaining({ table: "users", column: "org_id", kind: "where" }),
+      expect.objectContaining({ table: "users", column: "status", kind: "order" }),
+    ]));
+  });
+
+  it("extracts embedded SQLite DDL and foreign_keys pragmas from JS and Rust strings", () => {
+    const model = analyzeDatabase({ files: [
+      file("src/db.ts", 'import Database from "better-sqlite3"; const ddl = `PRAGMA foreign_keys = ON; CREATE TABLE items (id integer PRIMARY KEY, owner integer REFERENCES owners(id));`;'),
+      file("src/extra.rs", 'const DDL: &str = r#"CREATE TABLE audit_log (id integer PRIMARY KEY, item_id integer REFERENCES items(id)) WITHOUT ROWID;"#;'),
+    ] });
+    expect(model.foreignKeysPragma).toMatchObject({ enabled: true, seen: true });
+    expect(model.sqliteDrivers[0]?.module).toBe("better-sqlite3");
+    expect(byTable(model, "items")?.dialect).toBe("sqlite");
+    expect(byTable(model, "audit_log")).toMatchObject({ withoutRowid: true, dialect: "sqlite" });
+  });
+
+  it("does not extract SQL-looking text inside interpolated templates", () => {
+    const model = analyzeDatabase({ files: [file("src/q.ts", "const name = 'users'; const q = `SELECT * FROM ${name}`;")] });
+    expect(model.queries).toEqual([]);
+  });
+
+  it("extracts Drizzle tables, references, composite keys, and indexes", () => {
+    const files = {
+      "src/schema.ts": `
+        import { sqliteTable, text, integer, index, primaryKey } from "drizzle-orm/sqlite-core";
+        export const orgs = sqliteTable("orgs", { id: text("id").primaryKey(), name: text("name").notNull() });
+        export const users = sqliteTable("users", {
+          id: text("id"),
+          orgId: text("org_id").references(() => orgs.id),
+          email: text("email").unique(),
+        }, (table) => [
+          primaryKey({ columns: [table.id, table.orgId] }),
+          index("users_org_email_idx").on(table.orgId, table.email),
+        ]);
+      `,
+    };
+    const model = analyzeDatabase({ files: Object.entries(files).map(([path, text]) => file(path, text)), program: programFor(files) });
+    const users = byTable(model, "users");
+    expect(users).toMatchObject({ dialect: "sqlite", primaryKey: ["id", "org_id"] });
+    expect(users?.foreignKeys[0]).toMatchObject({ columns: ["org_id"], targetTable: "orgs", targetColumns: ["id"] });
+    expect(users?.indexes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "users_org_email_idx", columns: ["org_id", "email"] }),
+      expect.objectContaining({ columns: ["email"], unique: true }),
+    ]));
+  });
+
+  it("extracts Prisma models, mapped names, relations, indexes, and composite ids", () => {
+    const model = analyzeDatabase({ files: [file("prisma/schema.prisma", `
+      datasource db { provider = "sqlite" }
+      model Org {
+        id String @id
+        users User[]
+        @@map("orgs")
+      }
+      model User {
+        id String
+        orgId String @map("org_id")
+        email String @unique
+        org Org @relation(fields: [orgId], references: [id])
+        @@id([id, orgId])
+        @@index([orgId, email], name: "user_org_email")
+        @@map("users")
+      }
+    `)] });
+    const users = byTable(model, "users");
+    expect(users).toMatchObject({ dialect: "sqlite", primaryKey: ["id", "org_id"] });
+    expect(users?.foreignKeys[0]).toMatchObject({ columns: ["org_id"], targetTable: "orgs", targetColumns: ["id"] });
+    expect(users?.indexes).toEqual(expect.arrayContaining([expect.objectContaining({ name: "user_org_email", columns: ["org_id", "email"] })]));
+  });
+
+  it("emits schema entities and deterministic define/read/write links through the extractor", async () => {
+    const files = {
+      "migrations/001.sql": "CREATE TABLE users (id integer PRIMARY KEY, email text);",
+      "src/read.ts": "export const q = `SELECT * FROM users WHERE email = ?`;",
+      "src/write.ts": "export const q = `INSERT INTO users (email) VALUES (?)`;",
+    };
+    const { entities, links } = await runExtractor(files);
+    const id = databaseTableEntityId("users");
+    expect(entities.get(id)).toMatchObject({ kind: "schema", name: "users", tags: ["database", "db-table"], attributes: { dialect: "sql", readers: 1, writers: 1 } });
+    expect(links.filter((link) => link.entity === id && link.role === "define")).toHaveLength(1);
+    expect(links.filter((link) => link.entity === id && link.role === "read")).toHaveLength(1);
+    expect(links.filter((link) => link.entity === id && link.role === "write")).toHaveLength(1);
+    const again = await runExtractor(files);
+    expect([...again.entities.values()]).toEqual([...entities.values()]);
+    expect(again.links).toEqual(links);
+  });
+
+  it("renders deterministic Mermaid ER diagrams", () => {
+    const model = analyzeDatabase({ files: [file("schema.sql", `
+      CREATE TABLE orgs (id integer PRIMARY KEY);
+      CREATE TABLE users (id integer PRIMARY KEY, org_id integer REFERENCES orgs(id), email text);
+    `)] });
+    const first = renderErMermaid(model.tables);
+    const second = renderErMermaid([...model.tables].reverse());
+    expect(first).toBe(second);
+    expect(first).toContain("erDiagram\n  orgs ||--o{ users : \"org_id\"");
+    expect(first).toContain("integer id PK");
+    expect(first).toContain("integer org_id FK");
+  });
+});
+
+describe("database audit checks", () => {
+  const baseSql = `
+    CREATE TABLE orgs (id integer PRIMARY KEY);
+    CREATE TABLE users (id integer PRIMARY KEY, org_id integer REFERENCES orgs(id), email text, status text);
+    CREATE TABLE posts (id integer PRIMARY KEY, user_id integer REFERENCES users(id), title text);
+  `;
+  it("flags foreign keys without covering indexes, but accepts PK and composite left-prefix coverage", () => {
+    const missing = analyzeDatabase({ files: [file("schema.sql", baseSql)] });
+    expect(checks(missing)).toContain("db/fk-missing-index");
+    expect(auditDatabase(missing).filter((finding) => finding.check === "db/fk-missing-index")).toHaveLength(2);
+
+    const covered = analyzeDatabase({ files: [file("schema.sql", `${baseSql}
+      CREATE INDEX idx_users_org_status ON users (org_id, status);
+      CREATE INDEX idx_posts_user ON posts (user_id);
+    `)] });
+    expect(checks(covered)).not.toContain("db/fk-missing-index");
+
+    const pkCovered = analyzeDatabase({ files: [file("schema.sql", `
+      CREATE TABLE orgs (id integer PRIMARY KEY);
+      CREATE TABLE memberships (org_id integer REFERENCES orgs(id), user_id integer, PRIMARY KEY (org_id, user_id));
+    `)] });
+    expect(checks(pkCovered)).not.toContain("db/fk-missing-index");
+  });
+
+  it("requires a SQLite foreign_keys pragma only when SQLite is opened and FKs exist", () => {
+    const missing = analyzeDatabase({ files: [
+      file("schema.sql", "CREATE TABLE orgs (id integer PRIMARY KEY); CREATE TABLE users (id integer PRIMARY KEY, org_id integer REFERENCES orgs(id));"),
+      file("src/db.ts", 'import Database from "better-sqlite3"; export const db = new Database("app.db");'),
+    ] });
+    expect(checks(missing)).toContain("db/sqlite-foreign-keys-pragma-missing");
+
+    const enabled = analyzeDatabase({ files: [
+      file("schema.sql", "CREATE TABLE orgs (id integer PRIMARY KEY); CREATE TABLE users (id integer PRIMARY KEY, org_id integer REFERENCES orgs(id));"),
+      file("src/db.ts", 'import Database from "better-sqlite3"; const x = `PRAGMA foreign_keys = 1`;'),
+    ] });
+    expect(checks(enabled)).not.toContain("db/sqlite-foreign-keys-pragma-missing");
+
+    const noDriver = analyzeDatabase({ files: [file("schema.sql", "CREATE TABLE orgs (id integer PRIMARY KEY); CREATE TABLE users (id integer PRIMARY KEY, org_id integer REFERENCES orgs(id));")] });
+    expect(checks(noDriver)).not.toContain("db/sqlite-foreign-keys-pragma-missing");
+  });
+
+  it("flags ordinary missing primary keys but never virtual FTS5 tables", () => {
+    const model = analyzeDatabase({ files: [file("schema.sql", `
+      CREATE TABLE logs (message text);
+      CREATE VIRTUAL TABLE search USING fts5(message);
+    `)] });
+    const missing = auditDatabase(model).filter((finding) => finding.check === "db/missing-primary-key");
+    expect(missing).toHaveLength(1);
+    expect(missing[0]?.title).toContain("logs");
+  });
+
+  it("flags duplicate and strictly left-prefix-covered redundant indexes only", () => {
+    const model = analyzeDatabase({ files: [file("schema.sql", `
+      CREATE TABLE users (id integer PRIMARY KEY, email text, status text);
+      CREATE INDEX idx_email ON users (email);
+      CREATE INDEX idx_email_status ON users (email, status);
+      CREATE INDEX idx_status ON users (status);
+    `)] });
+    const redundant = auditDatabase(model).filter((finding) => finding.check === "db/redundant-index");
+    expect(redundant).toHaveLength(1);
+    expect(redundant[0]?.title).toContain("idx_email");
+
+    const useful = analyzeDatabase({ files: [file("schema.sql", `
+      CREATE TABLE users (id integer PRIMARY KEY, email text, status text);
+      CREATE INDEX idx_status_email ON users (status, email);
+    `)] });
+    expect(checks(useful)).not.toContain("db/redundant-index");
+  });
+
+  it("flags unindexed equality filters and sorts only for known indexed columns", () => {
+    const model = analyzeDatabase({ files: [file("schema.sql", `
+      CREATE TABLE users (id integer PRIMARY KEY, email text, status text);
+      CREATE INDEX idx_users_status ON users (status);
+    `), file("src/q.ts", "export const a = `SELECT * FROM users WHERE email = ?`; export const b = `SELECT * FROM users ORDER BY status`; export const c = `SELECT * FROM users ORDER BY email`;") ] });
+    const findings = auditDatabase(model).filter((finding) => finding.check === "db/unindexed-query-filter");
+    expect(findings).toHaveLength(2);
+    expect(findings.every((finding) => finding.title.includes("email"))).toBe(true);
+  });
+
+  it("flags unknown tables only past the three-table threshold and ignores catalogs and CTEs", () => {
+    const model = analyzeDatabase({ files: [file("schema.sql", `
+      CREATE TABLE a (id integer PRIMARY KEY);
+      CREATE TABLE b (id integer PRIMARY KEY);
+      CREATE TABLE c (id integer PRIMARY KEY);
+    `), file("src/q.ts", `
+      export const x = \`WITH recent AS (SELECT * FROM a) SELECT * FROM recent\`;
+      export const y = \`SELECT name FROM sqlite_master\`;
+      export const z = \`SELECT * FROM missing_table\`;
+    `) ] });
+    const unknown = auditDatabase(model).filter((finding) => finding.check === "db/query-unknown-table");
+    expect(unknown).toHaveLength(1);
+    expect(unknown[0]?.title).toContain("missing_table");
+
+    const belowThreshold = analyzeDatabase({ files: [file("schema.sql", "CREATE TABLE a (id integer PRIMARY KEY);"), file("src/q.ts", "export const z = `SELECT * FROM missing_table`;") ] });
+    expect(checks(belowThreshold)).not.toContain("db/query-unknown-table");
+  });
+
+  it("returns stable finding objects with the required audit fields", () => {
+    const model = analyzeDatabase({ files: [file("schema.sql", baseSql)] });
+    const first = auditDatabase(model);
+    const second = auditDatabase(analyzeDatabase({ files: [file("schema.sql", baseSql)] }));
+    expect(second).toEqual(first);
+    for (const finding of first) {
+      expect(finding).toMatchObject({ check: expect.any(String), tier: expect.any(String), basis: "proven", severity: expect.any(String), title: expect.any(String), why: expect.any(String), fix: expect.any(String), docs: expect.any(Array), evidence: expect.any(Array) });
+      expect(finding.location.path).toBe("schema.sql");
+    }
+  });
+});

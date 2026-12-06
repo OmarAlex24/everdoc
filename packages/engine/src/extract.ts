@@ -58,7 +58,7 @@ export const REDACTED = "[redacted]";
 const JS_FILE = /\.(?:[cm]?[jt]sx?)$/;
 /** Source files of languages analyzed by extractor `file` hooks (they become module nodes like JS/TS modules). */
 const POLYGLOT_SOURCE = /\.(?:rs|swift)$/;
-const TEXT_FILE = /\.(?:[cm]?[jt]sx?|rs|swift|json|jsonc|ya?ml|toml|md|mdx|html|txt|graphql|gql|prisma|pbxproj)$|(^|\/)\.env(\.[\w.-]+)?$|(^|\/)(Dockerfile|Procfile)$/;
+const TEXT_FILE = /\.(?:[cm]?[jt]sx?|rs|swift|json|jsonc|ya?ml|toml|md|mdx|html|txt|graphql|gql|prisma|sql|pbxproj)$|(^|\/)\.env(\.[\w.-]+)?$|(^|\/)(Dockerfile|Procfile)$/;
 const MANIFEST =
   /(^|\/)(package\.json|pnpm-workspace\.yaml|tsconfig(\.[\w-]+)?\.json|jsconfig\.json|lerna\.json|turbo\.json|nx\.json|Cargo\.toml|Package\.swift|project\.yml|project\.pbxproj)$/;
 

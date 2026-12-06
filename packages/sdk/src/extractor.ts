@@ -107,7 +107,7 @@ export interface SinkFactData extends Record<string, unknown> {
  */
 export interface EntityLink {
   entity: Id;
-  role: "define" | "handle" | "call" | "emit" | "subscribe" | "read" | "spawn";
+  role: "define" | "handle" | "call" | "emit" | "subscribe" | "read" | "write" | "spawn";
   source: SourceRef;
   /** Defaults to the workspace that owns `source.path`. */
   workspace?: Id;
