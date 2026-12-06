@@ -363,10 +363,12 @@ export interface ResolvedPrivacy {
 export const SECRET_ENV_NAME = /KEY|SECRET|TOKEN|PASSWORD|PASS|PRIVATE|CREDENTIAL|DSN|WEBHOOK|AUTH/i;
 
 const SECRET_VALUE_NAME = /(SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE|CREDENTIAL|API_?KEY|ACCESS_?KEY|AUTH|DSN|SIGNING|SESSION_KEY)/i;
+/** OAuth client IDs (`OAUTH_CLIENT_ID`, `VITE_GOOGLE_CLIENT_ID`) are public identifiers, unlike client secrets. */
+const PUBLIC_CLIENT_ID_NAME = /(?:^|_)CLIENT_ID$/i;
 
 /** True when an env var name reads as a secret (extractors set `secret` on such `env-var` entities). */
 export function looksSecret(name: string): boolean {
-  return SECRET_VALUE_NAME.test(name);
+  return SECRET_VALUE_NAME.test(name) && !PUBLIC_CLIENT_ID_NAME.test(name);
 }
 
 /** True when the default value of env var `name` must be redacted under `privacy`. */

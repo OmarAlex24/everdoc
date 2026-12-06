@@ -1,6 +1,6 @@
 import { ModuleResolver, Program, summarizeModule } from "@everdoc/engine";
 import { createMemoryFactStore, resolveConfig, type EntityLink } from "@everdoc/sdk";
-import type { RefEntity } from "@everdoc/ir";
+import { makeEntityId, type FindingCandidate, type RefEntity, type Workspace } from "@everdoc/ir";
 import { describe, expect, it } from "vitest";
 import { analyzeDatabase, databaseTableEntityId, dbExtractor, renderErMermaid } from "../src/db.js";
 import { auditDatabase } from "../src/db-checks.js";
@@ -14,16 +14,18 @@ function programFor(files: Record<string, string>): Program {
   return new Program(summaries, new ModuleResolver(new Set(Object.keys(files)), [], "/acme"));
 }
 
-async function runExtractor(files: Record<string, string>, program?: Program) {
+async function runExtractor(files: Record<string, string>, program?: Program, workspaces: Workspace[] = []) {
   const entities = new Map<string, RefEntity>();
   const links: EntityLink[] = [];
+  const findings: FindingCandidate[] = [];
   await dbExtractor.link?.({
     config: resolveConfig({ repo: { url: "https://github.com/acme/atlas" } }),
     facts: createMemoryFactStore([]),
-    workspaces: [],
+    workspaces,
     ...(program ? { program } : {}),
     files: Object.keys(files),
-    workspaceOf: () => undefined,
+    workspaceOf: (path) => workspaces.find((ws) => path.startsWith(`${ws.path}/`))?.id,
+    addFinding: (finding) => findings.push(finding),
     readFile: async (path) => files[path] ?? "",
     addEntity: (entity) => entities.set(entity.id, entity),
     addLink: (link) => links.push(link),
@@ -33,7 +35,7 @@ async function runExtractor(files: Record<string, string>, program?: Program) {
     addImport: () => {},
     report: () => {},
   });
-  return { entities, links };
+  return { entities, links, findings };
 }
 
 describe("database atlas extraction", () => {
@@ -292,5 +294,121 @@ describe("database audit checks", () => {
     });
     expect(model.queries).toEqual([]);
     expect(checks(model)).not.toContain("db/query-unknown-table");
+  });
+});
+
+describe("database audit calibration", () => {
+  const abc = "CREATE TABLE a (id integer PRIMARY KEY, data text); CREATE TABLE b (id integer PRIMARY KEY); CREATE TABLE c (id integer PRIMARY KEY);";
+  const unknownTables = (model: ReturnType<typeof analyzeDatabase>) =>
+    auditDatabase(model).filter((finding) => finding.check === "db/query-unknown-table").map((finding) => finding.title.replace("Static SQL references unknown table ", ""));
+
+  it("does not read the SET of an upsert DO UPDATE clause as a table", () => {
+    const model = analyzeDatabase({ files: [file("schema.sql", abc), file("src/q.ts", `
+      export const upsert = \`INSERT INTO a (id, data) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data\`;
+      export const mysql = \`INSERT INTO b (id) VALUES (?) ON DUPLICATE KEY UPDATE id = VALUES(id)\`;
+      export const stale = \`UPDATE missing_table SET data = ? WHERE id = ?\`;
+    `)] });
+    expect(model.queries.find((query) => query.sql.includes("DUPLICATE KEY"))?.tables).toEqual([{ table: "b", access: "write" }]);
+    const upsert = model.queries.find((query) => query.sql.includes("ON CONFLICT"));
+    expect(upsert?.tables).toEqual([{ table: "a", access: "write" }]);
+    expect(unknownTables(model)).toEqual(["missing_table"]);
+  });
+
+  it("ignores SQLite and Postgres catalogs and table-valued functions but still flags real unknown tables", () => {
+    const model = analyzeDatabase({ files: [file("schema.sql", abc), file("src/q.ts", `
+      export const q1 = \`SELECT name FROM sqlite_temp_master WHERE type = 'table'\`;
+      export const q2 = \`SELECT seq FROM sqlite_sequence WHERE name = ?\`;
+      export const q3 = \`SELECT a.id FROM a JOIN json_each(a.data) AS j ON j.value = ?\`;
+      export const q4 = \`SELECT a.id FROM a JOIN json_tree(a.data) t ON t.key = ?\`;
+      export const q5 = \`SELECT b.id FROM b JOIN pragma_table_info('b') AS p ON p.name = ?\`;
+      export const q6 = \`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'\`;
+      export const q7 = \`SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = 'public'\`;
+      export const q8 = \`SELECT * FROM sqlite_schema\`;
+      export const q9 = \`SELECT * FROM missing_table\`;
+    `)] });
+    expect(unknownTables(model)).toEqual(["missing_table"]);
+    expect(model.queries.flatMap((query) => query.tables.map((item) => item.table))).not.toContain("tables");
+  });
+
+  it("knows temporary tables, including CREATE TEMP TABLE ... AS SELECT", () => {
+    const model = analyzeDatabase({ files: [file("schema.sql", abc), file("scripts/backfill.sql", `
+      CREATE TEMP TABLE staged AS SELECT id FROM a;
+      CREATE TEMPORARY TABLE IF NOT EXISTS scratch (id integer);
+      INSERT INTO b (id) SELECT id FROM staged;
+      SELECT * FROM scratch;
+      SELECT * FROM never_created;
+    `)] });
+    expect(byTable(model, "staged")).toMatchObject({ temporary: true, columns: [] });
+    expect(byTable(model, "scratch")).toMatchObject({ temporary: true });
+    expect(unknownTables(model)).toEqual(["never_created"]);
+    expect(checks(model)).not.toContain("db/missing-primary-key");
+  });
+
+  it("does not invent a missing primary key for CREATE TABLE ... AS SELECT whose columns are not statically known", () => {
+    const model = analyzeDatabase({ files: [file("schema.sql", `${abc} CREATE TABLE a_copy AS SELECT * FROM a;`)] });
+    expect(byTable(model, "a_copy")).toMatchObject({ columns: [] });
+    expect(checks(model)).not.toContain("db/missing-primary-key");
+  });
+
+  it("checks unknown tables only for workspaces related to a defined schema", async () => {
+    const ws = (name: string, path: string, dependencies: string[] = []): Workspace => ({
+      id: makeEntityId("workspace", name), name, path, role: "library", runtimes: ["node"], dependencies: dependencies.map((dep) => makeEntityId("workspace", dep)), entrypoints: [], manifest: { path: `${path}/package.json` },
+    });
+    const workspaces = [ws("@acme/db", "packages/db"), ws("@acme/api", "apps/api", ["@acme/core"]), ws("@acme/core", "packages/core", ["@acme/db"]), ws("@acme/cookies", "packages/cookies")];
+    const files = {
+      "packages/db/migrations/001.sql": abc,
+      "apps/api/src/q.ts": "export const q = `SELECT * FROM missing_table`;",
+      "packages/cookies/src/read.ts": "export const q = `SELECT name, value FROM cookies WHERE host_key = ?`;",
+    };
+    const scoped = await runExtractor(files, undefined, workspaces);
+    const unknown = scoped.findings.filter((finding) => finding.check === "db/query-unknown-table");
+    expect(unknown.map((finding) => finding.location.path)).toEqual(["apps/api/src/q.ts"]);
+    expect(unknown[0]?.workspace).toBe(makeEntityId("workspace", "@acme/api"));
+
+    const model = analyzeDatabase({ files: Object.entries(files).map(([path, text]) => file(path, text)) });
+    expect(unknownTables(model)).toEqual(["cookies", "missing_table"]);
+    const scope = { workspaceOf: (path: string) => workspaces.find((item) => path.startsWith(`${item.path}/`))?.id, dependencies: new Map(workspaces.map((item) => [item.id, item.dependencies])) };
+    expect(auditDatabase(model, scope).filter((finding) => finding.check === "db/query-unknown-table").map((finding) => finding.location.path)).toEqual(["apps/api/src/q.ts"]);
+    expect(auditDatabase(model, { workspaceOf: scope.workspaceOf }).filter((finding) => finding.check === "db/query-unknown-table")).toEqual([]);
+  });
+
+  it("parses partial-index predicates and never treats differently filtered indexes as redundant", () => {
+    const model = analyzeDatabase({ files: [file("schema.sql", `
+      CREATE TABLE jobs (id integer PRIMARY KEY, status text, run_at integer, deleted_at integer, archived integer);
+      CREATE INDEX idx_jobs_status ON jobs (status);
+      CREATE INDEX idx_jobs_status_run_pending ON jobs (status, run_at) WHERE status = 'pending';
+      CREATE INDEX idx_jobs_status_live ON jobs (status) WHERE deleted_at IS NULL;
+      CREATE INDEX idx_jobs_status_active ON jobs (status) WHERE archived = 0;
+    `)] });
+    expect(byTable(model, "jobs")?.indexes.find((index) => index.name === "idx_jobs_status_live")?.where).toBe("deleted_at is null");
+    expect(byTable(model, "jobs")?.indexes.find((index) => index.name === "idx_jobs_status")).not.toHaveProperty("where");
+    expect(checks(model)).not.toContain("db/redundant-index");
+
+    const samePredicate = analyzeDatabase({ files: [file("schema.sql", `
+      CREATE TABLE jobs (id integer PRIMARY KEY, status text, run_at integer, deleted_at integer);
+      CREATE INDEX idx_live_status ON jobs (status) WHERE deleted_at IS NULL;
+      CREATE INDEX idx_live_status_run ON jobs (status, run_at) where deleted_at   is   null;
+    `)] });
+    const redundant = auditDatabase(samePredicate).filter((finding) => finding.check === "db/redundant-index");
+    expect(redundant.map((finding) => finding.title)).toEqual(["Index idx_live_status on jobs is redundant"]);
+  });
+
+  it("records Drizzle partial-index predicates", () => {
+    const files = {
+      "src/schema.ts": `
+        import { sql } from "drizzle-orm";
+        import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+        export const jobs = sqliteTable("jobs", {
+          id: integer("id").primaryKey(),
+          status: text("status"),
+        }, (t) => [
+          index("jobs_status").on(t.status),
+          index("jobs_status_live").on(t.status).where(sql\`deleted_at is null\`),
+        ]);
+      `,
+    };
+    const model = analyzeDatabase({ files: Object.entries(files).map(([path, text]) => file(path, text)), program: programFor(files) });
+    expect(byTable(model, "jobs")?.indexes.find((index) => index.name === "jobs_status_live")?.where).toBe("sql`deleted_at is null`");
+    expect(checks(model)).not.toContain("db/redundant-index");
   });
 });

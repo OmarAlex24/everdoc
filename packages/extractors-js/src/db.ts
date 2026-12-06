@@ -12,7 +12,11 @@ export interface DatabaseColumn {
   primaryKey?: boolean; unique?: boolean; default?: string; source?: SourceRef;
 }
 export interface DatabaseForeignKey { columns: string[]; targetTable: string; targetColumns: string[]; source: SourceRef; name?: string }
-export interface DatabaseIndex { columns: string[]; unique: boolean; source: SourceRef; name?: string; expression?: boolean }
+export interface DatabaseIndex {
+  columns: string[]; unique: boolean; source: SourceRef; name?: string; expression?: boolean;
+  /** Normalized partial-index predicate (`CREATE INDEX ... WHERE <predicate>`); absent for full indexes. */
+  where?: string;
+}
 export interface DatabaseTable {
   name: string; qualifiedName?: string; dialect: DatabaseDialect; source: SourceRef; definitionSources: SourceRef[];
   columns: DatabaseColumn[]; primaryKey: string[]; foreignKeys: DatabaseForeignKey[]; indexes: DatabaseIndex[];
@@ -39,7 +43,9 @@ const INPUT_FILE = /\.(?:sql|prisma|[cm]?[jt]sx?|rs)$/i;
 const JS_FILE = /\.[cm]?[jt]sx?$/i;
 const KEYWORDS = new Set("ALL AND AS ASC BETWEEN BY CASE COLLATE CROSS DELETE DESC DISTINCT EXCEPT EXISTS FETCH FROM FULL GROUP HAVING IN INNER INSERT INTERSECT INTO IS JOIN LEFT LIKE LIMIT NATURAL NOT NULL OFFSET ON OR ORDER OUTER RECURSIVE RETURNING RIGHT SELECT UNION UPDATE USING VALUES WHEN WHERE WINDOW WITH".split(" "));
 const CONSTRAINT = new Set("PRIMARY NOT NULL UNIQUE REFERENCES DEFAULT CHECK COLLATE GENERATED CONSTRAINT AUTOINCREMENT".split(" "));
-const SYSTEM_TABLES = new Set(["sqlite_master", "sqlite_schema"]);
+/** Built-in catalog tables that no repository defines. Table-valued functions (`json_each(...)`, `pragma_table_info(...)`) are recognized by their call syntax instead. */
+const SYSTEM_TABLES = new Set(["sqlite_master", "sqlite_schema", "sqlite_sequence", "sqlite_temp_master", "sqlite_temp_schema", "sqlite_stat1", "sqlite_stat4"]);
+const SYSTEM_SCHEMAS = new Set(["information_schema", "pg_catalog"]);
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const compareRefs = (a: SourceRef, b: SourceRef) => cmp(a.path, b.path) || (a.line ?? 0) - (b.line ?? 0) || (a.column ?? 0) - (b.column ?? 0);
 
@@ -235,6 +241,8 @@ function parseCreateTable(t: Token[], source: SourceRef, dialect: DatabaseDialec
     }
     return table;
   }
+  // CREATE [TEMP] TABLE name AS SELECT ...: the table exists, but its columns are not statically declared.
+  if (is(t[i], "AS")) return table;
   if (t[i]?.text !== "(") return undefined;
   const close = matchParen(t, i), tablePk: string[] = [], uniques: Array<{ columns: string[]; name?: string }> = [];
   for (const [a0, b] of splitTop(t, i + 1, close)) {
@@ -305,7 +313,12 @@ function parseCreateIndex(t: Token[], source: SourceRef): ParsedIndex | undefine
   while (t[i] && t[i]?.text !== "(") i++;
   if (t[i]?.text !== "(") return undefined;
   const list = columnList(t, i);
-  return list.columns.length ? { table: table.name, columns: list.columns, unique, source, name: indexName.name, ...(list.simple ? {} : { expression: true }) } : undefined;
+  const where = is(t[list.close + 1], "WHERE") ? normalizePredicate(t.slice(list.close + 2)) : "";
+  return list.columns.length ? { table: table.name, columns: list.columns, unique, source, name: indexName.name, ...(list.simple ? {} : { expression: true }), ...(where ? { where } : {}) } : undefined;
+}
+/** Case- and whitespace-insensitive predicate text; quoted identifiers and string literals keep their exact spelling. */
+function normalizePredicate(t: Token[]): string {
+  return t.map((x) => x.kind === "string" ? `'${x.text.replaceAll("'", "''")}'` : x.quoted ? `"${x.text.replaceAll('"', '""')}"` : x.text.toLowerCase()).join(" ");
 }
 function parsePragma(t: Token[], source: SourceRef): { enabled: boolean; source: SourceRef } | undefined {
   if (!is(t[0], "PRAGMA")) return undefined;
@@ -363,7 +376,8 @@ function parseQuery(t: Token[], source: SourceRef, sqlText: string): DatabaseQue
   const refs: Array<{ table: string; alias?: string; write: boolean }> = [];
   const addRef = (i: number, write: boolean) => {
     const name = objectName(t, i);
-    if (!name) return;
+    // Built-in catalogs and, after FROM/JOIN, table-valued function calls (`json_each(...)`, `generate_series(...)`) are not repository tables.
+    if (!name || SYSTEM_TABLES.has(name.name) || SYSTEM_SCHEMAS.has(name.qualified.split(".")[0] as string) || (!write && t[name.end]?.text === "(")) return;
     const ref: { table: string; alias?: string; write: boolean } = { table: name.name, write };
     if (is(t[name.end], "AS") && t[name.end + 1]?.kind === "ident") ref.alias = norm(t[name.end + 1] as Token);
     else if (t[name.end]?.kind === "ident" && !KEYWORDS.has((t[name.end] as Token).upper)) ref.alias = norm(t[name.end] as Token);
@@ -372,7 +386,8 @@ function parseQuery(t: Token[], source: SourceRef, sqlText: string): DatabaseQue
   for (let i = 0; i < t.length; i++) {
     const x = t[i]?.upper;
     if (x === "INSERT" && is(t[i + 1], "INTO")) { addRef(i + 2, true); i++ }
-    else if (x === "UPDATE") addRef(i + 1, true);
+    // `ON CONFLICT ... DO UPDATE SET` and `ON DUPLICATE KEY UPDATE` modify the INSERT target, not a table named after them.
+    else if (x === "UPDATE" && !is(t[i - 1], "DO") && !is(t[i - 1], "KEY")) addRef(i + 1, true);
     else if (x === "DELETE" && is(t[i + 1], "FROM")) { addRef(i + 2, true); i++ }
     else if ((x === "FROM" || x === "JOIN") && !(x === "FROM" && is(t[i - 1], "DELETE")) && t[i + 1]?.text !== "(") addRef(i + 1, false);
   }
@@ -692,7 +707,7 @@ function mergeParts(defs: ParsedTable[], alters: ParsedAlter[], indexes: ParsedI
     for (const c of t.columns) if (t.primaryKey.includes(c.name)) { c.primaryKey = true; c.nullable = false }
     const fkSeen = new Set<string>(), ixSeen = new Set<string>();
     t.foreignKeys = t.foreignKeys.filter((fk) => { const k = canonicalStringify([fk.columns, fk.targetTable, fk.targetColumns]); return !fkSeen.has(k) && (fkSeen.add(k), true) }).sort((x, y) => cmp(canonicalStringify([x.columns, x.targetTable, x.targetColumns]), canonicalStringify([y.columns, y.targetTable, y.targetColumns])));
-    t.indexes = t.indexes.filter((ix) => { const k = canonicalStringify([ix.name ?? "", ix.columns, ix.unique, ix.expression === true]); return !ixSeen.has(k) && (ixSeen.add(k), true) }).sort((x, y) => cmp(x.name ?? "", y.name ?? "") || cmp(canonicalStringify(x.columns), canonicalStringify(y.columns)) || compareRefs(x.source, y.source));
+    t.indexes = t.indexes.filter((ix) => { const k = canonicalStringify([ix.name ?? "", ix.columns, ix.unique, ix.expression === true, ix.where ?? ""]); return !ixSeen.has(k) && (ixSeen.add(k), true) }).sort((x, y) => cmp(x.name ?? "", y.name ?? "") || cmp(canonicalStringify(x.columns), canonicalStringify(y.columns)) || compareRefs(x.source, y.source));
     t.definitionSources.sort(compareRefs);
     out.push(t);
   }
@@ -860,9 +875,10 @@ function extractDrizzle(files: readonly DatabaseSourceFile[], program: ProgramVi
       const target = resolve(m[1] as string, m[2] as string);
       if (target) d.parsed.foreignKeys.push({ columns: [col], targetTable: target.table, targetColumns: [target.column], source: ls ? refAt(ls, d.module, d.offset + (m.index ?? 0)) : d.parsed.source });
     });
-    for (const m of d.text.matchAll(/\b(uniqueIndex|index)\s*\(\s*["']([^"']+)["']\s*\)\s*\.on\s*\(([^)]*)\)/gs)) {
+    for (const m of d.text.matchAll(/\b(uniqueIndex|index)\s*\(\s*["']([^"']+)["']\s*\)\s*\.on\s*\(([^)]*)\)(\s*\.where\s*\(([^)]*)\))?/gs)) {
       const cols = [...(m[3] as string).matchAll(/\b[A-Za-z_$][\w$]*\s*\.\s*([A-Za-z_$][\w$]*)/g)].map((x) => d.props.get(x[1] as string)).filter((x): x is string => x !== undefined);
-      if (cols.length) d.parsed.indexes.push({ columns: cols, unique: m[1] === "uniqueIndex", name: m[2] as string, source: ls ? refAt(ls, d.module, d.offset + (m.index ?? 0)) : d.parsed.source });
+      const where = m[5]?.replace(/\s+/g, " ").trim();
+      if (cols.length) d.parsed.indexes.push({ columns: cols, unique: m[1] === "uniqueIndex", name: m[2] as string, source: ls ? refAt(ls, d.module, d.offset + (m.index ?? 0)) : d.parsed.source, ...(where ? { where } : {}) });
     }
     const composite = /\bprimaryKey\s*\(\s*\{[^}]*\bcolumns\s*:\s*\[([^\]]+)\]/s.exec(d.text);
     if (composite) {
@@ -877,7 +893,7 @@ function attachQueries(tables: DatabaseTable[], queries: DatabaseQuery[]): void 
   const byName = new Map(tables.map((t) => [t.name, t]));
   for (const q of queries) for (const a of q.tables) {
     const table = byName.get(a.table);
-    if (!table || SYSTEM_TABLES.has(a.table)) continue;
+    if (!table) continue;
     const list = a.access === "write" ? table.writers : table.readers;
     if (!list.some((r) => compareRefs(r, q.source) === 0)) list.push(q.source);
   }
@@ -923,7 +939,7 @@ function attributesFor(table: DatabaseTable, model: DatabaseSchema): Record<stri
     dialect: table.dialect,
     primaryKey: canonicalStringify(table.primaryKey),
     foreignKeys: canonicalStringify(table.foreignKeys.map((x) => ({ columns: x.columns, targetTable: x.targetTable, targetColumns: x.targetColumns, ...(x.name ? { name: x.name } : {}) }))),
-    indexes: canonicalStringify(table.indexes.map((x) => ({ columns: x.columns, unique: x.unique, ...(x.name ? { name: x.name } : {}), ...(x.expression ? { expression: true } : {}) }))),
+    indexes: canonicalStringify(table.indexes.map((x) => ({ columns: x.columns, unique: x.unique, ...(x.name ? { name: x.name } : {}), ...(x.expression ? { expression: true } : {}), ...(x.where ? { where: x.where } : {}) }))),
     readers: table.readers.length,
     writers: table.writers.length,
     foreignKeysPragma: model.foreignKeysPragma.enabled ? "on" : model.foreignKeysPragma.seen ? "off" : "missing",
@@ -982,7 +998,8 @@ export const dbExtractor = defineExtractor({
       for (const source of table.writers) ctx.addLink({ entity: id, role: "write", source });
     }
     if (ctx.addFinding) {
-      for (const finding of auditDatabase(model)) {
+      const scope = { workspaceOf: (path: string) => ctx.workspaceOf(path), dependencies: new Map(ctx.workspaces.map((workspace) => [workspace.id, workspace.dependencies])) };
+      for (const finding of auditDatabase(model, scope)) {
         const workspace = finding.workspace ?? ctx.workspaceOf(finding.location.path);
         ctx.addFinding({
           id: finding.id,

@@ -170,6 +170,37 @@ describe("synthesizeFindings", () => {
     expect(JSON.stringify(findings)).not.toContain("super-secret-value");
   });
 
+  it("reports secrets read only in client-only runtimes, never in server, edge, or mixed workspaces", () => {
+    const base = synthesisSnapshot();
+    const extra = [
+      workspace("@acme/worker", "apps/worker", "app", ["edge"]),
+      workspace("@acme/site", "apps/site", "app", ["browser", "edge"]),
+      workspace("@acme/ssr", "apps/ssr", "app", ["browser", "node"]),
+      workspace("@acme/bun-api", "apps/bun-api", "app", ["bun"]),
+      workspace("@acme/deno-api", "apps/deno-api", "app", ["deno"]),
+      workspace("@acme/desktop", "apps/desktop", "app", ["electron-main", "electron-preload"]),
+      workspace("@acme/mobile", "apps/mobile", "app", ["react-native"]),
+    ];
+    const env = (name: string, readers: string[]): RefEntity =>
+      ({ id: makeEntityId("env-var", name), kind: "env-var", name, source: { path: "apps/env.ts", line: 1 }, secret: true, attributes: { readWorkspaces: JSON.stringify(readers.map(wsId).sort()) } }) as RefEntity;
+    const snapshot: Snapshot = {
+      ...base,
+      workspaces: [...base.workspaces, ...extra].sort((a, b) => (a.id < b.id ? -1 : 1)),
+      entities: [
+        ...base.entities,
+        env("ACME_WORKER_SECRET", ["@acme/worker", "@acme/bun-api", "@acme/deno-api", "@acme/desktop"]),
+        env("ACME_SITE_TOKEN", ["@acme/site", "@acme/ssr"]),
+        env("ACME_WEB_TOKEN", ["@acme/web"]),
+        env("ACME_MOBILE_API_KEY", ["@acme/mobile", "@acme/worker"]),
+        // Ordinary settings keep the check under its per-check noise budget.
+        ...["ACME_HOST", "ACME_LOG_LEVEL", "ACME_REGION", "ACME_TIMEOUT", "ACME_FEATURE_FLAGS"].map((name) => ({ ...env(name, ["@acme/web"]), secret: false }) as RefEntity),
+      ].sort((a, b) => (a.id < b.id ? -1 : 1)),
+    };
+    const flagged = synthesizeFindings(snapshot).filter((finding) => finding.check === "security/secret-in-client-runtime");
+    expect(flagged.map((finding) => finding.title).sort()).toEqual(["Secret `ACME_MOBILE_API_KEY` reaches a client runtime", "Secret `ACME_WEB_TOKEN` reaches a client runtime"]);
+    expect(flagged.find((finding) => finding.title.includes("ACME_MOBILE_API_KEY"))?.evidence.map((item) => item.text)).toEqual(["read in client workspace @acme/mobile"]);
+  });
+
   it("suppresses configured findings and enriches hotspot history", () => {
     const snapshot = synthesisSnapshot();
     snapshot.insights = {
