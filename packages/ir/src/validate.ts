@@ -398,6 +398,7 @@ const workspaceV = object<Workspace>({
   dependencies: array(nonEmpty),
   externalDependencies: opt(array(nonEmpty)),
   entrypoints: array(sourceRefV),
+  libraryEntrypoint: opt(sourceRefV),
   manifest: sourceRefV,
 });
 

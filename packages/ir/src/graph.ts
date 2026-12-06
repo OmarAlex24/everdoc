@@ -18,6 +18,7 @@ export interface Workspace {
   /** Names of external (non-workspace) dependencies. */
   externalDependencies?: string[];
   entrypoints: SourceRef[];
+  libraryEntrypoint?: SourceRef;
   /** Location of the manifest (`package.json`, `Cargo.toml`, ...). */
   manifest: SourceRef;
 }

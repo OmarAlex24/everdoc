@@ -8,6 +8,7 @@ import {
   layerViolations,
   makeEdgeId,
   makeEntityId,
+  synthesizeFindings,
   synthesizeRules,
   validateSnapshot,
   type GraphEdge,
@@ -167,11 +168,81 @@ describe("orphan contracts", () => {
     expect(rules.find((rule) => rule.id === "contract/rpc-handled")?.statement).toContain("(9/11)");
     expect(rules.find((rule) => rule.id === "contract/rpc-called")?.statement).toContain("(4/5)");
   });
+
+  it("treats FFI export transports as external boundaries even when some exports are paired", () => {
+    const ffiWs = id("@x/ffi-native");
+    const ffiRpc = (method: string, transport: string, handlers: number, callers: number): RefEntity =>
+      ({ id: makeEntityId("rpc", method), kind: "rpc", name: method, method, transport, source: { path: "crates/acme-ffi/src/lib.rs", line: 1 }, workspace: ffiWs, attributes: { definitions: 1, handlers, callers, framework: transport, language: "rust" } }) as RefEntity;
+    const internalRpc = (method: string, transport: string): RefEntity =>
+      ({ id: makeEntityId("rpc", method), kind: "rpc", name: method, method, transport, source: { path: "packages/contracts/src/internal.ts", line: 1 }, workspace: W.contracts, attributes: { definitions: 1, handlers: 1, callers: 0 } }) as RefEntity;
+    const ffiEntities = [
+      ffiRpc("acme.uniffiShared", "uniffi", 1, 1),
+      ffiRpc("acme.uniffiOnly", "uniffi", 1, 0),
+      ffiRpc("acme.wasmShared", "wasm-bindgen", 1, 1),
+      ffiRpc("acme.wasmOnly", "wasm-bindgen", 1, 0),
+      ffiRpc("acme.nativeOnly", "c-abi", 1, 0),
+      ffiRpc("acme.dead", "c-abi", 0, 0),
+    ];
+    const internalEntities = [internalRpc("acme.internalJson", "json-rpc"), internalRpc("acme.internalWs", "ws")];
+    const snapshot = buildSnapshot({ entities: [...ffiEntities, ...internalEntities].sort((a, b) => (a.id < b.id ? -1 : 1)) });
+    const ffiIds = new Set(ffiEntities.map((entity) => entity.id));
+    const orphans = findOrphanContracts(snapshot);
+    expect(orphans.filter((orphan) => orphan.reason === "no-callers" && ffiIds.has(orphan.entity))).toEqual([]);
+    expect(orphans.filter((orphan) => orphan.reason === "no-callers").map((orphan) => orphan.entity)).toEqual([
+      makeEntityId("rpc", "acme.internalJson"),
+      makeEntityId("rpc", "acme.internalWs"),
+    ]);
+    expect(orphans.some((orphan) => orphan.reason === "no-handler" && orphan.entity === makeEntityId("rpc", "acme.dead"))).toBe(true);
+
+    const uncalledFindings = synthesizeFindings(snapshot).filter((finding) => finding.check === "contract/uncalled-handler").map((finding) => finding.entity);
+    expect(uncalledFindings).toEqual(expect.arrayContaining([makeEntityId("rpc", "acme.internalJson"), makeEntityId("rpc", "acme.internalWs")]));
+    for (const entityId of ffiIds) expect(uncalledFindings).not.toContain(entityId);
+  });
 });
 
 describe("layer violations", () => {
   it("reports workspaces-view edges that point up the stack", () => {
     expect(layerViolations(layered())).toEqual([{ edge: makeEdgeId(W.shared, "imports", W.web), from: W.shared, to: W.web, fromRole: "library", toRole: "web" }]);
+  });
+
+  it("evaluates dual Cargo lib+bin crates at their library dependency layer without changing their role", () => {
+    const targetId = id("@x/acme-tool");
+    const target = (role: Workspace["role"], cargoLib: string | undefined): Workspace => ({
+      ...workspace(targetId, "crates/acme-tool", role, ["rust"], []),
+      manifest: { path: "crates/acme-tool/Cargo.toml" },
+      ...(cargoLib ? { libraryEntrypoint: { path: cargoLib, symbol: "acme_tool" } } : {}),
+    });
+    const caseSnapshot = (fromRole: Workspace["role"], to: Workspace): Snapshot => {
+      const fromId = id(`@x/${fromRole}-importer`);
+      const from = workspace(fromId, `packages/${fromRole}-importer`, fromRole, ["rust"], []);
+      const edge: GraphEdge = { id: makeEdgeId(fromId, "imports", to.id), from: fromId, to: to.id, kind: "imports" };
+      return buildSnapshot({
+        workspaces: [from, to],
+        graph: {
+          nodes: [from, to].map((item) => ({ id: item.id, kind: "workspace" as const, label: item.name, workspace: item.id, role: item.role })),
+          edges: [edge],
+          views: [],
+        },
+        entities: [],
+        flows: [],
+        docs: [],
+        diagnostics: [],
+      });
+    };
+
+    expect(layerViolations(caseSnapshot("library", target("cli", "crates/acme-tool/src/lib.rs")))).toEqual([]);
+    expect(layerViolations(caseSnapshot("adapter", target("app", "crates/acme-tool/custom/library.rs")))).toEqual([]);
+    expect(layerViolations(caseSnapshot("contracts", target("app", "crates/acme-tool/src/lib.rs")))).toEqual([
+      { edge: makeEdgeId(id("@x/contracts-importer"), "imports", targetId), from: id("@x/contracts-importer"), to: targetId, fromRole: "contracts", toRole: "app" },
+    ]);
+    expect(layerViolations(caseSnapshot("library", target("cli", undefined)))).toEqual([
+      { edge: makeEdgeId(id("@x/library-importer"), "imports", targetId), from: id("@x/library-importer"), to: targetId, fromRole: "library", toRole: "cli" },
+    ]);
+
+    const jsApp = workspace(targetId, "apps/acme-web", "app", ["node"], []);
+    expect(layerViolations(caseSnapshot("library", jsApp))).toEqual([
+      { edge: makeEdgeId(id("@x/library-importer"), "imports", targetId), from: id("@x/library-importer"), to: targetId, fromRole: "library", toRole: "app" },
+    ]);
   });
 
   it("evaluates uncollapsed workspace edges so family collapsing does not invent upward edges", () => {
@@ -294,6 +365,9 @@ describe("snapshot validation of the additive fields", () => {
     expect(validateSnapshot(old).errors).toEqual([]);
     expect(old.insights).toBeUndefined();
     const snapshot = withInsights(layered());
+    snapshot.workspaces = snapshot.workspaces.map((item) => item.id === W.server
+      ? { ...item, manifest: { path: "crates/acme-server/Cargo.toml" }, libraryEntrypoint: { path: "crates/acme-server/src/lib.rs", symbol: "acme_server" } }
+      : item);
     snapshot.visualFlows = [{ id: "onboarding", title: "Onboarding", source: "static", steps: [{ id: "home", title: "Home", route: "/", linkedEntity: makeEntityId("rpc", "thread.create"), images: { light: { path: "onboarding/home.light.0123456789ab.png", hash: "0123456789abcdef0123456789abcdef", width: 2560, height: 1600 } } }] }];
     snapshot.contentHash = computeSnapshotContentHash(snapshot);
     expect(validateSnapshot(snapshot).errors).toEqual([]);

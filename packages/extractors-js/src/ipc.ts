@@ -90,12 +90,20 @@ export const ipcExtractor = defineExtractor({
       }
     }
     // `wc.ipc.on(...)` / `target.ipc.handle(...)` on parameters and locals that cannot be resolved to an import.
-    // Only modules importing `electron` (types included) qualify, so unrelated `.ipc` objects never match;
+    // Modules importing `electron` (types included) and modules in Electron workspaces qualify, so unrelated `.ipc` objects never match;
     // receivers literally named `webContents` are already matched by the sinks above.
     if (program) {
       const electronModules = new Set(program.imports().filter((item) => item.specifier === "electron").map((item) => item.module));
+      const electronWorkspaces = new Set<Id>();
+      for (const item of program.imports()) {
+        if (item.specifier !== "electron") continue;
+        const workspace = program.workspaceOf(item.module);
+        if (workspace) electronWorkspaces.add(workspace);
+      }
+      for (const workspace of ctx.workspaces) if (workspace.runtimes.includes("electron-main") || workspace.role === "desktop") electronWorkspaces.add(workspace.id);
       for (const call of program.calls()) {
-        if (!electronModules.has(call.module)) continue;
+        const workspace = call.workspace ?? program.workspaceOf(call.module);
+        if (!electronModules.has(call.module) && (workspace === undefined || !electronWorkspaces.has(workspace))) continue;
         const [module, path] = splitCalleeName(call.calleeName);
         const parts = path.split(".");
         const scoped = SCOPED_IPC.find((item) => item.verb === parts[parts.length - 1]);

@@ -181,10 +181,16 @@ export function layeredWorkspaceEdges(snapshot: Snapshot): Array<{ edge: GraphEd
 
 /** Workspace import edges that point up the layer stack. */
 export function layerViolations(snapshot: Snapshot): LayerEdgeViolation[] {
+  const workspaces = new Map(snapshot.workspaces.map((workspace) => [workspace.id, workspace]));
+  const targetLayer = (id: Id, role: Role): number | undefined => {
+    const workspace = workspaces.get(id);
+    if (APP_ROLES.has(role) && workspace?.manifest.path.endsWith("Cargo.toml") && workspace.libraryEntrypoint) return ROLE_LAYERS.library;
+    return ROLE_LAYERS[role];
+  };
   const out: LayerEdgeViolation[] = [];
   for (const { edge, fromRole, toRole } of layeredWorkspaceEdges(snapshot)) {
     const fromLayer = ROLE_LAYERS[fromRole];
-    const toLayer = ROLE_LAYERS[toRole];
+    const toLayer = targetLayer(edge.to, toRole);
     if (fromLayer === undefined || toLayer === undefined || fromLayer <= toLayer) continue;
     out.push({ edge: edge.id, from: edge.from, to: edge.to, fromRole, toRole });
   }
@@ -231,9 +237,11 @@ export function externalRpcScopes(snapshot: Snapshot): Set<string> {
   return external;
 }
 
+const FFI_EXPORT_TRANSPORTS: ReadonlySet<string> = new Set(["wasm-bindgen", "uniffi", "c-abi"]);
+
 /** True when `entity` is an RPC belonging to an external-boundary scope (see {@link externalRpcScopes}). */
 export function isExternalRpcScope(entity: RefEntity, externalScopes: ReadonlySet<string>): boolean {
-  return entity.kind === "rpc" && externalScopes.has(rpcScopeKey(entity));
+  return entity.kind === "rpc" && (FFI_EXPORT_TRANSPORTS.has(entity.transport ?? "") || externalScopes.has(rpcScopeKey(entity)));
 }
 
 /**

@@ -231,7 +231,8 @@ export const cargoWorkspacesExtractor = defineExtractor({
       const base = dir === "." ? "" : `${dir}/`;
       const entrypoints: SourceRef[] = [];
       const libPath = manifest.lib?.path ? posix.normalize(base + manifest.lib.path) : `${base}src/lib.rs`;
-      if (fileSet.has(libPath)) entrypoints.push({ path: libPath, symbol: libName(manifest) });
+      const libraryEntrypoint: SourceRef | undefined = fileSet.has(libPath) ? { path: libPath, symbol: libName(manifest) } : undefined;
+      if (libraryEntrypoint) entrypoints.push(libraryEntrypoint);
       for (const bin of bins) if (fileSet.has(bin.path)) entrypoints.push({ path: bin.path, symbol: bin.name });
       const { role, runtimes } = classifyCrate(manifest, bins);
       const workspace: Workspace = {
@@ -242,6 +243,7 @@ export const cargoWorkspacesExtractor = defineExtractor({
         runtimes,
         dependencies: [...internal].sort().map((name) => makeEntityId("workspace", name)),
         entrypoints,
+        ...(libraryEntrypoint ? { libraryEntrypoint } : {}),
         manifest: { path: `${base}Cargo.toml` },
       };
       const version = manifest.inherits.version ? rootManifest?.workspace?.version : pkg.version;

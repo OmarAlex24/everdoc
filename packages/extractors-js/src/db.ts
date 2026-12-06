@@ -30,6 +30,7 @@ export interface DatabaseDriverUse { module: string; source: SourceRef }
 export interface DatabaseForeignKeysPragma { enabled: boolean; seen: boolean; sources: Array<{ enabled: boolean; source: SourceRef }> }
 export interface DatabaseSchema {
   tables: DatabaseTable[]; queries: DatabaseQuery[]; foreignKeysPragma: DatabaseForeignKeysPragma; sqliteDrivers: DatabaseDriverUse[];
+  readonlySqliteFiles?: string[];
   /** Tables that SQL migrations created and later dropped or renamed away; they no longer exist but are not unknown names either. */
   droppedTables?: string[];
 }
@@ -649,6 +650,189 @@ function extractJsSql(text: string): Embedded[] {
   }
   return out;
 }
+interface RustStructureToken { text: string; start: number; end: number; ident: boolean }
+
+function rustStructureTokens(text: string): RustStructureToken[] {
+  const out: RustStructureToken[] = [];
+  const identStart = (c: string | undefined) => c !== undefined && /[A-Za-z_]/.test(c);
+  const identPart = (c: string | undefined) => c !== undefined && /[A-Za-z0-9_]/.test(c);
+  const normalString = (start: number): number => {
+    let i = start + 1;
+    while (i < text.length) {
+      if (text[i] === "\\") i += 2;
+      else if (text[i] === '"') return i + 1;
+      else i++;
+    }
+    return i;
+  };
+  const charLiteral = (start: number): number => {
+    if (text[start + 1] === "\\") {
+      if (text[start + 2] === "u" && text[start + 3] === "{") {
+        const close = text.indexOf("}", start + 4);
+        if (close > 0 && text[close + 1] === "'") return close + 2;
+        return start;
+      }
+      const end = start + (text[start + 2] === "x" ? 6 : 4);
+      return text[end - 1] === "'" ? end : start;
+    }
+    if (text[start + 2] === "'") return start + 3;
+    const first = text.charCodeAt(start + 1), second = text.charCodeAt(start + 2);
+    if (first >= 0xd800 && first <= 0xdbff && second >= 0xdc00 && second <= 0xdfff && text[start + 3] === "'") return start + 4;
+    return start;
+  };
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i] as string;
+    if (/\s/.test(c)) { i++; continue }
+    if (text.startsWith("//", i)) {
+      const end = text.indexOf("\n", i + 2);
+      i = end < 0 ? text.length : end + 1;
+      continue;
+    }
+    if (text.startsWith("/*", i)) {
+      let depth = 1;
+      i += 2;
+      while (i < text.length && depth > 0) {
+        if (text.startsWith("/*", i)) { depth++; i += 2 }
+        else if (text.startsWith("*/", i)) { depth--; i += 2 }
+        else i++;
+      }
+      continue;
+    }
+    const raw = /^(?:br|r)(#*)"/.exec(text.slice(i, i + 12));
+    if (raw && (i === 0 || !identPart(text[i - 1]))) {
+      const content = i + raw[0].length;
+      const marker = `"${raw[1] ?? ""}`;
+      const close = text.indexOf(marker, content);
+      i = close < 0 ? text.length : close + marker.length;
+      continue;
+    }
+    if (c === '"' || (c === "b" && text[i + 1] === '"')) {
+      i = normalString(c === "b" ? i + 1 : i);
+      continue;
+    }
+    if (c === "'") {
+      const end = charLiteral(i);
+      if (end > i) { i = end; continue }
+    }
+    if (identStart(c)) {
+      const start = i++;
+      while (i < text.length && identPart(text[i])) i++;
+      out.push({ text: text.slice(start, i), start, end: i, ident: true });
+      continue;
+    }
+    out.push({ text: c, start: i, end: i + 1, ident: false });
+    i++;
+  }
+  return out;
+}
+
+function matchingParenToken(tokens: readonly RustStructureToken[], open: number): number {
+  let depth = 0;
+  for (let i = open; i < tokens.length; i++) {
+    if (tokens[i]?.text === "(") depth++;
+    else if (tokens[i]?.text === ")" && --depth === 0) return i;
+  }
+  return tokens.length - 1;
+}
+
+function splitCfgArgs(tokens: readonly RustStructureToken[]): RustStructureToken[][] {
+  const out: RustStructureToken[][] = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const c = tokens[i]?.text;
+    if (c === "(") depth++;
+    else if (c === ")") depth--;
+    else if (c === "," && depth === 0) {
+      out.push(tokens.slice(start, i));
+      start = i + 1;
+    }
+  }
+  out.push(tokens.slice(start));
+  return out.filter((part) => part.length > 0);
+}
+
+type CfgTestState = "positive" | "negative" | "other";
+function parseCfgTestPredicate(tokens: readonly RustStructureToken[]): CfgTestState {
+  const name = tokens[0];
+  if (!name?.ident) return "other";
+  if (name.text === "test") return "positive";
+  if ((name.text === "not" || name.text === "all" || name.text === "any") && tokens[1]?.text === "(") {
+    const close = matchingParenToken(tokens, 1);
+    const args = splitCfgArgs(tokens.slice(2, close)).map(parseCfgTestPredicate);
+    if (name.text === "not") {
+      const inner = args[0] ?? "other";
+      return inner === "positive" ? "negative" : inner === "negative" ? "positive" : "other";
+    }
+    if (name.text === "all") {
+      if (args.includes("negative")) return "negative";
+      return args.includes("positive") ? "positive" : "other";
+    }
+    return args.length > 0 && args.every((arg) => arg === "positive") ? "positive" : "other";
+  }
+  return "other";
+}
+
+function isTestOnlyCfgAttribute(tokens: readonly RustStructureToken[]): boolean {
+  if (tokens[0]?.text !== "cfg" || tokens[1]?.text !== "(") return false;
+  const close = matchingParenToken(tokens, 1);
+  return parseCfgTestPredicate(tokens.slice(2, close)) === "positive";
+}
+
+function matchingBracketToken(tokens: readonly RustStructureToken[], open: number): number {
+  let depth = 0;
+  for (let i = open; i < tokens.length; i++) {
+    if (tokens[i]?.text === "[") depth++;
+    else if (tokens[i]?.text === "]" && --depth === 0) return i;
+  }
+  return tokens.length - 1;
+}
+
+function rustItemEndToken(tokens: readonly RustStructureToken[], start: number): number {
+  let parens = 0, brackets = 0;
+  for (let i = start; i < tokens.length; i++) {
+    const c = tokens[i]?.text;
+    if (c === "(") parens++;
+    else if (c === ")") parens = Math.max(0, parens - 1);
+    else if (c === "[") brackets++;
+    else if (c === "]") brackets = Math.max(0, brackets - 1);
+    else if (c === ";" && parens === 0 && brackets === 0) return i;
+    else if (c === "{" && parens === 0 && brackets === 0) {
+      let depth = 1;
+      for (let j = i + 1; j < tokens.length; j++) {
+        if (tokens[j]?.text === "{") depth++;
+        else if (tokens[j]?.text === "}" && --depth === 0) return j;
+      }
+      return tokens.length - 1;
+    }
+  }
+  return tokens.length - 1;
+}
+
+function maskRustCfgTestItems(text: string): string {
+  const tokens = rustStructureTokens(text);
+  if (tokens.length === 0) return text;
+  const masked = text.split("");
+  const blank = (start: number, end: number) => {
+    for (let i = start; i < end; i++) if (masked[i] !== "\n") masked[i] = " ";
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i]?.text !== "#" || tokens[i + 1]?.text !== "[") continue;
+    const close = matchingBracketToken(tokens, i + 1);
+    if (!isTestOnlyCfgAttribute(tokens.slice(i + 2, close))) continue;
+    let item = close + 1;
+    for (;;) {
+      if (tokens[item]?.text !== "#" || tokens[item + 1]?.text !== "[") break;
+      item = matchingBracketToken(tokens, item + 1) + 1;
+    }
+    const endToken = item < tokens.length ? rustItemEndToken(tokens, item) : close;
+    const end = endToken >= 0 && endToken < tokens.length ? (tokens[endToken] as RustStructureToken).end : text.length;
+    blank((tokens[i] as RustStructureToken).start, end);
+    i = Math.max(i, endToken);
+  }
+  return masked.join("");
+}
+
 function extractRustSql(text: string): Embedded[] {
   const out: Embedded[] = [];
   for (let i = 0; i < text.length;) {
@@ -677,17 +861,117 @@ function extractRustSql(text: string): Embedded[] {
   return out;
 }
 
+const SQLITE_DRIVER_MODULE = /^(?:better-sqlite3|node:sqlite|bun:sqlite|@libsql\/client(?:\/.*)?|@effect\/sql-sqlite(?:-[\w-]+)?(?:\/.*)?)$/;
+
+function sqlJsStringEnd(text: string, start: number): number {
+  const quote = text[start] as string;
+  let i = start + 1;
+  while (i < text.length) {
+    if (text[i] === "\\") i += 2;
+    else if (text[i] === quote) return i + 1;
+    else i++;
+  }
+  return i;
+}
+
+function jsCallArgumentsEnd(text: string, open: number): number | undefined {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    const c = text[i] as string;
+    if (c === '"' || c === "'" || c === "`") { i = sqlJsStringEnd(text, i) - 1; continue }
+    if (c === "/" && text[i + 1] === "/") {
+      const end = text.indexOf("\n", i + 2);
+      i = end < 0 ? text.length : end;
+      continue;
+    }
+    if (c === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      i = end < 0 ? text.length : end + 1;
+      continue;
+    }
+    if (c === "(") depth++;
+    else if (c === ")") {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return undefined;
+}
+
+function sqliteDriverBindings(text: string): { direct: Set<string>; namespaces: Set<string> } {
+  const direct = new Set<string>(), namespaces = new Set<string>();
+  const addNamed = (body: string) => {
+    for (const part of body.split(",")) {
+      const item = /^\s*([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?\s*$/.exec(part);
+      if (item && item[1] !== "type") direct.add(item[2] ?? (item[1] as string));
+    }
+  };
+  for (const match of text.matchAll(/\bimport\s+([^'";]+?)\s+from\s*["']([^"']+)["']/gs)) {
+    if (!SQLITE_DRIVER_MODULE.test(match[2] as string)) continue;
+    let clause = (match[1] as string).trim();
+    if (clause.startsWith("{")) {
+      addNamed(clause.slice(1, clause.lastIndexOf("}") || undefined));
+      continue;
+    }
+    if (clause.startsWith("*")) {
+      const ns = /\*\s+as\s+([A-Za-z_$][\w$]*)/.exec(clause)?.[1];
+      if (ns) namespaces.add(ns);
+      continue;
+    }
+    const comma = clause.indexOf(",");
+    const first = (comma < 0 ? clause : clause.slice(0, comma)).trim();
+    if (/^[A-Za-z_$][\w$]*$/.test(first)) {
+      direct.add(first);
+      namespaces.add(first);
+    }
+    if (comma >= 0) {
+      const rest = clause.slice(comma + 1).trim();
+      if (rest.startsWith("{")) addNamed(rest.slice(1, rest.lastIndexOf("}") || undefined));
+      else {
+        const ns = /\*\s+as\s+([A-Za-z_$][\w$]*)/.exec(rest)?.[1];
+        if (ns) namespaces.add(ns);
+      }
+    }
+  }
+  for (const match of text.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\s*\(\s*["']([^"']+)["']\s*\)/g)) {
+    if (!SQLITE_DRIVER_MODULE.test(match[2] as string)) continue;
+    direct.add(match[1] as string);
+    namespaces.add(match[1] as string);
+  }
+  for (const match of text.matchAll(/\b(?:const|let|var)\s*\{([^}]+)\}\s*=\s*require\s*\(\s*["']([^"']+)["']\s*\)/g)) {
+    if (SQLITE_DRIVER_MODULE.test(match[2] as string)) addNamed(match[1] as string);
+  }
+  return { direct, namespaces };
+}
+
+function readonlySqliteOpen(file: DatabaseSourceFile): boolean {
+  if (!JS_FILE.test(file.path)) return false;
+  const bindings = sqliteDriverBindings(file.text);
+  if (bindings.direct.size === 0 && bindings.namespaces.size === 0) return false;
+  for (const match of file.text.matchAll(/\bnew\s+([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*\(/g)) {
+    const parts = (match[1] as string).replace(/\s+/g, "").split(".");
+    const calleeMatches = parts.length === 1 ? bindings.direct.has(parts[0] as string) : bindings.namespaces.has(parts[0] as string);
+    if (!calleeMatches) continue;
+    const open = (match.index ?? 0) + match[0].lastIndexOf("(");
+    const end = jsCallArgumentsEnd(file.text, open);
+    const args = end === undefined ? "" : file.text.slice(open + 1, end - 1);
+    if (/\b(?:readonly|readOnly)\s*:\s*true\b/.test(args) || /\bOPEN_READONLY\b/.test(args) || /\bmode=ro\b/i.test(args)) return true;
+  }
+  return false;
+}
+
 function scanDrivers(file: DatabaseSourceFile, ls: Lines): DatabaseDriverUse[] {
   const out: DatabaseDriverUse[] = [];
   const add = (module: string, offset: number) => out.push({ module, source: refAt(ls, file.path, offset) });
+  const text = /\.rs$/i.test(file.path) ? maskRustCfgTestItems(file.text) : file.text;
   if (JS_FILE.test(file.path)) {
     const re = /(?:\bimport\s+(?:[^'";]+?\s+from\s+)?|\bexport\s+[^'";]+?\s+from\s+|\brequire\s*\(\s*)(["'])([^"']+)\1/g;
-    for (const m of file.text.matchAll(re)) {
+    for (const m of text.matchAll(re)) {
       const mod = m[2] as string;
-      if (/^(?:better-sqlite3|node:sqlite|bun:sqlite|@libsql\/client(?:\/.*)?|@effect\/sql-sqlite(?:-[\w-]+)?(?:\/.*)?)$/.test(mod)) add(mod, (m.index ?? 0) + m[0].lastIndexOf(mod));
+      if (SQLITE_DRIVER_MODULE.test(mod)) add(mod, (m.index ?? 0) + m[0].lastIndexOf(mod));
     }
   } else if (/\.rs$/i.test(file.path)) {
-    for (const m of file.text.matchAll(/\b(rusqlite|sqlx::(?:sqlite|Sqlite)[A-Za-z0-9_:]*)\b/g)) add(m[1] as string, m.index ?? 0);
+    for (const m of text.matchAll(/\b(rusqlite|sqlx::(?:sqlite|Sqlite)[A-Za-z0-9_:]*)\b/g)) add(m[1] as string, m.index ?? 0);
   }
   return out;
 }
@@ -1017,6 +1301,7 @@ export function analyzeDatabase(input: AnalyzeDatabaseInput): DatabaseSchema {
   const files = [...input.files].filter((f) => INPUT_FILE.test(f.path)).sort((a, b) => cmp(a.path, b.path));
   const lineMaps = new Map(files.map((f) => [f.path, lines(f.text)]));
   const drivers = files.flatMap((f) => scanDrivers(f, lineMaps.get(f.path) as Lines)).sort((a, b) => cmp(a.module, b.module) || compareRefs(a.source, b.source));
+  const readonlySqliteFiles = files.filter(readonlySqliteOpen).map((file) => file.path).sort(cmp);
   const driverFiles = new Set(drivers.map((d) => d.source.path));
   const sqlDefs: ParsedTable[] = [], declarative: ParsedTable[] = [], sqlAlters: ParsedAlter[] = [], sqlIndexes: ParsedIndex[] = [], ddl: ParsedDdl[] = [], pragmas: Array<{ enabled: boolean; source: SourceRef }> = [], queries: DatabaseQuery[] = [];
   for (const file of files) {
@@ -1024,10 +1309,11 @@ export function analyzeDatabase(input: AnalyzeDatabaseInput): DatabaseSchema {
     if (/\.prisma$/i.test(file.path)) { declarative.push(...extractPrisma(file, ls)); continue }
     const isSql = /\.sql$/i.test(file.path), isJs = JS_FILE.test(file.path), isRs = /\.rs$/i.test(file.path);
     if (!isSql && !isJs && !isRs) continue;
-    const embedded = isSql ? [{ text: file.text, start: 0, end: file.text.length }] : isJs ? extractJsSql(file.text) : extractRustSql(file.text);
-    const dialect = dialectFor(file, driverFiles.size > 0);
+    const scanFile = isRs ? { ...file, text: maskRustCfgTestItems(file.text) } : file;
+    const embedded = isSql ? [{ text: scanFile.text, start: 0, end: scanFile.text.length }] : isJs ? extractJsSql(scanFile.text) : extractRustSql(scanFile.text);
+    const dialect = dialectFor(scanFile, driverFiles.size > 0);
     for (const part of embedded) for (const statement of splitSqlStatements(part.text, part.start)) {
-      const parsed = parseSqlStatement(statement.text, refAt(ls, file.path, statement.start), dialect, isSql || isJs, !isSql);
+      const parsed = parseSqlStatement(statement.text, refAt(ls, file.path, statement.start), dialect, isSql || isJs || isRs, !isSql);
       sqlDefs.push(...parsed.tables); sqlAlters.push(...parsed.alters); sqlIndexes.push(...parsed.indexes); ddl.push(...parsed.ddl); pragmas.push(...parsed.pragmas); queries.push(...parsed.queries);
     }
   }
@@ -1041,7 +1327,7 @@ export function analyzeDatabase(input: AnalyzeDatabaseInput): DatabaseSchema {
   queries.sort((a, b) => compareRefs(a.source, b.source) || cmp(a.sql, b.sql));
   attachQueries(tables, queries);
   const pragmaSources = pragmas.sort((a, b) => compareRefs(a.source, b.source)).map((p) => ({ enabled: p.enabled, source: p.source }));
-  return { tables, queries, foreignKeysPragma: { enabled: pragmaSources.some((p) => p.enabled), seen: pragmaSources.length > 0, sources: pragmaSources }, sqliteDrivers: drivers, ...(dropped.length ? { droppedTables: dropped } : {}) };
+  return { tables, queries, foreignKeysPragma: { enabled: pragmaSources.some((p) => p.enabled), seen: pragmaSources.length > 0, sources: pragmaSources }, sqliteDrivers: drivers, ...(readonlySqliteFiles.length ? { readonlySqliteFiles } : {}), ...(dropped.length ? { droppedTables: dropped } : {}) };
 }
 
 function fieldFor(c: DatabaseColumn): Field {

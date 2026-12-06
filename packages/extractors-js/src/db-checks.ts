@@ -88,7 +88,7 @@ const predicate = (index: DatabaseIndex) => index.where ?? "";
 const MIGRATION_TABLES = new Set(["_prisma_migrations", "schema_migrations", "flyway_schema_history", "alembic_version", "knex_migrations", "knex_migrations_lock"]);
 const isMigrationTable = (table: string) => MIGRATION_TABLES.has(table) || /_migrations$/.test(table);
 /** One-time migrations and maintenance/dev scripts run rarely or once, so per-query index coverage does not apply. */
-const ONE_TIME_SQL_PATH = /(^|\/)(?:migrations?|scripts)\//i;
+const ONE_TIME_SQL_PATH = /(^|\/)(?:migrations?|migrate|seeds?|scripts)\//i;
 
 function simpleIndexes(table: DatabaseTable): DatabaseIndex[] {
   return table.indexes.filter((index) => index.expression !== true && index.columns.length > 0);
@@ -263,8 +263,16 @@ function auditUnknownTables(model: DatabaseSchema, scope: DatabaseAuditScope | u
   // Tables a migration dropped or renamed away were real schema objects: a query on them is stale, not a typo we can prove.
   const known = new Set([...model.tables.map((table) => table.name), ...(model.droppedTables ?? [])]);
   const visible = scope ? visibleTableCounter(model, scope) : undefined;
+  const readonlyFiles = new Set(model.readonlySqliteFiles ?? []);
+  const overlapsKnown = new Map<string, boolean>();
+  for (const query of model.queries) {
+    if (overlapsKnown.get(query.source.path) === true) continue;
+    if (query.tables.some((item) => known.has(item.table))) overlapsKnown.set(query.source.path, true);
+  }
   const out: DatabaseFinding[] = [];
   for (const query of model.queries) {
+    if (ONE_TIME_SQL_PATH.test(query.source.path)) continue;
+    if (readonlyFiles.has(query.source.path) && overlapsKnown.get(query.source.path) !== true) continue;
     if (visible && visible(query.source.path) < 3) continue;
     const ctes = new Set(query.ctes);
     const unknown = [...new Set(query.tables.map((item) => item.table))]
