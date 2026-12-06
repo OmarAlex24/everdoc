@@ -5,6 +5,7 @@ import type { ArchGraph, Flow, Workspace } from "./graph.js";
 import type { History } from "./history.js";
 import type { Insights } from "./insights.js";
 import type { EngineeringRule } from "./rules.js";
+import type { Finding } from "./findings.js";
 import type { VisualFlow } from "./visual.js";
 
 /**
@@ -73,6 +74,8 @@ export interface Snapshot {
   insights?: Insights;
   /** Engineering rules synthesized from the structure, insights, and docs. */
   rules?: EngineeringRule[];
+  /** Deterministic, evidence-backed findings (absent in snapshots built by older versions). */
+  findings?: Finding[];
   /** Screenshot walkthroughs configured in `visualFlows`. */
   visualFlows?: VisualFlow[];
   diagnostics: Diagnostic[];

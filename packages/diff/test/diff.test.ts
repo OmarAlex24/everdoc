@@ -179,3 +179,29 @@ describe("evidence and release notes", () => {
     expect(diff.headline).toBe("No structural changes");
   });
 });
+
+describe("findings diff", () => {
+  it("diffs findings by stable id into introduced, resolved, and persisting", () => {
+    const finding = (id: string) => ({
+      id: `ipc/missing/${id}`,
+      check: "ipc/missing",
+      tier: "defect" as const,
+      basis: "proven" as const,
+      severity: "error" as const,
+      title: id,
+      why: "why",
+      fix: "fix",
+      location: { path: "apps/desktop/src/preload.ts", line: 1 },
+      evidence: [],
+    });
+    const base = makeSnapshot({});
+    const head = makeSnapshot({ channel: "nightly", commit: "b".repeat(40) });
+    base.findings = [finding("aaaaaaaaaaaa"), finding("bbbbbbbbbbbb")];
+    head.findings = [finding("bbbbbbbbbbbb"), finding("cccccccccccc")];
+    const diff = diffSnapshots(base, head);
+    expect(diff.findings?.introduced.map((item) => item.id)).toEqual(["ipc/missing/cccccccccccc"]);
+    expect(diff.findings?.resolved.map((item) => item.id)).toEqual(["ipc/missing/aaaaaaaaaaaa"]);
+    expect(diff.findings?.persisting.map((item) => item.id)).toEqual(["ipc/missing/bbbbbbbbbbbb"]);
+    expect(diff.summary.findingsIntroduced).toBe(1);
+  });
+});

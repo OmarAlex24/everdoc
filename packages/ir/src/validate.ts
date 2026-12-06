@@ -38,6 +38,8 @@ import { computeSnapshotContentHash } from "./hash.js";
 import type { CommitInfo, History, ReleaseInfo } from "./history.js";
 import { CO_CHANGE_SCOPES, ORPHAN_REASONS, READING_STEP_KINDS } from "./insights.js";
 import type { CoChange, CommitRef, Hotspot, Insights, InsightsWindow, LayerEdgeViolation, OrphanContract, ReadingStep } from "./insights.js";
+import { FINDING_BASES, FINDING_TIERS, findingSeverity } from "./findings.js";
+import type { Finding } from "./findings.js";
 import { RULE_CATEGORIES } from "./rules.js";
 import type { EngineeringRule, RuleEvidence } from "./rules.js";
 import { VISUAL_FLOW_SOURCES } from "./visual.js";
@@ -683,6 +685,24 @@ const ruleV = object<EngineeringRule>({
   appliesTo: opt(array(nonEmpty)),
 });
 
+const findingV = object<Finding>({
+  id: nonEmpty,
+  check: nonEmpty,
+  tier: oneOf(FINDING_TIERS),
+  basis: oneOf(FINDING_BASES),
+  severity: oneOf(SEVERITIES),
+  title: nonEmpty,
+  why: nonEmpty,
+  fix: nonEmpty,
+  docs: opt(nonEmpty),
+  location: sourceRefV,
+  workspace: opt(nonEmpty),
+  entity: opt(nonEmpty),
+  evidence: array(object<RuleEvidence>({ text: str, path: opt(relativePath), line: opt(int(1)), entity: opt(nonEmpty), workspace: opt(nonEmpty), commit: opt(commitRefV) })),
+  peers: opt(object<NonNullable<Finding["peers"]>>({ comply: int(0), total: int(0), samples: array(sourceRefV) })),
+  history: opt(object<NonNullable<Finding["history"]>>({ hotspot: bool, fixes: int(0) })),
+});
+
 const visualImageV = object<VisualImage>({ path: relativePath, hash: hashV, width: opt(int(1)), height: opt(int(1)) });
 
 const visualFlowV = object<VisualFlow>({
@@ -726,6 +746,7 @@ const snapshotV = object<Snapshot>({
   history: opt(historyV),
   insights: opt(insightsV),
   rules: opt(array(ruleV)),
+  findings: opt(array(findingV)),
   visualFlows: opt(array(visualFlowV)),
   diagnostics: array(diagnosticV),
 });
@@ -844,6 +865,21 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
         ref(workspaces, "workspace", item.workspace, `$.rules[${i}].evidence[${j}].workspace`);
       }),
     );
+  }
+
+  if (snapshot.findings) {
+    ids(snapshot.findings, "$.findings");
+    snapshot.findings.forEach((finding, i) => {
+      ref(workspaces, "workspace", finding.workspace, `$.findings[${i}].workspace`);
+      ref(entities, "entity", finding.entity, `$.findings[${i}].entity`);
+      if (finding.severity !== findingSeverity(finding.tier)) ctx.fail(`$.findings[${i}].severity`, "invalid-value", `severity must match tier "${finding.tier}"`);
+      const peers = finding.peers;
+      if (peers && peers.comply > peers.total) ctx.fail(`$.findings[${i}].peers.comply`, "invalid-value", "comply cannot exceed total");
+      finding.evidence.forEach((item, j) => {
+        ref(entities, "entity", item.entity, `$.findings[${i}].evidence[${j}].entity`);
+        ref(workspaces, "workspace", item.workspace, `$.findings[${i}].evidence[${j}].workspace`);
+      });
+    });
   }
 
   if (snapshot.visualFlows) {

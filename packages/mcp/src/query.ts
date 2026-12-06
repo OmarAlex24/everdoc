@@ -1,4 +1,4 @@
-import { computeBlastRadius, entityShapes, formatTypeShape, makeEntityId, shapeReferences, refEntityKindLabel, type Hotspot, type RuleCategory, type Flow, type GraphEdge, type GraphNode, type RefEntity, type Snapshot, type SourceRef, type TypeShape, type Workspace } from "@everdoc/ir";
+import { computeBlastRadius, entityShapes, formatTypeShape, makeEntityId, shapeReferences, refEntityKindLabel, FINDING_TIERS, type FindingTier, type Hotspot, type RuleCategory, type Flow, type GraphEdge, type GraphNode, type RefEntity, type Snapshot, type SourceRef, type TypeShape, type Workspace } from "@everdoc/ir";
 import { flowDocPath, permalink, planPages } from "@everdoc/llms";
 
 export const SEARCH_TYPES = ["entity", "workspace", "flow", "doc"] as const;
@@ -410,6 +410,36 @@ export function hotspotsOf(snapshot: Snapshot, channel: string, options: { scope
     window: insights.window,
     totals: { files: insights.hotspots.files.length, workspaces: insights.hotspots.workspaces.length, entities: insights.hotspots.entities.length, "co-changes": insights.coChanges.length, orphans: insights.orphans.length },
     ...Object.fromEntries(scopes.map((scope) => [scope, sections[scope]()])),
+  };
+}
+
+export const FINDING_QUERY_TIERS = FINDING_TIERS;
+
+/** Deterministic findings, optionally filtered by tier, check, entity, or repository path. */
+export function findingsOf(snapshot: Snapshot, channel: string, options: { tier?: FindingTier; check?: string; entity?: string; path?: string; limit?: number } = {}) {
+  const limit = options.limit ?? 50;
+  const workspaces = new Map(snapshot.workspaces.map((workspace) => [workspace.id, workspace.name]));
+  const all = (snapshot.findings ?? []).filter(
+    (finding) =>
+      (!options.tier || finding.tier === options.tier) &&
+      (!options.check || finding.check === options.check) &&
+      (!options.entity || finding.entity === options.entity) &&
+      (!options.path || finding.location.path === options.path || finding.location.path.endsWith(`/${options.path}`)),
+  );
+  return {
+    channel,
+    total: all.length,
+    counts: {
+      defects: all.filter((finding) => finding.tier === "defect").length,
+      risks: all.filter((finding) => finding.tier === "risk").length,
+      hygiene: all.filter((finding) => finding.tier === "hygiene").length,
+    },
+    findings: all.slice(0, limit).map((finding) => ({
+      ...finding,
+      ...(finding.workspace ? { workspaceName: workspaces.get(finding.workspace) ?? finding.workspace } : {}),
+      permalink: permalink(snapshot, finding.location),
+    })),
+    ...(all.length > limit ? { truncated: all.length - limit } : {}),
   };
 }
 

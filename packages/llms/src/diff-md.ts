@@ -101,6 +101,16 @@ export function renderDiffMarkdown(diff: SnapshotDiff, options: DiffMarkdownOpti
     }
   }
 
+  const findings = diff.findings ?? { introduced: [], resolved: [], persisting: [] };
+  if (findings.introduced.length + findings.resolved.length + findings.persisting.length > 0) {
+    lines.push("## Findings", "", `**${findings.introduced.length} introduced** · ${findings.persisting.length} persisting · ${findings.resolved.length} resolved.`, "");
+    if (findings.introduced.length > 0) {
+      lines.push(table(["Severity", "Check", "Finding", "Location"], findings.introduced.map((finding) => [finding.severity, code(finding.check), finding.title, code(`${finding.location.path}${finding.location.line ? `:${finding.location.line}` : ""}`)])).trimEnd(), "");
+    }
+    if (findings.resolved.length > 0) lines.push(`Resolved: ${findings.resolved.slice(0, 20).map((finding) => code(finding.title)).join(", ")}${findings.resolved.length > 20 ? ", …" : ""}`, "");
+    if (findings.persisting.length > 0) lines.push(`_${findings.persisting.length} persisting finding${findings.persisting.length === 1 ? "" : "s"} are not listed here._`, "");
+  }
+
   const g = diff.graph;
   if (g.nodesAdded.length + g.nodesRemoved.length + g.edgesAdded.length + g.edgesRemoved.length + g.layerViolations.length > 0) {
     lines.push("## Architecture", "");

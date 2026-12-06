@@ -1,5 +1,5 @@
 import { diffSnapshots } from "@everdoc/diff";
-import { DIFF_SEVERITIES, REF_ENTITY_KINDS, RULE_CATEGORIES, type RuleCategory, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
+import { DIFF_SEVERITIES, REF_ENTITY_KINDS, RULE_CATEGORIES, type FindingTier, type RuleCategory, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
 import { renderAgentsRulesMarkdown, renderCursorRuleMdc, renderMarkdownPages, renderSkillMarkdown } from "@everdoc/llms";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -7,7 +7,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { DataSource } from "./data-source.js";
-import { architecture, docDetails, entityDetails, findEntity, findFlow, flowDetails, HOTSPOT_QUERY_SCOPES, hotspotsOf, impactOf, rulesOf, search, SEARCH_TYPES, usagesOf, type HotspotQueryScope } from "./query.js";
+import { architecture, docDetails, entityDetails, findEntity, findFlow, flowDetails, FINDING_QUERY_TIERS, HOTSPOT_QUERY_SCOPES, findingsOf, hotspotsOf, impactOf, rulesOf, search, SEARCH_TYPES, usagesOf, type HotspotQueryScope } from "./query.js";
 
 export const MCP_SERVER_NAME = "everdoc";
 export const MCP_SERVER_VERSION = "0.1.0";
@@ -20,7 +20,7 @@ export interface EverdocMcpOptions {
 }
 
 const INSTRUCTIONS = `Everdoc exposes a repository's architecture, compiled from source by static analysis (no LLM): workspaces, protocol edges, reference entities (CLI commands, env vars, RPC methods, HTTP routes, IPC channels, MCP tools, UI routes, schemas), execution flows, documentation drift, and structural diffs between release channels.
-Start with \`search\` to find IDs, then \`get_entity\` / \`find_usages\` / \`get_flow\`. Use \`get_architecture\` for the big picture and \`diff_channels\` for what changed between channels (breaking changes come with commit/PR evidence). Before editing, call \`get_impact\` for the blast radius of a workspace or entity, \`get_hotspots\` for files that keep absorbing fixes and files that change together, and \`get_rules\` for the repository's evidence-backed engineering rules. Every tool accepts an optional \`channel\`. Rendered Markdown pages are available as \`docs://{channel}/{path}\` resources.`;
+Start with \`search\` to find IDs, then \`get_entity\` / \`find_usages\` / \`get_flow\`. Use \`get_architecture\` for the big picture and \`diff_channels\` for what changed between channels (breaking changes come with commit/PR evidence). Before editing, call \`get_impact\` for the blast radius of a workspace or entity, \`get_hotspots\` for files that keep absorbing fixes and files that change together, and \`get_rules\` for the repository's evidence-backed engineering rules. Call \`get_findings\` for deterministic defects, risks, and hygiene findings. Every tool accepts an optional \`channel\`. Rendered Markdown pages are available as \`docs://{channel}/{path}\` resources.`;
 
 const pageCache = new WeakMap<Snapshot, Record<string, string>>();
 const diffCache = new WeakMap<Snapshot, WeakMap<Snapshot, SnapshotDiff>>();
@@ -223,6 +223,7 @@ export function createEverdocMcpServer(dataSource: DataSource, options: EverdocM
               .map((note) => ({ ...note, sections: note.sections.map((section) => ({ kind: section.kind, title: section.title, total: section.items.length, items: section.items.slice(0, 50).map((item) => ({ ...item, entities: item.entities.slice(0, 5) })) })) }))
           : diff.notes.map((note) => ({ subsystem: note.subsystem, headline: note.headline, sections: Object.fromEntries(note.sections.map((section) => [section.kind, section.items.length])) })),
         layerViolations: diff.graph.layerViolations.filter((violation) => violation.status !== "persisting"),
+        findings: { introduced: (diff.findings?.introduced ?? []).slice(0, max), introducedTotal: diff.findings?.introduced.length ?? 0, persisting: diff.findings?.persisting.length ?? 0, resolved: diff.findings?.resolved.length ?? 0 },
         docs: { becameStale: diff.docs.becameStale.map((page) => page.path), fixed: diff.docs.fixed.map((page) => page.path) },
       };
     }),
@@ -302,6 +303,27 @@ export function createEverdocMcpServer(dataSource: DataSource, options: EverdocM
         return { isError: true, content: [{ type: "text", text: (error as Error).message }] };
       }
     },
+  );
+
+  server.registerTool(
+    "get_findings",
+    {
+      title: "Get deterministic findings",
+      description: "Evidence-backed defects, risks, and hygiene findings synthesized by hard anti-noise gates: broken IPC/contract wiring, layer violations, duplicate or broken HTTP calls, unsafe env exposure, Electron hardening, and untyped boundaries.",
+      inputSchema: {
+        channel: channelArg,
+        tier: z.enum(FINDING_QUERY_TIERS).optional().describe("Only findings of this tier."),
+        check: z.string().optional().describe("Exact check id, e.g. `ipc/invoke-without-handler`."),
+        entity: z.string().optional().describe("Entity ID the finding belongs to."),
+        path: z.string().optional().describe("Repository path (a suffix also works)."),
+        limit: z.number().int().min(1).max(200).optional().describe("Maximum findings (default 50)."),
+      },
+      annotations: readOnly,
+    },
+    tool(async ({ channel, tier, check, entity, path, limit }: { channel?: string; tier?: FindingTier; check?: string; entity?: string; path?: string; limit?: number }) => {
+      const loaded = await load(channel);
+      return findingsOf(loaded.snapshot, loaded.channel, { ...(tier ? { tier } : {}), ...(check ? { check } : {}), ...(entity ? { entity } : {}), ...(path ? { path } : {}), ...(limit ? { limit } : {}) });
+    }),
   );
 
   server.registerTool(

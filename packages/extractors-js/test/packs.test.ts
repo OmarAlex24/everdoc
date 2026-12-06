@@ -37,7 +37,7 @@ async function run(files: Record<string, string>, extractors: Extractor[]) {
     });
   }
   const linkCount = (entity: string, role: EntityLink["role"]) => links.filter((link) => link.entity === entity && link.role === role).length;
-  return { entities, links, linkCount };
+  return { entities, links, linkCount, facts };
 }
 
 const contracts = `
@@ -201,5 +201,48 @@ describe("Effect packs", () => {
     expect(linkCount("ipc-channel:preview%3Ainput", "call")).toBe(1);
     expect(linkCount("ipc-channel:preview%3Apick", "handle")).toBe(1);
     expect(linkCount("ipc-channel:preview%3Apick", "call")).toBe(1);
+  });
+});
+
+describe("findings evidence capture", () => {
+  it("captures BrowserWindow webPreferences and explicit IPC roles", async () => {
+    const { entities, facts } = await run(
+      {
+        "main.ts": `
+          import { BrowserWindow, ipcMain } from "electron";
+          export const win = new BrowserWindow({ webPreferences: { nodeIntegration: true, contextIsolation: false, sandbox: false } });
+          ipcMain.handle("app:pick", () => ({ ok: true }));
+          ipcMain.on("app:push", () => undefined);
+        `,
+        "preload.ts": `
+          import { ipcRenderer } from "electron";
+          export const pick = () => ipcRenderer.invoke("app:pick");
+          export const push = (value) => ipcRenderer.send("app:push", value);
+        `,
+      },
+      [ipcExtractor],
+    );
+    const windowFact = facts.query({ type: "electron.browser-window" })[0];
+    expect(windowFact).toBeDefined();
+    expect(windowFact?.data["args"]).toMatchObject({ options: { kind: "object" } });
+    expect(JSON.stringify(windowFact?.data)).toContain("nodeIntegration");
+    expect(entities.get("ipc-channel:app%3Apick")?.attributes).toMatchObject({ invoke: true, send: false, handle: true, listenMain: false });
+    expect(entities.get("ipc-channel:app%3Apush")?.attributes).toMatchObject({ invoke: false, send: true, handle: false, listenMain: true });
+  });
+
+  it("captures secret-in-log operands without capturing values", () => {
+    const emitted: Array<{ type: string; key: string; data: Record<string, unknown> }> = [];
+    envExtractor.file?.({
+      config: resolveConfig({ repo: { url: "https://github.com/acme/todo" } }),
+      repoRoot: "/repo",
+      workspace: { id: "workspace:@acme/server", name: "@acme/server", path: "apps/server", role: "server", runtimes: ["node"], dependencies: [], entrypoints: [], manifest: { path: "apps/server/package.json" } },
+      path: "apps/server/src/log.ts",
+      language: "ts",
+      text: 'const token = process.env.ACME_TOKEN;\nconsole.log("token", process.env.ACME_TOKEN);\nconsole.log("safe", process.env.ACME_MODE);',
+      emit: (fact) => emitted.push(fact as never),
+      report: () => {},
+    });
+    expect(emitted.filter((fact) => fact.type === "env.secret-log").map((fact) => fact.key)).toEqual(["ACME_TOKEN", "ACME_MODE"]);
+    expect(JSON.stringify(emitted)).not.toContain("super-secret");
   });
 });

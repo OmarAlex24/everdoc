@@ -37,6 +37,7 @@ interface RouteInfo {
   response?: TypeShape;
   description?: string;
   handler?: StaticValue;
+  definitionRefs?: SourceRef[];
 }
 
 /** Route path from a literal/template (`${PREFIX}/x` folds; dynamic parts become `:param`). */
@@ -82,7 +83,13 @@ export const httpExtractor = defineExtractor({
     const routes = new Map<string, RouteInfo>();
     const add = (info: RouteInfo) => {
       const id = makeEntityId("http-route", info.method, info.path);
-      if (!routes.has(id)) routes.set(id, info);
+      const existing = routes.get(id);
+      if (!existing) {
+        info.definitionRefs = [info.source];
+        routes.set(id, info);
+      } else if (!existing.definitionRefs?.some((ref) => ref.path === info.source.path && ref.line === info.source.line)) {
+        existing.definitionRefs?.push(info.source);
+      }
       return id;
     };
 
@@ -191,6 +198,7 @@ export const httpExtractor = defineExtractor({
         source: info.source,
         attributes: { framework: info.framework },
       };
+      if ((info.definitionRefs?.length ?? 0) > 1) entity.attributes = { ...entity.attributes, routeDefinitions: info.definitionRefs?.length ?? 0, definitionSources: JSON.stringify([...(info.definitionRefs ?? [])].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : (a.line ?? 0) - (b.line ?? 0)))) };
       if (info.name) entity.attributes = { ...entity.attributes, endpoint: info.name };
       if (info.workspace) entity.workspace = info.workspace;
       const params = httpPathParams(info.path);

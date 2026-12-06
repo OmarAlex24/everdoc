@@ -4,7 +4,7 @@
  * breaking-change rules, graph and layer changes, docs drift, commit/PR evidence, and
  * subsystem release notes.
  */
-export { diffSnapshots, changedEntityPaths, type DiffOptions } from "./diff.js";
+export { diffSnapshots, diffFindings, changedEntityPaths, type DiffOptions } from "./diff.js";
 export { ShapeComparer, SEVERITY_RANK, maxSeverity, type ShapeResolver, type Variance } from "./shape.js";
 export { compareEntities, entityTier, signatureHash, type Tier } from "./entities.js";
 export { ROLE_LAYERS, layerViolations } from "@everdoc/ir";

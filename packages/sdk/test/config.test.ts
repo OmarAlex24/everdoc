@@ -42,6 +42,7 @@ describe("resolveConfig", () => {
       flows: { pin: [], maxKeyFlows: 12 },
       extractors: { enable: [], disable: [], custom: [] },
       llm: { mode: "off" },
+      findings: { ignore: [] },
       visualFlows: [],
     });
   });
@@ -219,5 +220,32 @@ describe("resolveConfig", () => {
   it("rejects non-http repo URLs and URLs without a path", () => {
     expect(issuesOf({ repo: { url: "ftp://example.com/a/b" } })).toEqual(["repo.url: must be an http(s) URL"]);
     expect(issuesOf({ repo: { url: "https://github.com" } })).toEqual(["repo.url: must include the repository path"]);
+  });
+
+  it("validates findings.ignore and resolves deterministic defaults", () => {
+    expect(resolveConfig(minimal).findings).toEqual({ ignore: [] });
+    const resolved = resolveConfig({
+      ...minimal,
+      findings: {
+        ignore: [
+          { check: "security/secret-in-log", reason: "development fixture" },
+          { check: "ipc/invoke-without-handler", path: "apps/desktop/**", reason: "legacy bridge migration" },
+        ],
+      },
+    });
+    expect(resolved.findings.ignore).toEqual([
+      { check: "ipc/invoke-without-handler", path: "apps/desktop/**", reason: "legacy bridge migration" },
+      { check: "security/secret-in-log", reason: "development fixture" },
+    ]);
+    expect(
+      issuesOf({
+        ...minimal,
+        findings: { ignore: [{ check: "", reason: "" }, { check: "x", path: "", reason: "ok" }] },
+      }),
+    ).toEqual([
+      "findings.ignore[0].check: must be a non-empty finding check id",
+      "findings.ignore[0].reason: must explain why the finding is suppressed",
+      "findings.ignore[1].path: must be a non-empty repository-relative path or glob",
+    ]);
   });
 });

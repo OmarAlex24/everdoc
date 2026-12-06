@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { changedEntityPaths, diffSnapshots } from "@everdoc/diff";
 import { collectGitRangeCommits } from "@everdoc/engine";
@@ -141,4 +141,27 @@ export function writeLlmsOutputs(outDir: string, options: WriteLlmsOptions = {})
   result.files = files;
   options.log?.(`llms: ${files} files (llms.txt ${result.bytes.llmsTxt} B; ${Object.entries(result.bytes.full).map(([name, size]) => `${name}/llms-full.txt ${size} B`).join(", ")})`);
   return result;
+}
+
+/** Copy Markdown mirror pages that have no HTML counterpart into the static build output. */
+export function copyMarkdownMirror(dataDir: string, outDir: string): number {
+  let copied = 0;
+  const walk = (dir: string) => {
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir)) {
+      const path = join(dir, entry);
+      if (statSync(path).isDirectory()) {
+        walk(path);
+      } else if (entry.endsWith(".md")) {
+        const target = join(outDir, path.slice(dataDir.length + 1));
+        if (!existsSync(target)) {
+          mkdirSync(dirname(target), { recursive: true });
+          copyFileSync(path, target);
+          copied++;
+        }
+      }
+    }
+  };
+  walk(dataDir);
+  return copied;
 }

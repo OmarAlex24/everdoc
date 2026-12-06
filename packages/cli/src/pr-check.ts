@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { extractChannel, findConfig, loadConfig, resolveLocalRef, resolveLocalRepo, selectExtractors, type ChannelLock } from "@everdoc/engine";
 import { builtInExtractors } from "./extractors.js";
-import { formatPermalink, formatTypeShape, refEntityKindLabel, repoWebUrl, type DocStatusChange, type EntityChange, type FieldChange, type LayerViolation, type Snapshot, type SnapshotDiff, type TypeShape } from "@everdoc/ir";
+import { formatPermalink, formatTypeShape, refEntityKindLabel, repoWebUrl, type DocStatusChange, type EntityChange, type Finding, type FieldChange, type LayerViolation, type Snapshot, type SnapshotDiff, type TypeShape } from "@everdoc/ir";
 import { resolveConfig, type ResolvedConfig } from "@everdoc/sdk";
 import { computeDiff } from "./outputs.js";
 
@@ -52,6 +52,9 @@ export interface PrCheckFindings {
   docs: DocStatusChange[];
   /** Of {@link docs}, those with broken links. */
   brokenDocs: number;
+  /** Deterministic findings introduced by the head. Persisting findings are counted, not listed. */
+  introducedFindings: Finding[];
+  persistingFindings: number;
 }
 
 export interface GateResult {
@@ -111,6 +114,8 @@ export function prFindings(result: Pick<PrCheckResult, "diff" | "head">): PrChec
     persistingViolations: diff.graph.layerViolations.filter((violation) => violation.status === "persisting").length,
     docs,
     brokenDocs: docs.filter((doc) => doc.after === "broken").length,
+    introducedFindings: diff.findings?.introduced ?? [],
+    persistingFindings: diff.findings?.persisting.length ?? 0,
   };
 }
 
@@ -129,9 +134,10 @@ interface Limits {
   notable: number;
   violations: number;
   docs: number;
+  findings: number;
 }
 
-const INITIAL_LIMITS: Limits = { breaking: 25, fields: 12, notable: 40, violations: 25, docs: 25 };
+const INITIAL_LIMITS: Limits = { breaking: 25, fields: 12, notable: 40, violations: 25, docs: 25, findings: 30 };
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 /** Inline code that survives backticks and table pipes. */
@@ -177,6 +183,7 @@ function render(result: PrCheckResult, findings: PrCheckFindings, gates: GateRes
     findings.breaking.length ? plural(findings.breaking.length, "breaking change") : "",
     findings.layerViolations.length ? plural(findings.layerViolations.length, "new layer violation") : "",
     findings.docs.length ? plural(findings.docs.length, "doc drifted", "docs drifted") : "",
+    findings.introducedFindings.length ? plural(findings.introducedFindings.length, "new deterministic finding") : "",
   ].filter(Boolean);
   const icon = tripped.length > 0 ? "❌" : problems.length > 0 ? "⚠️" : "✅";
   const status = tripped.length > 0 ? `${plural(tripped.length, "policy gate")} failed` : problems.length > 0 ? "passed with findings" : "no architectural risk found";
@@ -238,6 +245,21 @@ function render(result: PrCheckResult, findings: PrCheckFindings, gates: GateRes
     lines.push("");
   }
 
+  if (findings.introducedFindings.length > 0 || findings.persistingFindings > 0) {
+    lines.push(`### Deterministic findings (${findings.introducedFindings.length} new)`, "");
+    if (findings.introducedFindings.length > 0) {
+      lines.push("| Severity | Check | Finding | Location | Fix |", "| --- | --- | --- | --- | --- |");
+      for (const finding of findings.introducedFindings.slice(0, limits.findings)) {
+        const label = `${finding.location.path}${finding.location.line !== undefined ? `:${finding.location.line}` : ""}`;
+        const url = repo ? formatPermalink(repo, head.meta.commit, finding.location) : undefined;
+        lines.push(`| ${finding.severity} | ${code(finding.check)} | ${cell(truncate(finding.title, 110))} | ${url ? `[${code(label)}](${url})` : code(label)} | ${cell(truncate(finding.fix, 120))} |`);
+      }
+      lines.push(...more(findings.introducedFindings.length, limits.findings, "new findings"));
+    }
+    if (findings.persistingFindings > 0) lines.push("", `${plural(findings.persistingFindings, "persisting finding")} unchanged by this PR (not listed).`);
+    lines.push("");
+  }
+
   if (findings.docs.length > 0) {
     lines.push(`### Documentation drift (${findings.docs.length})`, "", "| Doc | Status | Drift |", "| --- | --- | --- |");
     for (const doc of findings.docs.slice(0, limits.docs)) {
@@ -293,12 +315,15 @@ export function prCheckJson(result: PrCheckResult, gates: PrCheckGates = {}): Re
       persistingLayerViolations: findings.persistingViolations,
       brokenDocs: findings.brokenDocs,
       staleDocs: findings.docs.length - findings.brokenDocs,
+      findingsIntroduced: findings.introducedFindings.length,
+      findingsPersisting: findings.persistingFindings,
       graph: diff.summary.graph,
       commits: diff.commits,
     },
     breaking: findings.breaking,
     notable: findings.notable,
     layerViolations: findings.layerViolations,
+    findingsIntroduced: findings.introducedFindings,
     docs: findings.docs,
   };
 }
