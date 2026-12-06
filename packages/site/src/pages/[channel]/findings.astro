@@ -1,0 +1,23 @@
+---
+import Layout from "../../components/Layout.astro";
+import { findingsModel } from "../../lib/findings.js";
+import { channelPaths, ctxFor, routeFor } from "../../lib/page.js";
+import { FindingsBody } from "../../views/findings.tsx";
+import { DocHeader } from "../../views/header.tsx";
+
+export function getStaticPaths() {
+  return channelPaths("findings");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const md = routeFor(`${channel}/findings`)?.md;
+const model = findingsModel(ctx.snapshot);
+const toc = model.present ? [{ href: "#summary", label: "Summary" }, { href: "#verified", label: "Defects and proven risks" }, ...(model.secondary.length > 0 ? [{ href: "#more", label: "Convention risks and hygiene" }] : [])] : [];
+---
+
+<Layout title="Findings" channel={channel} sub="findings" {...(md ? { md } : {})} rail toc={toc} description={`Defects and risks in ${ctx.snapshot.meta.repo.name}, proven from source by static analysis.`}>
+  <div class="flex flex-col gap-10">
+    <DocHeader ctx={ctx} crumbs={[{ label: "Findings" }]} title="Findings" lede="Defects and risks Everdoc proved from the code. Each one cites the line it lives on, the evidence behind it, and how to fix it." md={md} />
+    <FindingsBody ctx={ctx} model={model} />
+  </div>
+</Layout>

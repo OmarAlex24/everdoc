@@ -1,10 +1,11 @@
 /** Server-rendered insight blocks: the home "Start here" tour, insight link cards, and blast radius. */
 import type { Id, ReadingStepKind } from "@everdoc/ir";
-import { ArrowRightIcon, FlameIcon, ListChecksIcon, WorkflowIcon } from "lucide-react";
+import { ArrowRightIcon, FlameIcon, ListChecksIcon, ShieldCheckIcon, WorkflowIcon } from "lucide-react";
 import { ChipLink, ProtocolDot, SectionHeader, Step, Stepper } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";
 import { Frame, FramePanel } from "../components/ui/frame.js";
 import type { ChannelContext } from "../lib/context.js";
+import { findingsModel, sourceLabel } from "../lib/findings.js";
 import { blastRadiusView } from "../lib/insights.js";
 import { PROTOCOL_LABELS } from "../lib/protocol.js";
 import { cn } from "../lib/utils.js";
@@ -53,32 +54,54 @@ export function StartHere({ ctx, className }: { ctx: ChannelContext; className?:
   );
 }
 
-/** Two quiet link cards to the insights and rules pages, with their headline numbers. */
+/** Quiet link cards to the findings, insights, and rules pages, with their headline numbers. */
 export function InsightLinkCards({ ctx, className }: { ctx: ChannelContext; className?: string }) {
   const insights = ctx.snapshot.insights;
   const rules = ctx.snapshot.rules ?? [];
-  if (!insights) return null;
-  const hidden = insights.coChanges.filter((pair) => pair.hiddenCoupling).length;
-  const top = insights.hotspots.files[0];
+  const findings = findingsModel(ctx.snapshot);
+  const { counts } = findings;
+  const notes = counts.conventionRisks + counts.hygiene;
+  const lead = findings.primary[0]?.lead;
+  const hidden = insights?.coChanges.filter((pair) => pair.hiddenCoupling).length ?? 0;
+  const top = insights?.hotspots.files[0];
   const cards = [
-    {
-      href: ctx.url("insights"),
-      icon: FlameIcon,
-      title: "Health and hotspots",
-      lines: [
-        insights.window.commits > 0 ? `${insights.hotspots.files.length} files keep absorbing fixes in the last ${insights.window.commits.toLocaleString("en-US")} commits` : "No git history was analyzed for this snapshot",
-        `${hidden} hidden co-change ${hidden === 1 ? "pair" : "pairs"} · ${insights.orphans.length} orphan ${insights.orphans.length === 1 ? "contract" : "contracts"} · ${insights.layerViolations.length} layer ${insights.layerViolations.length === 1 ? "violation" : "violations"}`,
-      ],
-      detail: top?.id,
-    },
-    {
-      href: ctx.url("rules"),
-      icon: ListChecksIcon,
-      title: "Suggested rules",
-      lines: [`${rules.length} engineering ${rules.length === 1 ? "rule" : "rules"} backed by counts from the code and its history`, "Copy them as AGENTS.md, SKILL.md, or a Cursor rule"],
-      detail: undefined,
-    },
+    ...(findings.present
+      ? [
+          {
+            href: ctx.url("findings"),
+            icon: ShieldCheckIcon,
+            title: "Findings",
+            lines: [`${counts.defects} ${counts.defects === 1 ? "defect" : "defects"} · ${counts.provenRisks} proven ${counts.provenRisks === 1 ? "risk" : "risks"} · ${notes} convention and hygiene ${notes === 1 ? "note" : "notes"}`, "Checked without an LLM; each cites its source line and the fix"],
+            detail: lead ? sourceLabel(lead.location) : undefined,
+            detailTitle: lead?.title,
+          },
+        ]
+      : []),
+    ...(insights
+      ? [
+          {
+            href: ctx.url("insights"),
+            icon: FlameIcon,
+            title: "Health and hotspots",
+            lines: [
+              insights.window.commits > 0 ? `${insights.hotspots.files.length} files keep absorbing fixes in the last ${insights.window.commits.toLocaleString("en-US")} commits` : "No git history was analyzed for this snapshot",
+              `${hidden} hidden co-change ${hidden === 1 ? "pair" : "pairs"} · ${insights.orphans.length} orphan ${insights.orphans.length === 1 ? "contract" : "contracts"} · ${insights.layerViolations.length} layer ${insights.layerViolations.length === 1 ? "violation" : "violations"}`,
+            ],
+            detail: top?.id,
+            detailTitle: "Top hotspot",
+          },
+          {
+            href: ctx.url("rules"),
+            icon: ListChecksIcon,
+            title: "Suggested rules",
+            lines: [`${rules.length} engineering ${rules.length === 1 ? "rule" : "rules"} backed by counts from the code and its history`, "Copy them as AGENTS.md, SKILL.md, or a Cursor rule"],
+            detail: undefined,
+            detailTitle: undefined,
+          },
+        ]
+      : []),
   ];
+  if (cards.length === 0) return null;
   return (
     <div className={cn("flex flex-col gap-3 lg:self-start", className)}>
       {cards.map((card) => (
@@ -96,7 +119,7 @@ export function InsightLinkCards({ ctx, className }: { ctx: ChannelContext; clas
             </span>
           ))}
           {card.detail ? (
-            <span className="truncate font-mono text-[0.75rem] text-foreground/80" title="Top hotspot">
+            <span className="truncate font-mono text-[0.75rem] text-foreground/80" title={card.detailTitle}>
               {card.detail}
             </span>
           ) : null}

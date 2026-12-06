@@ -1,6 +1,6 @@
 import type { SnapshotDiff } from "@everdoc/ir";
-import { ArrowRightIcon, FileTextIcon, FileWarningIcon, GitCommitHorizontalIcon, TriangleAlertIcon } from "lucide-react";
-import { DiffBadge, MoreLink, PageHeader, SectionHeader, StatGrid, TextLink, externalRender } from "../components/site.js";
+import { ArrowRightIcon, FileTextIcon, FileWarningIcon, GitCommitHorizontalIcon, ShieldAlertIcon, TriangleAlertIcon } from "lucide-react";
+import { DiffBadge, MoreLink, PageHeader, SectionHeader, StatGrid, TextLink, Ticks, externalRender } from "../components/site.js";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert.js";
 import { AiSummary } from "../components/summary.js";
 import { Badge } from "../components/ui/badge.js";
@@ -10,6 +10,8 @@ import { Frame, FramePanel } from "../components/ui/frame.js";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table.js";
 import type { ChannelContext } from "../lib/context.js";
 import { commitUrl } from "../lib/diff.js";
+import { countFindings, diffFindings, groupFindings, isPrimary } from "../lib/findings.js";
+import { Src } from "./findings.js";
 
 interface CompareProps {
   diff: SnapshotDiff;
@@ -27,6 +29,10 @@ export function CompareSummary({ diff, head, base, md, pair }: CompareProps) {
   const ops = diff.summary.entities;
   const nodeLabel = nodeLabelOf(head, base);
   const introduced = diff.graph.layerViolations.filter((violation) => violation.status === "introduced");
+  const findings = diffFindings(diff);
+  const found = countFindings(findings);
+  const notes = found.conventionRisks + found.hygiene;
+  const topFindings = groupFindings(findings.filter(isPrimary)).slice(0, 3);
   return (
     <div className="flex flex-col gap-8">
       <PageHeader
@@ -77,6 +83,34 @@ export function CompareSummary({ diff, head, base, md, pair }: CompareProps) {
           { label: "Docs went stale", value: diff.summary.docs.becameStale },
         ]}
       />
+      {findings.length > 0 ? (
+        <Alert variant={found.defects > 0 ? "error" : found.provenRisks > 0 ? "warning" : "default"}>
+          <ShieldAlertIcon />
+          <AlertTitle>
+            {found.total} new finding{found.total === 1 ? "" : "s"} in {head.label}
+          </AlertTitle>
+          <AlertDescription>
+            <p>
+              {found.defects} defect{found.defects === 1 ? "" : "s"} · {found.provenRisks} proven risk{found.provenRisks === 1 ? "" : "s"} · {notes} convention and hygiene note{notes === 1 ? "" : "s"}
+            </p>
+            {topFindings.length > 0 ? (
+              <ul className="flex flex-col gap-1">
+                {topFindings.map(({ key, lead }) => (
+                  <li key={key} className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="text-foreground">
+                      <Ticks text={lead.title} />
+                    </span>
+                    <Src ctx={head} path={lead.location.path} line={lead.location.line} />
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <TextLink href={head.url("findings")} className="self-start">
+              Open findings
+            </TextLink>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {introduced.length > 0 ? (
         <Alert variant="error">
           <TriangleAlertIcon />
