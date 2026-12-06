@@ -5,6 +5,7 @@
  */
 import type { Extractor } from "@everdoc/sdk";
 import { cliExtractor } from "./cli.js";
+import { dbExtractor } from "./db.js";
 import { envExtractor } from "./env.js";
 import { eventsExtractor } from "./events.js";
 import { httpExtractor } from "./http.js";
@@ -15,8 +16,10 @@ import { rpcExtractor } from "./rpc.js";
 import { schemasExtractor } from "./schemas.js";
 import { workspacesExtractor } from "./workspaces.js";
 
-export { cliExtractor, envExtractor, eventsExtractor, httpExtractor, ipcExtractor, mcpExtractor, routesExtractor, rpcExtractor, schemasExtractor, workspacesExtractor };
+export { cliExtractor, dbExtractor, envExtractor, eventsExtractor, httpExtractor, ipcExtractor, mcpExtractor, routesExtractor, rpcExtractor, schemasExtractor, workspacesExtractor };
 export { schemaIndex, shapeContext, isDiscriminatedUnion } from "./schemas.js";
+export * as db from "./db.js";
+export * as dbChecks from "./db-checks.js";
 export { toShape, fieldInfo, type ShapeContext } from "./util.js";
 
 /** Every built-in JS/TS extractor pack, in execution order. */
@@ -31,4 +34,5 @@ export const jsExtractors: readonly Extractor[] = [
   mcpExtractor,
   routesExtractor,
   eventsExtractor,
+  dbExtractor,
 ];

@@ -26,7 +26,7 @@ export interface FileImport {
 export interface ResolvedLink {
   entity: Id;
   kind: RefEntity["kind"];
-  role: "define" | "handle" | "call" | "emit" | "subscribe" | "read" | "spawn";
+  role: "define" | "handle" | "call" | "emit" | "subscribe" | "read" | "write" | "spawn";
   source: SourceRef;
   workspace?: Id;
   /** Target label for `spawn` links (the spawned command). */
