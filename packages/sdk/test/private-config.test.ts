@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ConfigError, resolveConfig, resolvedRepoWebUrl, shouldRedactEnvDefault, type EverdocConfig } from "../src/index.js";
+import { ConfigError, looksSecret, resolveConfig, resolvedRepoWebUrl, shouldRedactEnvDefault, type EverdocConfig } from "../src/index.js";
 
 function issuesOf(config: EverdocConfig): string[] {
   try {
@@ -78,5 +78,19 @@ describe("privacy", () => {
 
   it("reports invalid redaction patterns", () => {
     expect(issuesOf({ repo: "acme/app", privacy: { redactEnvDefaults: ["(" ] } })).toEqual([expect.stringMatching(/^privacy\.redactEnvDefaults\[0\]: invalid regular expression/)]);
+  });
+});
+
+describe("looksSecret", () => {
+  it("flags credential-like names", () => {
+    for (const name of ["OAUTH_CLIENT_SECRET", "VITE_OAUTH_CLIENT_SECRET", "ACME_PRIVATE_KEY", "STRIPE_API_KEY", "GITHUB_TOKEN", "JWT_SECRET", "DB_PASSWORD", "AWS_ACCESS_KEY_ID", "AUTH_SECRET", "SENTRY_DSN", "WEBHOOK_SIGNING_SECRET", "GCP_CREDENTIALS"]) {
+      expect(looksSecret(name), name).toBe(true);
+    }
+  });
+
+  it("does not flag public OAuth client IDs or ordinary settings", () => {
+    for (const name of ["OAUTH_CLIENT_ID", "VITE_OAUTH_CLIENT_ID", "NEXT_PUBLIC_AUTH0_CLIENT_ID", "GOOGLE_CLIENT_ID", "client_id", "PORT", "LOG_LEVEL", "REGION"]) {
+      expect(looksSecret(name), name).toBe(false);
+    }
   });
 });

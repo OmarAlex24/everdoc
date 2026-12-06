@@ -9,6 +9,13 @@ export type DatabaseCheckId =
   | "db/unindexed-query-filter"
   | "db/query-unknown-table";
 
+/** Workspace layout used to scope query checks in multi-workspace repositories. */
+export interface DatabaseAuditScope {
+  workspaceOf(path: string): Id | undefined;
+  /** Workspace dependency IDs, so a query can see tables defined by the workspaces it depends on. */
+  dependencies?: ReadonlyMap<Id, readonly Id[]>;
+}
+
 export interface DatabaseFindingEvidence {
   text: string;
   path?: string;
@@ -75,6 +82,8 @@ function prefixCovered(columns: readonly string[], covered: readonly string[]): 
   return columns.length > 0 && covered.length >= columns.length && columns.every((column, i) => covered[i] === column);
 }
 
+const predicate = (index: DatabaseIndex) => index.where ?? "";
+
 function simpleIndexes(table: DatabaseTable): DatabaseIndex[] {
   return table.indexes.filter((index) => index.expression !== true && index.columns.length > 0);
 }
@@ -139,7 +148,8 @@ function auditPragma(model: DatabaseSchema): DatabaseFinding[] {
 function auditMissingPrimaryKeys(model: DatabaseSchema): DatabaseFinding[] {
   const out: DatabaseFinding[] = [];
   for (const table of model.tables) {
-    if (table.primaryKey.length > 0 || table.virtual === true || table.temporary === true || isJoinTable(table)) continue;
+    // Without statically declared columns (CREATE TABLE ... AS SELECT) the table's keys are unknown, not missing.
+    if (table.primaryKey.length > 0 || table.columns.length === 0 || table.virtual === true || table.temporary === true || isJoinTable(table)) continue;
     out.push(finding(
       "db/missing-primary-key",
       "risk",
@@ -161,7 +171,8 @@ function auditRedundantIndexes(model: DatabaseSchema): DatabaseFinding[] {
   for (const table of model.tables) {
     const indexes = simpleIndexes(table).filter((index) => !index.unique);
     for (const index of indexes) {
-      const covering = simpleIndexes(table).find((other) => other !== index && (
+      // A partial index only covers rows matching its predicate, so only indexes with the same predicate are comparable.
+      const covering = simpleIndexes(table).find((other) => other !== index && predicate(other) === predicate(index) && (
         (other.columns.length > index.columns.length && prefixCovered(index.columns, other.columns)) ||
         (other.columns.length === index.columns.length && key(other.columns) === key(index.columns) && (other.name ?? "") !== (index.name ?? ""))
       ));
@@ -214,14 +225,42 @@ function auditQueryFilters(model: DatabaseSchema): DatabaseFinding[] {
   return out;
 }
 
-function auditUnknownTables(model: DatabaseSchema): DatabaseFinding[] {
+/**
+ * Number of tables a workspace can see: those defined in it plus those defined in its transitive
+ * workspace dependencies. A workspace that sees no schema (for example one reading an external
+ * database file) has nothing to check its queries against.
+ */
+function visibleTableCounter(model: DatabaseSchema, scope: DatabaseAuditScope): (path: string) => number {
+  const own = new Map<string, number>();
+  for (const table of model.tables) {
+    for (const workspace of new Set(table.definitionSources.map((source) => scope.workspaceOf(source.path) ?? ""))) own.set(workspace, (own.get(workspace) ?? 0) + 1);
+  }
+  const memo = new Map<string, number>();
+  return (path) => {
+    const start = scope.workspaceOf(path) ?? "";
+    const cached = memo.get(start);
+    if (cached !== undefined) return cached;
+    const seen = new Set([start]), queue = [start];
+    let count = 0;
+    for (let workspace = queue.shift(); workspace !== undefined; workspace = queue.shift()) {
+      count += own.get(workspace) ?? 0;
+      for (const dep of scope.dependencies?.get(workspace) ?? []) if (!seen.has(dep)) { seen.add(dep); queue.push(dep) }
+    }
+    memo.set(start, count);
+    return count;
+  };
+}
+
+function auditUnknownTables(model: DatabaseSchema, scope: DatabaseAuditScope | undefined): DatabaseFinding[] {
   if (model.tables.length < 3) return [];
   const known = new Set(model.tables.map((table) => table.name));
+  const visible = scope ? visibleTableCounter(model, scope) : undefined;
   const out: DatabaseFinding[] = [];
   for (const query of model.queries) {
+    if (visible && visible(query.source.path) < 3) continue;
     const ctes = new Set(query.ctes);
     const unknown = [...new Set(query.tables.map((item) => item.table))]
-      .filter((table) => !known.has(table) && !ctes.has(table) && table !== "sqlite_master" && table !== "sqlite_schema")
+      .filter((table) => !known.has(table) && !ctes.has(table))
       .sort(cmp);
     for (const table of unknown) {
       out.push(finding(
@@ -230,7 +269,7 @@ function auditUnknownTables(model: DatabaseSchema): DatabaseFinding[] {
         "error",
         [table, query.source.path, String(query.source.line ?? 0)],
         `Static SQL references unknown table ${table}`,
-        `The repository statically defines ${model.tables.length} tables, but this query references ${table}, which is not one of them and is not a SQLite catalog table or common-table-expression name.`,
+        `The repository statically defines ${model.tables.length} tables, but this query references ${table}, which is not one of them, a built-in catalog table, or a common-table-expression name.`,
         `Correct the table name, add the missing schema definition, or remove the stale query.`,
         query.source,
         undefined,
@@ -241,14 +280,18 @@ function auditUnknownTables(model: DatabaseSchema): DatabaseFinding[] {
   return out;
 }
 
-/** Run deterministic high-signal database schema and query audits. */
-export function auditDatabase(model: DatabaseSchema): DatabaseFinding[] {
+/**
+ * Run deterministic high-signal database schema and query audits. With a `scope`, queries are checked
+ * for unknown tables only in workspaces that define, or depend on workspaces that define, at least
+ * three tables; without one the whole repository is treated as a single workspace.
+ */
+export function auditDatabase(model: DatabaseSchema, scope?: DatabaseAuditScope): DatabaseFinding[] {
   return [
     ...auditFkIndexes(model),
     ...auditPragma(model),
     ...auditMissingPrimaryKeys(model),
     ...auditRedundantIndexes(model),
     ...auditQueryFilters(model),
-    ...auditUnknownTables(model),
+    ...auditUnknownTables(model, scope),
   ].sort((a, b) => cmp(a.id, b.id));
 }

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { Id, Severity, SourceRef } from "./core.js";
+import type { Id, Runtime, Severity, SourceRef } from "./core.js";
 import type { EnvVarEntity, HttpRouteEntity, IpcChannelEntity, RefEntity } from "./entities.js";
 import { externalRpcScopes, isExternalRpcScope, layerViolations, layeredWorkspaceEdges } from "./insights.js";
 import type { RuleEvidence } from "./rules.js";
@@ -166,6 +166,18 @@ export function applyFindingGates(candidates: readonly FindingCandidate[], conte
     out.push(finding);
   }
   return out.sort((a, b) => cmp(a.id, b.id));
+}
+
+const CLIENT_RUNTIMES: ReadonlySet<Runtime> = new Set(["browser", "electron-renderer", "react-native"]);
+const SERVER_RUNTIMES: ReadonlySet<Runtime> = new Set(["node", "bun", "deno", "edge", "electron-main"]);
+
+/**
+ * True when a workspace runs only on the client. Env reads are recorded per workspace, so a
+ * workspace that also runs on a server or edge runtime (an SSR app, a Worker bundled with Vite)
+ * may read the variable on the server side; that cannot be proven a client read.
+ */
+function isClientOnly(runtimes: readonly Runtime[]): boolean {
+  return runtimes.some((runtime) => CLIENT_RUNTIMES.has(runtime)) && !runtimes.some((runtime) => SERVER_RUNTIMES.has(runtime));
 }
 
 function boolAttr(entity: RefEntity, key: string): boolean | undefined {
@@ -521,7 +533,7 @@ export function synthesizeFindings(snapshot: Snapshot, options: SynthesizeFindin
       }
     }
     const reads = decodeJson<string[]>(entity.attributes?.["readWorkspaces"]) ?? (entity.workspace ? [entity.workspace] : []);
-    const clientReads = reads.filter((workspace) => (workspaces.get(workspace)?.runtimes ?? []).some((runtime) => runtime === "browser" || runtime === "electron-renderer" || runtime === "react-native"));
+    const clientReads = reads.filter((workspace) => isClientOnly(workspaces.get(workspace)?.runtimes ?? []));
     const publicPrefix = /^(?:VITE|NEXT_PUBLIC)_/.test(entity.name);
     if (entity.secret === true && (clientReads.length > 0 || publicPrefix)) {
       add({
