@@ -17,6 +17,8 @@ interface EnvInfo {
   required?: boolean;
   secret?: boolean;
   description?: string;
+  readWorkspaces: Set<Id>;
+  defaultsByWorkspace: Map<Id, string>;
 }
 
 const CONFIG_TYPES: Record<string, TypeShape> = {
@@ -83,8 +85,28 @@ export const envExtractor = defineExtractor({
       });
       return;
     }
-    if (!ctx.text.includes("__")) return;
     const lines = ctx.text.split("\n");
+    // Generic secret-in-log evidence: record env-looking operands of console.* and Effect.log*
+    // calls. The IR gate keeps only operands that are actually extracted as secret env vars.
+    for (const call of ctx.text.matchAll(/\b(console\.(?:log|info|warn|error|debug|trace)|Effect\.log(?:Info|Warning|Error|Debug|Trace|Fatal)?)\s*\(([^()]|\([^()]*\)){0,1200}\)/gs)) {
+      const text = call[0] ?? "";
+      const names = new Set<string>();
+      for (const match of text.matchAll(/\b(?:process|import\.meta|Bun)\.env\s*(?:\.\s*|\[\s*["'`])([A-Za-z_][A-Za-z0-9_]*)/g)) names.add(match[1] as string);
+      for (const match of text.matchAll(/\b([A-Z][A-Z0-9_]{2,})\b/g)) names.add(match[1] as string);
+      if (names.size === 0) continue;
+      const line = ctx.text.slice(0, call.index).split("\n").length;
+      const callee = (call[1] as string).startsWith("Effect.log") ? "Effect.log" : call[1] as string;
+      for (const name of [...names].sort()) {
+        ctx.emit({
+          type: "env.secret-log",
+          key: name,
+          source: { path: ctx.path, line },
+          workspace: ctx.workspace.id,
+          data: { callee },
+        });
+      }
+    }
+    if (!ctx.text.includes("__")) return;
     lines.forEach((line, index) => {
       for (const match of line.matchAll(DEFINE)) {
         const name = match[1] as string;
@@ -97,7 +119,7 @@ export const envExtractor = defineExtractor({
     const env = new Map<string, EnvInfo>();
     const get = (name: string): EnvInfo => {
       let info = env.get(name);
-      if (!info) env.set(name, (info = { name, sources: new Set(), reads: [], definitionRank: 99 }));
+      if (!info) env.set(name, (info = { name, sources: new Set(), reads: [], definitionRank: 99, readWorkspaces: new Set(), defaultsByWorkspace: new Map() }));
       return info;
     };
     const define = (info: EnvInfo, source: SourceRef, rank: number, workspace?: Id) => {
@@ -114,9 +136,11 @@ export const envExtractor = defineExtractor({
       const callee = String(fact.data["callee"] ?? "");
       info.sources.add(callee.includes("import.meta") ? "import.meta.env" : callee.includes("Bun.env") ? "Bun.env" : callee.includes("Deno") ? "Deno.env" : "process.env");
       info.reads.push(fact.source);
+      if (fact.workspace) info.readWorkspaces.add(fact.workspace);
       define(info, fact.source, 3, fact.workspace);
       const fallback = staticString(fact.data["default"] as StaticValue | undefined);
       if (fallback !== undefined && info.default === undefined) info.default = fallback;
+      if (fallback !== undefined && fact.workspace && !info.defaultsByWorkspace.has(fact.workspace)) info.defaultsByWorkspace.set(fact.workspace, fallback);
     }
 
     // Effect Config: constructors, then `.pipe(Config.withDefault(...))` chains.
@@ -130,6 +154,7 @@ export const envExtractor = defineExtractor({
       const info = get(name);
       info.sources.add("effect-config");
       info.reads.push(fact.source);
+      if (fact.workspace) info.readWorkspaces.add(fact.workspace);
       define(info, fact.source, 1, fact.workspace);
       info.type ??= configType(fn);
       if (/redacted|secret/i.test(fn)) info.secret = true;
@@ -153,6 +178,7 @@ export const envExtractor = defineExtractor({
             const value = operator.args[0];
             const literal = staticString(value);
             if (literal !== undefined) info.default ??= literal;
+            if (literal !== undefined && fact.workspace && !info.defaultsByWorkspace.has(fact.workspace)) info.defaultsByWorkspace.set(fact.workspace, literal);
           } else if (op === "option" || op === "optional") {
             info.required = false;
           }
@@ -185,7 +211,12 @@ export const envExtractor = defineExtractor({
         kind: "env-var",
         name: info.name,
         source: info.definition,
-        attributes: { via: [...info.sources].sort().join(","), reads: reads.length },
+        attributes: {
+          via: [...info.sources].sort().join(","),
+          reads: reads.length,
+          ...(info.readWorkspaces.size > 0 ? { readWorkspaces: JSON.stringify([...info.readWorkspaces].sort()) } : {}),
+          ...(info.defaultsByWorkspace.size > 0 ? { defaultsByWorkspace: JSON.stringify(Object.fromEntries([...info.defaultsByWorkspace.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))) } : {}),
+        },
       };
       if (info.workspace) entity.workspace = info.workspace;
       if (info.type) entity.type = info.type;

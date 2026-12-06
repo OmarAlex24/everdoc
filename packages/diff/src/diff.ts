@@ -9,6 +9,7 @@ import {
   type EntityChangeOp,
   type EntityOpCounts,
   type FieldChange,
+  type FindingsDiff,
   type Id,
   type RefEntity,
   type RefEntityKind,
@@ -117,6 +118,7 @@ export function diffSnapshots(base: Snapshot, head: Snapshot, options: DiffOptio
   const graph = diffGraph(base, head);
   const flows = diffFlows(base, head);
   const docs = diffDocs(base, head);
+  const findings = diffFindings(base, head);
   const notes = buildReleaseNotes({ changes, commits });
   const counts = emptyCounts();
   for (const change of changes) countChange(counts, change);
@@ -129,13 +131,26 @@ export function diffSnapshots(base: Snapshot, head: Snapshot, options: DiffOptio
     head: side(head),
     identical: base.contentHash === head.contentHash,
     headline: formatHeadline(counts),
-    summary: summarize(changes, graph, flows, docs),
+    summary: summarize(changes, graph, flows, docs, findings),
     entities: changes,
     graph,
     flows,
     docs,
+    findings,
     commits: { source, base: base.meta.commit, head: head.meta.commit, total: commits.length, cited: cited.size },
     notes,
+  };
+}
+
+/** Diff findings by their stable, line-number-independent IDs. */
+export function diffFindings(base: Snapshot, head: Snapshot): FindingsDiff {
+  const before = new Map((base.findings ?? []).map((finding) => [finding.id, finding]));
+  const after = new Map((head.findings ?? []).map((finding) => [finding.id, finding]));
+  const sort = (items: typeof base.findings) => [...(items ?? [])].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return {
+    introduced: sort([...after].filter(([id]) => !before.has(id)).map(([, finding]) => finding)),
+    resolved: sort([...before].filter(([id]) => !after.has(id)).map(([, finding]) => finding)),
+    persisting: sort([...after].filter(([id]) => before.has(id)).map(([, finding]) => finding)),
   };
 }
 
@@ -303,7 +318,7 @@ function side(snapshot: Snapshot): DiffSide {
   return out;
 }
 
-function summarize(changes: EntityChange[], graph: SnapshotDiff["graph"], flows: SnapshotDiff["flows"], docs: SnapshotDiff["docs"]): DiffSummary {
+function summarize(changes: EntityChange[], graph: SnapshotDiff["graph"], flows: SnapshotDiff["flows"], docs: SnapshotDiff["docs"], findingsDiff: FindingsDiff): DiffSummary {
   const ops = (): EntityOpCounts => ({ added: 0, removed: 0, modified: 0, renamed: 0, moved: 0 });
   const entities = ops();
   const severity: Record<DiffSeverity, number> = { breaking: 0, notable: 0, patch: 0 };
@@ -327,5 +342,6 @@ function summarize(changes: EntityChange[], graph: SnapshotDiff["graph"], flows:
     },
     flows: { added: flows.added.length, removed: flows.removed.length, modified: flows.modified.length },
     docs: { becameStale: docs.becameStale.length, fixed: docs.fixed.length },
+    findingsIntroduced: findingsDiff.introduced.length,
   };
 }

@@ -182,6 +182,19 @@ export function doctor(snapshot: unknown): DoctorReport {
     lines.push("");
   }
 
+  // Findings.
+  const findings = s.findings ?? [];
+  const tiers = new Map<string, number>();
+  const checks = new Map<string, number>();
+  for (const finding of findings) {
+    tiers.set(finding.tier, (tiers.get(finding.tier) ?? 0) + 1);
+    checks.set(finding.check, (checks.get(finding.check) ?? 0) + 1);
+  }
+  lines.push("Findings");
+  lines.push(`  ${pad("total")}${findings.length}${tiers.size ? ` (${fmt(tiers)})` : ""}`);
+  for (const [check, count] of [...checks.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 8)) lines.push(`    ${pad(check, 40)}${count}`);
+  lines.push("");
+
   // Diagnostics.
   const severities = new Map<string, number>();
   const codes = new Map<string, number>();

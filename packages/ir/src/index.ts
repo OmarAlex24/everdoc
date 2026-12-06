@@ -14,6 +14,7 @@ export * from "./snapshot.js";
 export * from "./summaries.js";
 export * from "./insights.js";
 export * from "./rules.js";
+export * from "./findings.js";
 export * from "./visual.js";
 export * from "./ids.js";
 export * from "./hash.js";

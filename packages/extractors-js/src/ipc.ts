@@ -41,6 +41,7 @@ export const ipcExtractor = defineExtractor({
     { id: "renderer-add-listener", module: "electron", callee: "ipcRenderer.addListener", fact: "ipc.listen-renderer", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "handler" }] },
     { id: "web-contents-send", module: "electron", callee: "webContents.send", fact: "ipc.push", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "payload" }] },
     { id: "expose", module: "electron", callee: "contextBridge.exposeInMainWorld", fact: "ipc.expose", args: [{ index: 0, role: "name" }, { index: 1, role: "options" }], follow: false },
+    { id: "browser-window", module: "electron", callee: "BrowserWindow", match: "new", fact: "electron.browser-window", args: [{ index: 0, role: "options" }], follow: false },
   ],
   link(ctx) {
     const program = ctx.program;
@@ -117,7 +118,13 @@ export const ipcExtractor = defineExtractor({
         channel,
         direction,
         source: info.source,
-        attributes: { invoke: info.roles.has("invoke") || info.roles.has("handle"), roles: [...info.roles].sort().join(",") },
+        attributes: {
+          invoke: info.roles.has("invoke"),
+          send: info.roles.has("send"),
+          handle: info.roles.has("handle"),
+          listenMain: info.roles.has("listen-main"),
+          roles: [...info.roles].sort().join(","),
+        },
       };
       if (info.workspace) entity.workspace = info.workspace;
       if (info.payload) entity.payload = info.payload;

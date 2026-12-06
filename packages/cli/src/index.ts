@@ -12,7 +12,7 @@ import { DEFAULT_MODELS, resolveLlm, summarize, type ResolvedLlm } from "@everdo
 import { runCapture } from "./capture.js";
 import { doctorFile } from "./doctor.js";
 import { runInit } from "./init.js";
-import { computeDiff, readSnapshot, writeJson, writeLlmsOutputs } from "./outputs.js";
+import { computeDiff, copyMarkdownMirror, readSnapshot, writeJson, writeLlmsOutputs } from "./outputs.js";
 import { extractAll } from "./pipeline.js";
 import { evaluateGates, prCheckJson, prFindings, renderPrCheckMarkdown, runPrCheck } from "./pr-check.js";
 import { serveSite } from "./serve.js";
@@ -308,7 +308,8 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         const visualsRoot = join(workDir, "visuals");
         const brand = { ...(config?.site.logo ? { logo: config.site.logo } : {}), ...(config?.site.ogImage ? { ogImage: config.site.ogImage } : {}), ...(config?.site.analytics ? { analytics: config.site.analytics } : {}), ...(config?.site.poweredBy === false ? { poweredBy: false } : {}) };
         const site = await buildSite({ dataDir, outDir: out, ...(basePath ? { base: basePath } : {}), ...(siteUrl ? { siteUrl } : {}), ...(existsSync(sourceRoot) ? { sourceRoot } : {}), ...(existsSync(visualsRoot) ? { visualsRoot } : {}), ...brand, logLevel: values.quiet ? "error" : "warn" });
-        io.out(`site: ${budget.html} pages, ${budget.markdown} .md, ${budget.json + budget.data} data files${budget.assets > 0 ? `, ${budget.assets} screenshots` : ""}, social card ${site.ogImage}; ${site.files} files total in ${site.durationMs} ms → ${site.outDir}`);
+        const markdownMirror = copyMarkdownMirror(dataDir, out);
+        io.out(`site: ${budget.html} pages, ${budget.markdown + markdownMirror} .md, ${budget.json + budget.data} data files${budget.assets > 0 ? `, ${budget.assets} screenshots` : ""}, social card ${site.ogImage}; ${site.files + markdownMirror} files total in ${site.durationMs} ms → ${site.outDir}`);
         io.out(`done in ${Math.round(performance.now() - started)} ms`);
         return 0;
       }

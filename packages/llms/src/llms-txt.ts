@@ -78,6 +78,7 @@ export function renderLlmsTxt(ctx: LlmsTxtContext): string {
     lines.push("## Insights and rules", "");
     lines.push(`- [Insights](${url(`${name}/insights.md`)}): bug hotspots, co-change pairs, orphan contracts, layer violations, and a suggested reading order (from the IR and git history)`);
     lines.push(`- [Suggested rules](${url(`${name}/rules.md`)}): ${snapshot.rules?.length ?? 0} evidence-backed engineering rules (boundaries, contracts, co-change, hotspots, docs hygiene)`);
+    lines.push(`- [Findings](${url(`${name}/findings.md`)}): ${snapshot.findings?.length ?? 0} deterministic defects, risks, and hygiene findings with locations and fixes`);
     lines.push(`- [SKILL.md](${url(`${name}/skill.md`)}): the rules as an Agent Skill with YAML frontmatter, ready to drop into \`.claude/skills/\` or \`AGENTS.md\``);
     lines.push("");
   }
@@ -91,7 +92,7 @@ export function renderLlmsTxt(ctx: LlmsTxtContext): string {
   const mcp = ctx.mcpPath ?? "/mcp";
   lines.push("## MCP", "");
   lines.push(
-    `- [MCP endpoint](${url(mcp)}): Streamable HTTP (stateless, JSON responses). Tools: search, get_entity, list_entities, find_usages, get_flow, diff_channels, get_architecture, get_doc, get_hotspots, get_rules, get_impact. Resources: \`docs://{channel}/{path}\` serves every Markdown page.`,
+    `- [MCP endpoint](${url(mcp)}): Streamable HTTP (stateless, JSON responses). Tools: search, get_entity, list_entities, find_usages, get_flow, diff_channels, get_architecture, get_doc, get_hotspots, get_rules, get_findings, get_impact. Resources: \`docs://{channel}/{path}\` serves every Markdown page.`,
   );
   for (const channel of ctx.channels) lines.push(`- [MCP for ${channel.name}](${url(`${channel.name}/mcp`)}): same tools, defaulting to the \`${channel.name}\` channel`);
   lines.push("");

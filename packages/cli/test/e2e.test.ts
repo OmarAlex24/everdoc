@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
@@ -119,6 +120,31 @@ describe("generic fixture repository (express + zod + commander + MCP SDK + Elec
     const version = entity("ipc-channel", "app:get-version");
     expect(version?.attributes).toMatchObject({ handlers: 1, callers: 1, via: "registerHandler" });
   });
+
+  it("populates deterministic findings for broken IPC, insecure windows, duplicate routes, secret logs, and conflicting env defaults", async () => {
+    const brokenRepo = createFixtureRepo();
+    try {
+      appendFileSync(join(brokenRepo, "apps/desktop/src/preload.ts"), "\nexport const missing = () => ipcRenderer.invoke(\"app:missing\");\n");
+      const mainPath = join(brokenRepo, "apps/desktop/src/main.ts");
+      writeFileSync(mainPath, readFileSync(mainPath, "utf8").replace('preload: "preload.js"', 'preload: "preload.js", contextIsolation: false'));
+      appendFileSync(join(brokenRepo, "apps/api/src/server.ts"), "\napp.get(API_ROUTES.users, listUsers);\nconsole.log(\"debug\", process.env.ACME_SECRET_TOKEN);\nconst { ACME_MODE: API_MODE = \"api\" } = process.env;\nexport const apiMode = API_MODE;\n");
+      appendFileSync(join(brokenRepo, "apps/web/src/api.ts"), "\nconst { ACME_MODE: WEB_MODE = \"web\" } = import.meta.env;\nexport const webMode = WEB_MODE;\n");
+      execFileSync("git", ["add", "-A"], { cwd: brokenRepo });
+      execFileSync("git", ["-c", "user.name=Acme Dev", "-c", "user.email=dev@acme.test", "commit", "-q", "-m", "test: introduce static defects"], { cwd: brokenRepo, env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" } });
+      const result = await runExtract({ configPath: join(brokenRepo, "everdoc.config.ts"), localRepo: brokenRepo, out: join(brokenRepo, ".findings-out"), workDir: join(brokenRepo, ".findings-work"), cache: false, extractors: jsExtractors });
+      const broken = result.channels.find((channel) => channel.channel === "nightly")?.snapshot;
+      const checks = new Set((broken?.findings ?? []).map((finding) => finding.check));
+      expect(checks).toContain("ipc/invoke-without-handler");
+      expect(checks).toContain("security/insecure-browser-window");
+      expect(checks).toContain("http/duplicate-route");
+      expect(checks).toContain("security/secret-in-log");
+      expect(checks).toContain("env/conflicting-defaults");
+      expect(JSON.stringify(broken?.findings)).not.toContain("ACME_SECRET_TOKEN_VALUE");
+      expect((broken?.findings ?? []).every((finding) => finding.id === `${finding.check}/${finding.id.split("/").pop()}`)).toBe(true);
+    } finally {
+      rmSync(dirname(brokenRepo), { recursive: true, force: true });
+    }
+  }, 120_000);
 
   it("extracts env vars from process.env, destructuring defaults, import.meta.env, and .env.example", () => {
     expect(entity("env-var", "PORT")?.description).toBe("Port the API listens on");

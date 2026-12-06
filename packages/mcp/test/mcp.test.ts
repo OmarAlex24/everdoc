@@ -39,6 +39,22 @@ const call = async (name: string, args: Record<string, unknown>, target: Client 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "everdoc-mcp-"));
   const stable = buildInsightfulSnapshot();
+  stable.findings = [
+    {
+      id: "ipc/invoke-without-handler/0123456789ab",
+      check: "ipc/invoke-without-handler",
+      tier: "defect",
+      basis: "proven",
+      severity: "error",
+      title: "IPC invoke `desktop:open-file` has no request handler",
+      why: "The renderer invokes the channel, but no handle registration was found.",
+      fix: "Register the channel with ipcMain.handle.",
+      location: { path: "apps/desktop/src/preload.ts", line: 3 },
+      entity: "ipc-channel:desktop%3Aopen-file",
+      evidence: [],
+    },
+  ];
+  stable.contentHash = computeSnapshotContentHash(stable);
   const nightly = nightlySnapshot(stable);
   const diff = diffSnapshots(stable, nightly);
   for (const [channel, snapshot] of [["stable", stable], ["nightly", nightly]] as const) {
@@ -63,7 +79,7 @@ afterAll(async () => {
 describe("MCP server over in-memory transport", () => {
   it("advertises every tool and the docs:// resource template", async () => {
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name).sort()).toEqual(["diff_channels", "find_usages", "get_architecture", "get_doc", "get_entity", "get_flow", "get_hotspots", "get_impact", "get_rules", "list_entities", "search"]);
+    expect(tools.map((tool) => tool.name).sort()).toEqual(["diff_channels", "find_usages", "get_architecture", "get_doc", "get_entity", "get_findings", "get_flow", "get_hotspots", "get_impact", "get_rules", "list_entities", "search"]);
     expect(tools.every((tool) => tool.annotations?.readOnlyHint === true)).toBe(true);
     const { resourceTemplates } = await client.listResourceTemplates();
     expect(resourceTemplates.map((template) => template.uriTemplate)).toEqual(["docs://{channel}/{+path}"]);
@@ -100,6 +116,16 @@ describe("MCP server over in-memory transport", () => {
     expect(cursor).toMatch(/^---\ndescription: .*\nglobs:\nalwaysApply: true\n---\n/);
     expect(cursor).toContain("## Hotspots");
     expect(cursor).not.toContain("## Co-change");
+  });
+
+  it("get_findings: filters deterministic findings and links their locations", async () => {
+    const all = await call("get_findings", {});
+    expect(all.total).toBe(1);
+    expect(all.counts).toEqual({ defects: 1, risks: 0, hygiene: 0 });
+    expect(all.findings[0]).toMatchObject({ check: "ipc/invoke-without-handler", tier: "defect", entity: "ipc-channel:desktop%3Aopen-file" });
+    expect(all.findings[0].permalink).toContain("/apps/desktop/src/preload.ts#L3");
+    expect((await call("get_findings", { tier: "risk" })).total).toBe(0);
+    expect((await call("get_findings", { check: "ipc/invoke-without-handler" })).total).toBe(1);
   });
 
   it("get_impact: direct and transitive blast radius of workspaces and entities", async () => {
@@ -268,7 +294,7 @@ describe("createMcpFetchHandler (stateless Streamable HTTP)", () => {
     expect(Object.keys(body.result.capabilities).sort()).toEqual(expect.arrayContaining(["resources", "tools"]));
 
     const list = await rpc(handler, "/mcp", { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
-    expect(((await list.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(11);
+    expect(((await list.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(12);
 
     const searched = await rpc(handler, "/nightly/mcp", { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "search", arguments: { query: "thread.archive" } } });
     const payload = JSON.parse(((await searched.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]?.text ?? "{}");

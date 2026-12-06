@@ -304,6 +304,12 @@ export interface VisualFlowConfig {
   discover?: VisualDiscoverConfig;
 }
 
+/** Finding synthesis controls. */
+export interface FindingsConfig {
+  /** Suppressions requiring an audit reason. `check` is exact or `*`; `path` is an exact path or glob. */
+  ignore?: Array<{ check: string; path?: string; reason: string }>;
+}
+
 /** The `everdoc.config.ts` schema. */
 export interface EverdocConfig {
   /**
@@ -326,6 +332,7 @@ export interface EverdocConfig {
   extractors?: ExtractorsConfig;
   llm?: LlmConfig;
   privacy?: PrivacyConfig;
+  findings?: FindingsConfig;
   /** Screenshot walkthroughs (`everdoc capture` or pre-captured images). */
   visualFlows?: VisualFlowConfig[];
 }
@@ -407,6 +414,8 @@ export interface ResolvedConfig {
   llm: LlmConfig;
   /** Present only when the config has a `privacy` block. */
   privacy?: ResolvedPrivacy;
+  /** Finding suppressions (empty by default), sorted deterministically. */
+  findings: { ignore: Array<{ check: string; path?: string; reason: string }> };
   /** Validated visual flows, in config order (empty when none are configured). */
   visualFlows: VisualFlowConfig[];
   /** Absolute directory of the config file, set when loaded from disk; relative visual flow images resolve against it. */
@@ -607,6 +616,15 @@ export function resolveConfig(config: EverdocConfig): ResolvedConfig {
     privacy = { stripSourceLinks: config.privacy.stripSourceLinks === true, redactEnvDefaults, noindex: config.privacy.noindex === true };
   }
 
+  // findings
+  const findingIgnores = (config.findings?.ignore ?? []).map((rule, index) => {
+    const path = `findings.ignore[${index}]`;
+    if (typeof rule.check !== "string" || rule.check.trim() === "") issue(`${path}.check`, "must be a non-empty finding check id");
+    if (typeof rule.reason !== "string" || rule.reason.trim() === "") issue(`${path}.reason`, "must explain why the finding is suppressed");
+    if (rule.path !== undefined && (typeof rule.path !== "string" || rule.path.trim() === "")) issue(`${path}.path`, "must be a non-empty repository-relative path or glob");
+    return { check: rule.check, ...(rule.path !== undefined ? { path: rule.path } : {}), reason: rule.reason };
+  });
+
   // visualFlows
   const visualFlows = config.visualFlows ?? [];
   const flowIds = new Set<string>();
@@ -696,6 +714,7 @@ export function resolveConfig(config: EverdocConfig): ResolvedConfig {
     extractors: { enable, disable, custom: [...custom] },
     llm,
     ...(privacy ? { privacy } : {}),
+    findings: { ignore: findingIgnores.sort((a, b) => (a.check < b.check ? -1 : a.check > b.check ? 1 : (a.path ?? "") < (b.path ?? "") ? -1 : (a.path ?? "") > (b.path ?? "") ? 1 : a.reason < b.reason ? -1 : a.reason > b.reason ? 1 : 0)) },
     visualFlows,
   };
 }

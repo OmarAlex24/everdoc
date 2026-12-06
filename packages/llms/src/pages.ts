@@ -1,7 +1,7 @@
 import { formatTypeShape, makeEntityId, REF_ENTITY_KINDS, repoWebUrl, type Flow, type GraphEdge, type GraphView, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape, type VisualFlow, type Workspace } from "@everdoc/ir";
 import { comparePagePath } from "./diff-md.js";
 import { canonicalUrl, renderComparePage, withFrontmatter, type MarkdownPageOptions } from "./frontmatter.js";
-import { renderInsightsPage, renderRulesPage, renderSkillMarkdown } from "./guardrails.js";
+import { renderFindingsPage, renderInsightsPage, renderRulesPage, renderSkillMarkdown } from "./guardrails.js";
 import { attr, capitalize, cmp, code, flowDocPath, isKeyFlow, kindCounts, kindTitle, oneLine, planPages, rankFlows, relLink, rpcNamespace, shortName, shortSha, sourceLink, table, type PagePlan } from "./plan.js";
 
 const SHAPE = { maxDepth: 3, maxItems: 24, maxLength: 1200 } as const;
@@ -56,6 +56,7 @@ export function renderMarkdownPages(snapshot: Snapshot, diffs: readonly Snapshot
     entity: (id) => entityLink(ctx, "insights.md", id),
   }));
   pages.set("rules.md", renderRulesPage(snapshot, header(ctx, "Suggested engineering rules")));
+  pages.set("findings.md", renderFindingsPage(snapshot, header(ctx, "Findings")));
   pages.set("skill.md", renderSkillMarkdown(snapshot));
   const channel = snapshot.meta.channel;
   const repoName = snapshot.meta.repo.name;

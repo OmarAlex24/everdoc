@@ -7,6 +7,7 @@ import {
   computeSnapshotContentHash,
   hashValue,
   makeEntityId,
+  synthesizeFindings,
   synthesizeRules,
   validateSnapshot,
   workspaceDependencies,
@@ -601,6 +602,14 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
     if (entity.kind !== "env-var" || entity.default === undefined || entity.default === REDACTED) continue;
     if (!shouldRedactEnvDefault(config.privacy, entity.name, entity.secret === true)) continue;
     entity.default = REDACTED;
+    if (typeof entity.attributes?.["defaultsByWorkspace"] === "string") {
+      try {
+        const parsed = JSON.parse(entity.attributes["defaultsByWorkspace"] as string) as Record<string, string>;
+        entity.attributes["defaultsByWorkspace"] = JSON.stringify(Object.fromEntries(Object.keys(parsed).sort().map((workspace) => [workspace, REDACTED])));
+      } catch {
+        delete entity.attributes["defaultsByWorkspace"];
+      }
+    }
     redactedEnvDefaults++;
   }
   const stripSourceLinks = config.privacy?.stripSourceLinks === true;
@@ -653,6 +662,8 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
     : undefined;
   snapshot.insights = computeInsights(snapshot, changes);
   snapshot.rules = synthesizeRules(snapshot);
+  const findingFacts = facts.query().filter((fact) => fact.type === "http.call" || fact.type === "electron.browser-window" || fact.type === "env.secret-log");
+  snapshot.findings = synthesizeFindings(snapshot, { ignore: config.findings.ignore, facts: findingFacts });
   snapshot.contentHash = computeSnapshotContentHash(snapshot);
   const validation = validateSnapshot(snapshot);
   if (!validation.ok) {

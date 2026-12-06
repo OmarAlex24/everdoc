@@ -1,6 +1,7 @@
 import type { Hash, Id, Role, SchemaVersion, SourceRef } from "./core.js";
 import type { DocDrift, DocStatus } from "./docs.js";
 import type { RefEntityKind } from "./entities.js";
+import type { Finding } from "./findings.js";
 
 export const DIFF_SEVERITIES = ["breaking", "notable", "patch"] as const;
 /**
@@ -181,6 +182,12 @@ export interface DiffSide {
 
 export type EntityOpCounts = Record<EntityChangeOp, number>;
 
+export interface FindingsDiff {
+  introduced: Finding[];
+  resolved: Finding[];
+  persisting: Finding[];
+}
+
 export interface DiffSummary {
   entities: EntityOpCounts;
   severity: Record<DiffSeverity, number>;
@@ -188,6 +195,7 @@ export interface DiffSummary {
   graph: { nodesAdded: number; nodesRemoved: number; edgesAdded: number; edgesRemoved: number; layerViolationsIntroduced: number };
   flows: { added: number; removed: number; modified: number };
   docs: { becameStale: number; fixed: number };
+  findingsIntroduced?: number;
 }
 
 /** Where commit evidence came from. */
@@ -216,6 +224,7 @@ export interface SnapshotDiff {
   graph: GraphDiff;
   flows: IdSetDiff;
   docs: DocsDiff;
+  findings?: FindingsDiff;
   commits: DiffCommitRange;
   /** Sorted by impact (breaking, then item count), then subsystem name. */
   notes: SubsystemReleaseNotes[];

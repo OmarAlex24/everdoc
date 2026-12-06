@@ -20,6 +20,7 @@ const diff: SnapshotDiff = {
     graph: { nodesAdded: 0, nodesRemoved: 0, edgesAdded: 0, edgesRemoved: 0, layerViolationsIntroduced: 0 },
     flows: { added: 0, removed: 0, modified: 0 },
     docs: { becameStale: 0, fixed: 0 },
+    findingsIntroduced: 0,
   },
   entities: [
     {
@@ -39,6 +40,7 @@ const diff: SnapshotDiff = {
   graph: { nodesAdded: [], nodesRemoved: [], edgesAdded: [], edgesRemoved: [], layerViolations: [] },
   flows: { added: [], removed: [], modified: [] },
   docs: { added: [], removed: [], becameStale: [], fixed: [] },
+  findings: { introduced: [], resolved: [], persisting: [] },
   commits: { source: "git", base: stable.meta.commit, head: nightly.meta.commit, total: 3, cited: 1 },
   notes: [
     {

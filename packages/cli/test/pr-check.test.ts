@@ -57,6 +57,9 @@ beforeAll(() => {
   // 4. Broken doc link.
   appendFileSync(join(repo, "README.md"), "\nSee the [setup guide](./docs/setup.md).\n");
   git("commit", "-q", "-am", "docs: link the setup guide");
+  // 5. A deterministic defect: the renderer invokes a channel nobody handles.
+  appendFileSync(join(repo, "apps/desktop/src/preload.ts"), "\nexport const missing = () => ipcRenderer.invoke(\"app:missing\");\n");
+  git("commit", "-q", "-am", "feat(desktop): call the missing channel");
 });
 
 afterAll(() => {
@@ -88,6 +91,10 @@ describe("everdoc pr-check on a feature branch", () => {
     // Documentation drift: README went from fresh to broken.
     expect(sample).toContain("### Documentation drift (1)");
     expect(sample).toMatch(/\| `README\.md` \| fresh → \*\*broken\*\* \| .*\.\/docs\/setup\.md/);
+    expect(sample).toContain("### Deterministic findings");
+    expect(sample).toContain("`ipc/invoke-without-handler`");
+    expect(sample).toContain("IPC invoke `app:missing` has no request handler");
+    expect(sample).not.toContain("persisting finding");
     expect(sample).toContain("**Policy:** ❌ `--fail-on-breaking` (1)");
   }, 180_000);
 

@@ -88,6 +88,6 @@ describe("Markdown pages and llms.txt", () => {
     expect(text).toContain("- [Insights](https://acme.dev/stable/insights.md):");
     expect(text).toContain("- [Suggested rules](https://acme.dev/stable/rules.md): 2 evidence-backed engineering rules");
     expect(text).toContain("- [SKILL.md](https://acme.dev/stable/skill.md):");
-    expect(text).toContain("get_hotspots, get_rules, get_impact");
+    expect(text).toContain("get_hotspots, get_rules, get_findings, get_impact");
   });
 });
