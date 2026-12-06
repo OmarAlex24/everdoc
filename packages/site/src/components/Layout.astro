@@ -9,6 +9,7 @@ import MobileNav from "../islands/MobileNav.tsx";
 import { analyticsHead, readAnalytics } from "../lib/analytics.js";
 import { brandHref, buildBrand, EVERDOC_HOME, EVERDOC_REPO, readPoweredBy } from "../lib/brand.js";
 import { comparePair } from "../lib/context.js";
+import { hasFindings, snapshotFindings } from "../lib/findings.js";
 import { base, ctxFor, data, formatDate } from "../lib/page.js";
 import { planSite, REFERENCE_SECTIONS, sectionCounts } from "../lib/routes.js";
 import { websiteJsonLd } from "../lib/structured-data.js";
@@ -90,6 +91,7 @@ const groups: NavGroup[] = [
       { href: ctx.url("architecture"), label: "Architecture", count: ctx.snapshot.workspaces.length, ...(isCurrent("architecture") ? { active: true } : {}) },
       { href: ctx.url("flows"), label: "Flows", count: ctx.snapshot.flows.length, ...(isCurrent("flows") ? { active: true } : {}) },
       ...((ctx.snapshot.visualFlows?.length ?? 0) > 0 ? [{ href: ctx.url("walkthroughs"), label: "Walkthroughs", count: ctx.snapshot.visualFlows?.length ?? 0, ...(isCurrent("walkthroughs") ? { active: true } : {}) }] : []),
+      { href: ctx.url("findings"), label: "Findings", ...(hasFindings(ctx.snapshot) ? { count: snapshotFindings(ctx.snapshot).length } : {}), ...(isCurrent("findings") ? { active: true } : {}) },
       { href: ctx.url("insights"), label: "Insights", ...(isCurrent("insights") ? { active: true } : {}) },
       { href: ctx.url("rules"), label: "Suggested rules", ...(ctx.snapshot.rules ? { count: ctx.snapshot.rules.length } : {}), ...(isCurrent("rules") ? { active: true } : {}) },
     ],

@@ -294,6 +294,133 @@
   .env-outline-names > span:target {
     @apply rounded-sm bg-accent text-foreground;
   }
+  /* Findings: one class per part of a finding card (badges, evidence trail, fix, peers), not utility strings per card. */
+  .fd-list {
+    @apply flex flex-col gap-3;
+  }
+  .fd-card {
+    @apply flex scroll-m-20 flex-col gap-4 rounded-xl border bg-background p-4 shadow-xs/5 sm:p-5;
+  }
+  .fd-card:target {
+    @apply ring-2 ring-ring/40;
+  }
+  .fd-head {
+    @apply flex flex-wrap items-center gap-1.5;
+  }
+  .fd-tier,
+  .fd-basis,
+  .fd-hot {
+    @apply inline-flex h-5 shrink-0 items-center gap-1.5 rounded-md border border-transparent px-1.5 align-middle font-medium text-xs;
+  }
+  .fd-tier {
+    @apply bg-muted text-muted-foreground;
+  }
+  [data-tier="defect"] .fd-tier {
+    @apply bg-destructive/10 text-destructive-foreground;
+  }
+  [data-tier="risk"] .fd-tier {
+    @apply bg-warning/14 text-warning-foreground;
+  }
+  .fd-basis {
+    @apply rounded-full border-foreground/24 text-foreground/80;
+  }
+  .fd-basis[data-basis="convention"] {
+    @apply border-dashed border-foreground/32 text-muted-foreground;
+  }
+  .fd-hot {
+    @apply border-border text-muted-foreground before:size-1.5 before:rounded-full before:bg-orange-500;
+  }
+  .fd-check {
+    @apply max-w-full sm:ms-auto truncate font-mono text-[0.75rem] text-muted-foreground;
+  }
+  .fd-title {
+    @apply font-heading font-semibold text-base leading-snug tracking-tight text-pretty;
+  }
+  .fd-why {
+    @apply mt-1 max-w-3xl text-muted-foreground text-sm text-pretty;
+  }
+  .fd-body {
+    @apply grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,19rem)];
+  }
+  /* The evidence trail: where it fails (a filled node in the tier colour), then each fact behind it on one hairline. */
+  .fd-trail {
+    @apply flex min-w-0 flex-col gap-2.5 text-sm;
+  }
+  .fd-trail > li {
+    @apply relative flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 ps-5;
+  }
+  .fd-trail > li::before {
+    @apply absolute start-0.5 top-[0.4em] size-2 rounded-full border border-foreground/40 bg-background content-[''];
+  }
+  .fd-trail > li:not(:last-child)::after {
+    @apply absolute start-[0.40625rem] top-[1.15em] -bottom-[0.85em] w-px bg-border content-[''];
+  }
+  .fd-trail > li[data-at]::before {
+    @apply border-foreground/64 bg-foreground/64;
+  }
+  [data-tier="defect"] .fd-trail > li[data-at]::before {
+    @apply border-destructive bg-destructive;
+  }
+  [data-tier="risk"] .fd-trail > li[data-at]::before {
+    @apply border-warning bg-warning;
+  }
+  .fd-trail > li[data-at] > span:first-child {
+    @apply text-muted-foreground;
+  }
+  .fd-src {
+    @apply break-all font-mono text-[0.75rem] text-muted-foreground;
+  }
+  a.fd-src {
+    @apply underline decoration-foreground/16 underline-offset-4 transition-colors hover:text-foreground hover:decoration-foreground/48;
+  }
+  .fd-fix {
+    @apply flex flex-col items-start gap-1.5 self-start rounded-lg bg-muted/64 p-3 text-sm text-pretty dark:bg-input/32;
+  }
+  .fd-fix > a.fd-src {
+    @apply font-sans;
+  }
+  .fd-fix::before {
+    @apply font-medium text-foreground text-xs content-['Fix'];
+  }
+  .fd-peers {
+    @apply flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-dashed pt-3 text-muted-foreground text-xs;
+  }
+  .fd-peers strong {
+    @apply font-semibold text-foreground tabular-nums;
+  }
+  .fd-bar {
+    @apply flex h-1.5 w-20 overflow-hidden rounded-full bg-muted;
+  }
+  .fd-bar > span {
+    @apply bg-success;
+  }
+  .fd-note {
+    @apply text-muted-foreground text-xs leading-6 text-pretty;
+  }
+  .fd-note strong {
+    @apply font-medium text-foreground;
+  }
+  .fd-note a {
+    @apply font-mono underline underline-offset-4 hover:text-foreground;
+  }
+  .fd-more > summary {
+    @apply flex w-fit cursor-pointer list-none items-center gap-2.5 rounded-md font-heading font-semibold text-xl tracking-tight outline-none focus-visible:ring-[3px] focus-visible:ring-ring;
+  }
+  .fd-more > summary::-webkit-details-marker {
+    display: none;
+  }
+  .fd-more > summary::before {
+    @apply size-2 -translate-y-0.5 -rotate-45 border-e-2 border-b-2 border-muted-foreground transition-transform content-[''];
+  }
+  .fd-more[open] > summary::before {
+    @apply translate-y-[-0.25rem] rotate-45;
+  }
+  .fd-more > summary > span {
+    @apply font-normal font-sans text-muted-foreground text-sm tabular-nums;
+  }
+  .fd-more[open] > summary {
+    @apply mb-4;
+  }
   /* Long reference lists and accordions: off-screen sections skip layout and paint until scrolled near. */
   .cv-auto {
     content-visibility: auto;
