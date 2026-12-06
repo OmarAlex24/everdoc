@@ -79,6 +79,65 @@ describe("database atlas extraction", () => {
     expect(byTable(model, "audit_log")).toMatchObject({ withoutRowid: true, dialect: "sqlite" });
   });
 
+  it("masks Rust cfg(test) items before extracting SQL and SQLite drivers", () => {
+    const rust = `
+use rusqlite::Connection;
+
+const BEFORE: &str = r#"CREATE TABLE acme_before (id integer PRIMARY KEY, note text);"#;
+const SECOND: &str = "CREATE TABLE acme_second (id integer PRIMARY KEY);";
+const THIRD: &str = br#"CREATE TABLE acme_third (id integer PRIMARY KEY);"#;
+
+pub fn before_query(conn: &Connection) {
+  let sql = "SELECT id FROM acme_before WHERE id = ?";
+}
+
+#[cfg(test)]
+mod tests {
+  use sqlx::sqlite::SqlitePool;
+  const TEST_DDL: &str = r#"CREATE TABLE acme_test_only (value text);"#;
+
+  #[test]
+  fn query_test() {
+    let brace = '}';
+    let raw = r#"text with { braces } and "quotes""#;
+    let bytes = br#"bytes with { braces }"#;
+    let query = "SELECT value FROM acme_test_only";
+    let missing = "SELECT value FROM acme_missing_test";
+    // line comments with } do not close the module
+    /* outer /* nested */ still comment */
+  }
+}
+
+#[cfg(all(test, feature = "acme-db-tests"))]
+mod more_tests {
+  const MORE: &str = "CREATE TABLE acme_more_test (value text);";
+}
+
+#[cfg(test)]
+async fn test_helper() {
+  let query = "SELECT * FROM acme_missing_helper";
+}
+
+const AFTER: &str = r#"CREATE TABLE acme_after (id integer PRIMARY KEY);"#;
+pub fn after_query(conn: &Connection) {
+  let sql = "SELECT id FROM acme_after WHERE id = ?";
+}
+`;
+    const lineOf = (needle: string) => rust.split("\n").findIndex((line) => line.includes(needle)) + 1;
+    const model = analyzeDatabase({ files: [file("src/store.rs", rust)] });
+    expect(model.tables.map((table) => table.name)).toEqual(["acme_after", "acme_before", "acme_second", "acme_third"]);
+    expect(byTable(model, "acme_test_only")).toBeUndefined();
+    expect(byTable(model, "acme_more_test")).toBeUndefined();
+    expect(byTable(model, "acme_before")?.source.line).toBe(lineOf("CREATE TABLE acme_before"));
+    expect(byTable(model, "acme_after")?.source.line).toBe(lineOf("CREATE TABLE acme_after"));
+    expect(model.queries.find((query) => query.sql.startsWith("SELECT id FROM acme_before"))?.source.line).toBe(lineOf("SELECT id FROM acme_before"));
+    expect(model.queries.find((query) => query.sql.startsWith("SELECT id FROM acme_after"))?.source.line).toBe(lineOf("SELECT id FROM acme_after"));
+    expect(model.sqliteDrivers.map((driver) => driver.module)).toEqual(["rusqlite"]);
+    const found = auditDatabase(model);
+    expect(found.some((finding) => finding.check === "db/missing-primary-key" && finding.title.includes("acme_test_only"))).toBe(false);
+    expect(found.some((finding) => finding.check === "db/query-unknown-table" && finding.title.includes("acme_missing_"))).toBe(false);
+  });
+
   it("does not extract SQL-looking text inside interpolated templates", () => {
     const model = analyzeDatabase({ files: [file("src/q.ts", "const name = 'users'; const q = `SELECT * FROM ${name}`;")] });
     expect(model.queries).toEqual([]);
@@ -340,7 +399,7 @@ describe("database audit calibration", () => {
     `)] });
     expect(byTable(model, "staged")).toMatchObject({ temporary: true, columns: [] });
     expect(byTable(model, "scratch")).toMatchObject({ temporary: true });
-    expect(unknownTables(model)).toEqual(["never_created"]);
+    expect(unknownTables(model)).toEqual([]);
     expect(checks(model)).not.toContain("db/missing-primary-key");
   });
 
@@ -519,6 +578,49 @@ describe("database migration replay and one-time SQL", () => {
     expect(findingsFor(model, "db/query-unknown-table").map((finding) => finding.title)).toEqual(["Static SQL references unknown table migrations_log"]);
   });
 
+  it("skips unknown-table checks in one-time migration and script modules", () => {
+    const model = analyzeDatabase({ files: [
+      file("schema.sql", abc),
+      file("scripts/migrate-dev.ts", "export const q = `SELECT * FROM scratch_external`;"),
+    ] });
+    expect(findingsFor(model, "db/query-unknown-table")).toEqual([]);
+  });
+
+  it("skips unknown-table checks for read-only external SQLite readers with no schema overlap", () => {
+    const openings = [
+      'import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync("acme-external.db", { readOnly: true });',
+      'import Database from "better-sqlite3"; const db = new Database("acme-external.db", { readonly: true });',
+      'import { DatabaseSync, OPEN_READONLY } from "node:sqlite"; const db = new DatabaseSync("acme-external.db", OPEN_READONLY);',
+      'import Database from "bun:sqlite"; const db = new Database("file:acme-external.db?mode=ro");',
+    ];
+    for (const opening of openings) {
+      const model = analyzeDatabase({ files: [
+        file("schema.sql", abc),
+        file("src/external.ts", `${opening}
+export const q = \`SELECT * FROM external_entries\`;`),
+      ] });
+      expect(model.readonlySqliteFiles).toEqual(["src/external.ts"]);
+      expect(findingsFor(model, "db/query-unknown-table")).toEqual([]);
+    }
+  });
+
+  it("still flags misspelled tables when a read-only SQLite reader overlaps the repository schema", () => {
+    const model = analyzeDatabase({ files: [
+      file("schema.sql", abc),
+      file("src/external.ts", `
+        import { DatabaseSync } from "node:sqlite";
+        const db = new DatabaseSync("acme-external.db", { readOnly: true });
+        export const known = \`SELECT id FROM a WHERE id = ?\`;
+        export const bad = \`SELECT * FROM misspelled_table\`;
+      `),
+      file("src/app.ts", "export const bad = `SELECT * FROM app_missing_table`;"),
+    ] });
+    expect(findingsFor(model, "db/query-unknown-table").map((finding) => finding.title)).toEqual([
+      "Static SQL references unknown table app_missing_table",
+      "Static SQL references unknown table misspelled_table",
+    ]);
+  });
+
   it("skips unindexed-filter checks in one-time migrations and scripts but not in application code", () => {
     const schema = "CREATE TABLE jobs (id integer PRIMARY KEY, status text);";
     const query = "export const q = `SELECT id FROM jobs WHERE status = ?`;";
@@ -526,6 +628,8 @@ describe("database migration replay and one-time SQL", () => {
       file("schema.sql", schema),
       file("db/migrations/0003_backfill.ts", query),
       file("packages/db/migration/backfill.ts", query),
+      file("packages/db/migrate/backfill.ts", query),
+      file("packages/db/seeds/dev.ts", query),
       file("scripts/reindex.ts", query),
       file("src/jobs.ts", query),
     ] });

@@ -1,11 +1,11 @@
 import { ModuleResolver, Program, matchSinks, registerMemberSinks, registerSinks, summarizeModule, type ModuleSummary } from "@everdoc/engine";
-import { makeEntityId, type RefEntity } from "@everdoc/ir";
+import { makeEntityId, synthesizeFindings, type RefEntity, type Snapshot, type Workspace } from "@everdoc/ir";
 import { compileSinkPattern, createMemoryFactStore, resolveConfig, type EntityLink, type Extractor } from "@everdoc/sdk";
 import { describe, expect, it } from "vitest";
 import { cliExtractor, envExtractor, eventsExtractor, httpExtractor, ipcExtractor, mcpExtractor, rpcExtractor, schemasExtractor } from "../src/index.js";
 
 /** Runs sinks + link phases of extractor packs over in-memory modules. */
-async function run(files: Record<string, string>, extractors: Extractor[]) {
+async function run(files: Record<string, string>, extractors: Extractor[], workspaces: Workspace[] = []) {
   const sinks = registerSinks(extractors);
   const members = registerMemberSinks(extractors);
   const interest = {
@@ -14,7 +14,8 @@ async function run(files: Record<string, string>, extractors: Extractor[]) {
   };
   const summaries = new Map<string, ModuleSummary>();
   for (const [path, text] of Object.entries(files)) summaries.set(path, summarizeModule(path, text, interest));
-  const program = new Program(summaries, new ModuleResolver(new Set(Object.keys(files)), [], "/nonexistent"));
+  const packages = workspaces.map((workspace) => ({ id: workspace.id, name: workspace.name, path: workspace.path, manifest: {} }));
+  const program = new Program(summaries, new ModuleResolver(new Set(Object.keys(files)), packages, "/nonexistent"));
   const facts = createMemoryFactStore(matchSinks(program, sinks, members).facts);
   const entities = new Map<string, RefEntity>();
   const links: EntityLink[] = [];
@@ -22,10 +23,10 @@ async function run(files: Record<string, string>, extractors: Extractor[]) {
     await extractor.link?.({
       config: resolveConfig({ repo: { url: "https://github.com/acme/todo" } }),
       facts,
-      workspaces: [],
+      workspaces,
       program,
       files: Object.keys(files),
-      workspaceOf: () => undefined,
+      workspaceOf: (path) => [...workspaces].sort((a, b) => b.path.length - a.path.length).find((workspace) => workspace.path === "." || path.startsWith(`${workspace.path}/`))?.id,
       readFile: async () => "",
       addEntity: (entity) => entities.set(entity.id, entity),
       addLink: (link) => links.push(link),
@@ -285,6 +286,64 @@ describe("Electron per-WebContents IPC receivers", () => {
       expect(entities.get(makeEntityId("ipc-channel", channel))?.attributes).toMatchObject({ handle: true, invoke: true });
       expect(linkCount(makeEntityId("ipc-channel", channel), "handle")).toBe(1);
     }
+  });
+
+  it("pairs scoped IPC receivers in helper modules of an Electron workspace", async () => {
+    const desktop: Workspace = {
+      id: makeEntityId("workspace", "@acme/desktop"),
+      name: "@acme/desktop",
+      path: "apps/desktop",
+      role: "desktop",
+      runtimes: ["electron-main"],
+      dependencies: [],
+      entrypoints: [],
+      manifest: { path: "apps/desktop/package.json" },
+    };
+    const { entities, linkCount } = await run(
+      {
+        "apps/desktop/main.ts": `
+          import { BrowserWindow } from "electron";
+          import { wire } from "./helper";
+          export function attach(win: BrowserWindow) {
+            wire(win.webContents);
+          }
+        `,
+        "apps/desktop/helper.ts": `
+          export function wire(wc: { ipc: { on(channel: string, cb: () => void): void } }) {
+            wc.ipc.on("acme:pick", () => undefined);
+          }
+        `,
+        "apps/desktop/preload.ts": `
+          import { ipcRenderer } from "electron";
+          export const pick = (payload: unknown) => ipcRenderer.send("acme:pick", payload);
+        `,
+      },
+      [ipcExtractor],
+      [desktop],
+    );
+    const channelId = makeEntityId("ipc-channel", "acme:pick");
+    const entity = entities.get(channelId);
+    expect(entity).toBeDefined();
+    if (!entity) throw new Error("missing acme:pick IPC entity");
+    expect(entity.attributes).toMatchObject({ listenMain: true, send: true });
+    const handlers = linkCount(channelId, "handle");
+    const callers = linkCount(channelId, "call");
+    expect(handlers).toBeGreaterThanOrEqual(1);
+    expect(callers).toBeGreaterThanOrEqual(1);
+
+    const pairedEntity = { ...entity, attributes: { ...entity.attributes, handlers, callers } } as RefEntity;
+    const snapshot: Snapshot = {
+      schemaVersion: 1,
+      contentHash: "",
+      meta: { repo: { url: "https://github.com/acme/atlas", name: "acme/atlas" }, commit: "0123456789abcdef0123456789abcdef01234567", generatedAt: "2026-11-02T08:30:00.000Z", generator: { name: "everdoc", version: "0.1.0" } },
+      workspaces: [desktop],
+      graph: { nodes: [], edges: [], views: [] },
+      flows: [],
+      entities: [pairedEntity],
+      docs: [],
+      diagnostics: [],
+    };
+    expect(synthesizeFindings(snapshot).filter((finding) => finding.check === "contract/called-without-handler" && finding.entity === channelId)).toEqual([]);
   });
 
   it("ignores .ipc receivers in modules that do not import electron", async () => {
