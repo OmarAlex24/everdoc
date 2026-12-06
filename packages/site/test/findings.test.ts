@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import { buildSnapshot } from "../../ir/test/fixture.js";
 import { channelContext, planSite, type SiteData } from "../src/index.js";
-import { countFindings, diffFindings, findingsModel, groupFindings, hasFindings, isPrimary, renderFindingsMarkdown, snapshotFindings, type Finding } from "../src/lib/findings.js";
+import { countFindings, diffFindings, findingsModel, groupFindings, hasFindings, isPrimary, snapshotFindings, type Finding } from "../src/lib/findings.js";
 import { CompareSummary } from "../src/views/compare.js";
 import { FindingsBody, MAX_PRIMARY_CARDS, MAX_SECONDARY_CARDS } from "../src/views/findings.js";
 import { InsightLinkCards } from "../src/views/insights.js";
@@ -81,7 +81,7 @@ describe("findings view model", () => {
     expect(hasFindings(withFindings([]))).toBe(true);
     expect(snapshotFindings(withFindings(all))).toHaveLength(5);
     expect(diffFindings({} as SnapshotDiff)).toEqual([]);
-    expect(diffFindings({ findings: [defect] } as unknown as SnapshotDiff)).toEqual([defect]);
+    expect(diffFindings({ findings: { introduced: [defect], resolved: [], persisting: [] } } as unknown as SnapshotDiff)).toEqual([defect]);
   });
 });
 
@@ -138,17 +138,15 @@ describe("findings across the site", () => {
     expect(planSite(site(withFindings(all))).routes.find((route) => route.path === "stable/findings")).toMatchObject({ kind: "findings", md: "stable/findings.md" });
   });
 
-  it("renders every finding as Markdown for agents, uncapped and grouped like the page", () => {
+  it("serves findings.md from @everdoc/llms with every finding uncapped", () => {
     const snapshot = withFindings(all);
-    const md = renderFindingsMarkdown(snapshot, channelContext(site(snapshot), "stable").permalink);
-    expect(md).toContain("2 defects · 1 proven risk · 1 convention risk · 1 hygiene.");
-    expect(md).toContain("- **Defect** · proven · `contract/unhandled-rpc` · hotspot (7 fixes)");
-    expect(md).toContain("- Where: [apps/web/src/rpc.ts:5](https://github.com/acme/acme/blob/0123456789abcdef0123456789abcdef01234567/apps/web/src/rpc.ts#L5), [apps/web/src/threads.ts:12]");
-    expect(md).toContain("- Peers: 37/42 comply, such as [apps/server/src/create.ts:4]");
-    expect(md.indexOf("## Convention risks and hygiene")).toBeGreaterThan(md.indexOf("### Set `ACME_PORT`"));
-    expect(renderFindingsMarkdown(snapshot, () => undefined)).toBe(renderFindingsMarkdown(snapshot, () => undefined));
-    expect(renderFindingsMarkdown(withFindings([]), () => undefined)).toContain("No verified defects or proven risks in this snapshot.");
-    expect(renderFindingsMarkdown(withFindings(undefined), () => undefined)).toContain("Findings were not computed");
+    const md = channelContext(site(snapshot), "stable").markdown()["findings.md"];
+    expect(md).toBeDefined();
+    expect(md).toContain("# Findings");
+    expect(md).toContain("5 findings: 2 defect · 2 risk · 1 hygiene.");
+    expect(md).toContain("contract/unhandled-rpc");
+    expect(md).toContain("apps/web/src/rpc.ts:5");
+    expect(md).toContain("### File-specific findings");
   });
 
   it("links the overview to findings only when the checks ran", () => {
@@ -173,14 +171,14 @@ describe("findings across the site", () => {
       docs: { becameStale: [], fixed: [], added: [], removed: [] },
       commits: { total: 0, cited: 0, source: "git" },
       notes: [],
-      findings: [defect, conventionRisk],
+      findings: { introduced: [defect, conventionRisk], resolved: [], persisting: [] },
     } as unknown as SnapshotDiff;
     const ctx = channelContext(site(snapshot, [diff]), "stable");
     const html = renderToStaticMarkup(createElement(CompareSummary, { diff, head: ctx, base: ctx, md: "compare/x.md", pair: "x" }));
     expect(html).toContain("2 new findings in Stable");
     expect(html).toContain("1 defect · 0 proven risks · 1 convention and hygiene note");
     expect(html).toContain('href="/stable/findings"');
-    const quiet = renderToStaticMarkup(createElement(CompareSummary, { diff: { ...diff, findings: [] } as SnapshotDiff, head: ctx, base: ctx, md: "compare/x.md", pair: "x" }));
+    const quiet = renderToStaticMarkup(createElement(CompareSummary, { diff: { ...diff, findings: { introduced: [], resolved: [], persisting: [] } }, head: ctx, base: ctx, md: "compare/x.md", pair: "x" }));
     expect(quiet).not.toContain("new finding");
   });
 });

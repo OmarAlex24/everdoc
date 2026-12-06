@@ -80,7 +80,6 @@ export function channelRoutes(ctx: ChannelContext): SiteRoute[] {
   for (const name of [...plan.workspaces.values()].sort()) add(`architecture/${name}`, "workspace", name);
   add("flows", "flows");
   for (const flow of snapshot.flows) if (plan.flowPages.has(flow.id)) add(`flows/${plan.flows.get(flow.id)}`, "flow", plan.flows.get(flow.id));
-  // The findings Markdown is rendered by the site (see `renderFindingsMarkdown`).
   add("findings", "findings", undefined, "findings.md");
   add("insights", "insights");
   add("rules", "rules");

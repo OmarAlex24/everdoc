@@ -1,9 +1,8 @@
 import { readSourceFile } from "../../lib/data.js";
-import { renderFindingsMarkdown } from "../../lib/findings.js";
 import { base, ctxFor, data } from "../../lib/page.js";
 import { planSite } from "../../lib/routes.js";
 
-/** Every channel route with a Markdown sibling: the llms mirror page, a guide's own source, the guides index, or the findings. */
+/** Every channel route with a Markdown sibling: the llms mirror page, a guide's own source, or the guides index. */
 export function getStaticPaths() {
   const out: Array<{ params: { channel: string; md: string } }> = [];
   for (const route of planSite(data(), base()).routes) {
@@ -19,7 +18,6 @@ export function getStaticPaths() {
 export function GET({ params }: { params: { channel: string; md: string } }): Response {
   const ctx = ctxFor(params.channel);
   const headers = { "content-type": "text/markdown; charset=utf-8" };
-  if (params.md === "findings") return new Response(renderFindingsMarkdown(ctx.snapshot, ctx.permalink), { headers });
   if (params.md === "guides") {
     const { meta } = ctx.snapshot;
     const docs = [...ctx.snapshot.docs].sort((a, b) => a.path.localeCompare(b.path));

@@ -1,4 +1,5 @@
 import type { Id, Severity, SourceRef } from "@everdoc/ir";
+import { defineExtractor } from "@everdoc/sdk";
 import { parseSync } from "oxc-parser";
 
 /**
@@ -485,7 +486,9 @@ function collectCandidates(file: FileData, program: Node): void {
         file.candidates.push(finishCandidate(candidate));
       }
       const discriminated = discriminatedUnion(declaration.typeAnnotation, types, interfaces);
-      if (discriminated) {
+      // Generic `kind`-tagged unions (AST nodes, shapes, data values) are only state machines when
+      // the type name itself denotes a lifecycle/state.
+      if (discriminated && (discriminated.discriminant !== "kind" || LIFECYCLE_NAME.test(name))) {
         const candidate = candidateShell(file, name, "discriminated-union", declaration);
         candidate.discriminant = discriminated.discriminant;
         for (const state of discriminated.states) addState(candidate, state.value, ref(file, state.node, name));
@@ -1380,3 +1383,32 @@ export function renderStateMachineMermaid(machine: ImplicitStateMachine): string
   lines.push(...[...edges.entries()].sort((a, b) => compare(a[0], b[0])).map(([, line]) => line));
   return `${lines.join("\n")}\n`;
 }
+
+const JS_TS_SOURCE = /\.[cm]?[jt]sx?$/;
+
+/** Built-in extractor running deterministic implicit state-machine checks on analyzed JS/TS files. */
+export const stateMachinesExtractor = defineExtractor({
+  name: "state-machines",
+  version: "1",
+  description: "Implicit state-machine transitions and deterministic state checks for JS/TS",
+  async link(ctx) {
+    if (!ctx.addFinding) return;
+    const sources: StateMachineSourceFile[] = [];
+    for (const path of ctx.files) {
+      if (!JS_TS_SOURCE.test(path)) continue;
+      try {
+        const text = await ctx.readFile(path);
+        const workspace = ctx.workspaceOf(path);
+        sources.push({ path, text, ...(workspace ? { workspace } : {}) });
+      } catch {
+        // Skip unreadable files.
+      }
+    }
+    if (sources.length === 0) return;
+    const machines = extractImplicitStateMachines(sources);
+    for (const finding of auditStateMachines(machines)) {
+      const workspace = finding.workspace ?? ctx.workspaceOf(finding.location.path);
+      ctx.addFinding({ ...finding, ...(workspace ? { workspace } : {}) });
+    }
+  },
+});

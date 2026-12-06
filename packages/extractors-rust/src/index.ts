@@ -16,6 +16,7 @@ import { rustIndexExtractor } from "./program.js";
 import { rustRpcExtractor } from "./rpc.js";
 import { rustSchemasExtractor } from "./schemas.js";
 import { rustSpawnExtractor } from "./spawn.js";
+import { rustStateMachinesExtractor } from "./state-machines.js";
 import { swiftWorkspacesExtractor } from "./swift.js";
 
 export {
@@ -29,6 +30,7 @@ export {
   rustRpcExtractor,
   rustSchemasExtractor,
   rustSpawnExtractor,
+  rustStateMachinesExtractor,
   swiftWorkspacesExtractor,
 };
 export { parseCargoManifest, classifyCrate, libName, type CargoManifest } from "./cargo.js";
@@ -62,4 +64,5 @@ export const rustExtractors: readonly Extractor[] = [
   rustMcpExtractor,
   rustSpawnExtractor,
   rustFfiExtractor,
+  rustStateMachinesExtractor,
 ];

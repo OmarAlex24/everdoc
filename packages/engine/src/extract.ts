@@ -12,6 +12,7 @@ import {
   validateSnapshot,
   workspaceDependencies,
   type Diagnostic,
+  type FindingCandidate,
   type Flow,
   type GraphEdge,
   type GraphNode,
@@ -330,6 +331,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   const extraEdges: GraphEdge[] = [];
   const extraFlows: Flow[] = [];
   const extraImports: FileImport[] = [];
+  const extraFindings: FindingCandidate[] = [];
   const analyzedFiles = analyzed.map((entry) => entry.path);
   for (const extractor of extractors) {
     if (!extractor.link) continue;
@@ -340,6 +342,8 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
         workspaces,
         program,
         files: analyzedFiles,
+        entities: [...entities.values()],
+        links,
         workspaceOf: workspaceIdOf,
         readFile: readTree,
         addEntity: (entity) => mergeEntity(entities, entity),
@@ -347,6 +351,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
         addNode: (node) => extraNodes.push(node),
         addEdge: (edge) => extraEdges.push(edge),
         addFlow: (flow) => extraFlows.push(flow),
+        addFinding: (finding) => extraFindings.push(finding),
         addImport: (edge) => {
           if (edge.from !== edge.to && codeFiles.has(edge.from) && codeFiles.has(edge.to)) extraImports.push({ from: edge.from, to: edge.to, line: edge.line ?? 0 });
         },
@@ -665,7 +670,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   snapshot.insights = computeInsights(snapshot, changes);
   snapshot.rules = synthesizeRules(snapshot);
   const findingFacts = facts.query().filter((fact) => fact.type === "http.call" || fact.type === "electron.browser-window" || fact.type === "env.secret-log");
-  snapshot.findings = synthesizeFindings(snapshot, { ignore: config.findings.ignore, facts: findingFacts });
+  snapshot.findings = synthesizeFindings(snapshot, { ignore: config.findings.ignore, facts: findingFacts, extra: extraFindings });
   snapshot.contentHash = computeSnapshotContentHash(snapshot);
   const validation = validateSnapshot(snapshot);
   if (!validation.ok) {

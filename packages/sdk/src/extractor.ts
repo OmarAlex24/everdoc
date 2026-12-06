@@ -1,4 +1,4 @@
-import type { Diagnostic, Flow, GraphEdge, GraphNode, Id, RefEntity, RefEntityKind, SourceRef, Workspace } from "@everdoc/ir";
+import type { Diagnostic, FindingCandidate, Flow, GraphEdge, GraphNode, Id, RefEntity, RefEntityKind, SourceRef, Workspace } from "@everdoc/ir";
 import type { ResolvedConfig } from "./config.js";
 import type { FactInput, ReadonlyFactStore } from "./facts.js";
 import type { ProgramView, StaticValue } from "./program.js";
@@ -189,6 +189,10 @@ export interface LinkCtx {
   readonly program?: ProgramView;
   /** Repository-relative paths of analyzed files, sorted. */
   readonly files: readonly string[];
+  /** Entities emitted by extractors that ran earlier in the link phase. */
+  readonly entities?: readonly RefEntity[];
+  /** Entity links emitted by extractors that ran earlier in the link phase. */
+  readonly links?: readonly EntityLink[];
   /** Workspace owning a repository-relative path. */
   workspaceOf(path: string): Id | undefined;
   readFile(path: string): Promise<string>;
@@ -197,6 +201,8 @@ export interface LinkCtx {
   addNode(node: GraphNode): void;
   addEdge(edge: GraphEdge): void;
   addFlow(flow: Flow): void;
+  /** Records a deterministic finding candidate to be filtered through the snapshot's hard gates. */
+  addFinding?(finding: FindingCandidate): void;
   /**
    * Records an import between two analyzed files, for languages the engine does not parse itself
    * (e.g. Rust `use` paths). Imports become workspace and module edges exactly like JS/TS imports.
