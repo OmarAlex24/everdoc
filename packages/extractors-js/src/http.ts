@@ -2,6 +2,7 @@ import { makeEntityId, type HttpMethod, type HttpRouteEntity, type Id, type Sour
 import {
   clientRequestPath,
   defineExtractor,
+  matchCallee,
   getEntry,
   httpPathParams,
   httpRouteMatches,
@@ -10,6 +11,7 @@ import {
   splitSegments,
   staticPattern,
   staticString,
+  type ProgramView,
   type StaticValue,
 } from "@everdoc/sdk";
 import { shapeContext } from "./schemas.js";
@@ -47,8 +49,45 @@ function routePath(value: StaticValue | undefined): string | undefined {
   return pattern;
 }
 
+/** Identity of an Effect endpoint declaration: file, line, endpoint name, and declared path. */
+const endpointKey = (source: SourceRef | undefined, name: string | undefined, path: string | undefined) => `${source?.path ?? ""}\0${source?.line ?? 0}\0${name ?? ""}\0${path ?? ""}`;
+
 /**
- * HTTP routes from `@effect/platform` (`HttpApiEndpoint.*`, `HttpRouter.add`/verbs),
+ * Group prefixes of Effect endpoints: `HttpApiGroup.make("g").add(a).prefix("/x").add(b).prefix("/y")` serves
+ * `a` under `/y/x` and `b` under `/y`, because `prefix` applies to the endpoints added before it.
+ * Keyed by {@link endpointKey}. Every `.prefix(...)` call of a chain is recorded, and the outermost one sees
+ * the most prefixes, so the longest prefix found for an endpoint wins.
+ */
+function effectGroupPrefixes(program: ProgramView): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const call of program.calls()) {
+    if (!matchCallee(call.calleeName, EFFECT_HTTP, "HttpApiGroup.**.prefix")) continue;
+    let stack = "";
+    let current: StaticValue = { kind: "call", callee: call.callee, args: call.args };
+    for (let guard = 0; guard < 256 && current.kind === "call" && current.callee.kind === "member"; guard++) {
+      const method = current.callee.property;
+      if (method === "prefix") {
+        const prefix = routePath(current.args[0]);
+        if (!prefix) break;
+        // Walking outward-in: prefixes met later were applied earlier, so they sit closer to the endpoint path.
+        stack = `${stack}${prefix.replace(/\/+$/, "")}`;
+      } else if (method === "add" && stack) {
+        for (const arg of current.args) {
+          const endpoint = program.deref(arg);
+          if (endpoint.kind !== "call" || !matchCallee(program.calleeName(endpoint.callee), EFFECT_HTTP, "HttpApiEndpoint.*")) continue;
+          const key = endpointKey(endpoint.source, staticString(endpoint.args[0]), routePath(endpoint.args[1]));
+          const known = out.get(key);
+          if (known === undefined || stack.length > known.length || (stack.length === known.length && stack < known)) out.set(key, stack);
+        }
+      }
+      current = current.callee.object;
+    }
+  }
+  return out;
+}
+
+/**
+ * HTTP routes from `@effect/platform` (`HttpApiEndpoint.*` under their `HttpApiGroup` prefixes, `HttpRouter.add`/verbs),
  * express, hono, fastify, elysia, and koa-router. Effect `handlers.handle("name")`
  * implementations and `fetch`/`axios`/`ky` client calls are paired to routes.
  */
@@ -65,6 +104,8 @@ export const httpExtractor = defineExtractor({
       args: [{ index: 0, role: "name" as const }, { index: 1, role: "path" as const }, { index: 2, role: "options" as const }],
       follow: false,
     })),
+    // Recorded so group prefixes can be applied to the endpoints they contain (see effectGroupPrefixes).
+    { id: "effect-group-prefix", module: EFFECT_HTTP, callee: "HttpApiGroup.**.prefix", fact: "http.effect.prefix", args: [{ index: 0, role: "path" as const }], follow: false },
     { id: "effect-router-add", module: EFFECT_HTTP, callee: "HttpRouter.add", fact: "http.route", args: [{ index: 0, role: "method" as const }, { index: 1, role: "path" as const }, { index: 2, role: "handler" as const }], key: "path" as const, follow: false },
     ...VERBS.map((verb) => ({ id: `effect-router-${verb}`, module: EFFECT_HTTP, callee: `HttpRouter.${verb}`, fact: "http.route", args: [{ index: 0, role: "path" as const }, { index: 1, role: "handler" as const }], key: "path" as const, follow: false })),
     ...SERVER_FRAMEWORKS.flatMap(({ module, framework }) =>
@@ -94,12 +135,16 @@ export const httpExtractor = defineExtractor({
     };
 
     const endpointsByName = new Map<string, Id[]>();
-    for (const fact of ctx.facts.query({ type: "http.effect.endpoint" })) {
+    const endpointFacts = ctx.facts.query({ type: "http.effect.endpoint" });
+    const groupPrefixes = endpointFacts.length > 0 ? effectGroupPrefixes(program) : new Map<string, string>();
+    for (const fact of endpointFacts) {
       const data = sinkData(fact);
       const verb = namespaceCall(data.callee, EFFECT_HTTP, "HttpApiEndpoint")?.[0];
       const method = normalizeHttpMethod(verb);
-      const path = routePath(data.args.path);
-      if (!method || !path) continue;
+      const declared = routePath(data.args.path);
+      if (!method || !declared) continue;
+      const prefix = groupPrefixes.get(endpointKey(fact.source, staticString(data.args.name), declared));
+      const path = prefix ? (declared === "/" ? prefix : `${prefix}${declared}`) : declared;
       const options = program.deref(data.args.options ?? { kind: "unknown" });
       const info: RouteInfo = { method, path, source: fact.source, framework: "effect-httpapi" };
       if (fact.workspace) info.workspace = fact.workspace;

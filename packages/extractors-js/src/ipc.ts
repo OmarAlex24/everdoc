@@ -1,5 +1,5 @@
 import { makeEntityId, type Id, type IpcChannelEntity, type IpcDirection, type SourceRef, type TypeShape } from "@everdoc/ir";
-import { defineExtractor, type EntityLink, type StaticValue } from "@everdoc/sdk";
+import { defineExtractor, splitCalleeName, staticString, type EntityLink, type SinkFactData, type StaticValue } from "@everdoc/sdk";
 import { shapeContext } from "./schemas.js";
 import { sinkData, str, toShape } from "./util.js";
 
@@ -14,9 +14,20 @@ const ROLE_LINK: Record<Role, EntityLink["role"]> = {
   push: "emit",
 };
 
+/** Per-WebContents / per-frame IPC (`<receiver>.ipc.handle|handleOnce|on|once`) and its role. */
+const SCOPED_IPC: ReadonlyArray<{ verb: string; role: "handle" | "listen-main" }> = [
+  { verb: "handle", role: "handle" },
+  { verb: "handleOnce", role: "handle" },
+  { verb: "on", role: "listen-main" },
+  { verb: "once", role: "listen-main" },
+];
+const scopedIpcSink = (verb: string, role: "handle" | "listen-main", id: string, callee: string, matchByName = true) =>
+  ({ id, module: "electron", callee, fact: `ipc.${role}`, entity: "ipc-channel" as const, args: [{ index: 0, role: "name" as const }, { index: 1, role: "handler" as const }], ...(matchByName ? {} : { matchByName: false }) });
+
 /**
  * Electron IPC channels: `ipcMain.handle/on`, `ipcRenderer.invoke/send/on`,
- * `webContents.send`, and `contextBridge.exposeInMainWorld`. Channel constants
+ * `webContents.send`, per-WebContents `<receiver>.ipc.handle/on` (any receiver
+ * in a module that imports `electron`), and `contextBridge.exposeInMainWorld`. Channel constants
  * are folded across modules and wrappers such as
  * `defineChannel({ channel, payload, result })` are followed automatically.
  */
@@ -29,10 +40,10 @@ export const ipcExtractor = defineExtractor({
     { id: "main-handle-once", module: "electron", callee: "ipcMain.handleOnce", fact: "ipc.handle", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "handler" }] },
     { id: "main-on", module: "electron", callee: "ipcMain.on", fact: "ipc.listen-main", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "handler" }] },
     { id: "main-once", module: "electron", callee: "ipcMain.once", fact: "ipc.listen-main", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "handler" }] },
-    { id: "web-contents-ipc-handle", module: "electron", callee: "webContents.ipc.handle", fact: "ipc.handle", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "handler" }] },
-    { id: "web-contents-ipc-handle-once", module: "electron", callee: "webContents.ipc.handleOnce", fact: "ipc.handle", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "handler" }] },
-    { id: "web-contents-ipc-on", module: "electron", callee: "webContents.ipc.on", fact: "ipc.listen-main", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "handler" }] },
-    { id: "web-contents-ipc-once", module: "electron", callee: "webContents.ipc.once", fact: "ipc.listen-main", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "handler" }] },
+    // `webContents.ipc.on(...)`, also by receiver name (`win.webContents.ipc.on`).
+    ...SCOPED_IPC.map(({ verb, role }) => scopedIpcSink(verb, role, `web-contents-ipc-${verb === "handleOnce" ? "handle-once" : verb}`, `webContents.ipc.${verb}`)),
+    // Imported chains such as `new BrowserWindow().webContents.ipc.on(...)` or `webContents.fromId(id).ipc.handle(...)`.
+    ...SCOPED_IPC.map(({ verb, role }) => scopedIpcSink(verb, role, `scoped-ipc-${verb === "handleOnce" ? "handle-once" : verb}`, `*.*.**.ipc.${verb}`, false)),
     { id: "renderer-invoke", module: "electron", callee: "ipcRenderer.invoke", fact: "ipc.invoke", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "payload" }] },
     { id: "renderer-send", module: "electron", callee: "ipcRenderer.send", fact: "ipc.send", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "payload" }] },
     { id: "renderer-send-sync", module: "electron", callee: "ipcRenderer.sendSync", fact: "ipc.send", entity: "ipc-channel", args: [{ index: 0, role: "name" }, { index: 1, role: "payload" }] },
@@ -71,39 +82,68 @@ export const ipcExtractor = defineExtractor({
       }
     }
 
-    const rank: Record<Role, number> = { handle: 0, "listen-main": 1, push: 2, invoke: 3, send: 4, "listen-renderer": 5 };
+    interface Registration { role: Role; key: string; source: SourceRef; workspace?: Id; data: SinkFactData }
+    const registrations: Registration[] = [];
     for (const role of Object.keys(ROLE_LINK) as Role[]) {
       for (const fact of ctx.facts.query({ type: `ipc.${role}` })) {
-        if (!fact.key) continue;
-        const data = sinkData(fact);
-        let info = channels.get(fact.key);
-        if (!info) channels.set(fact.key, (info = { roles: new Set(), rank: 99, wrappers: new Set() }));
-        info.roles.add(role);
-        if (rank[role] < info.rank || (rank[role] === info.rank && info.source && (fact.source.path < info.source.path || (fact.source.path === info.source.path && (fact.source.line ?? 0) < (info.source.line ?? 0))))) {
-          info.rank = rank[role];
-          info.source = fact.source;
-          if (fact.workspace) info.workspace = fact.workspace;
-        }
-        for (const wrapper of data.via ?? []) info.wrappers.add(wrapper.split("#").pop() as string);
-        if (shapes) {
-          const payload = data.extra?.["payload"] ?? data.extra?.["input"] ?? data.extra?.["request"];
-          const response = data.extra?.["result"] ?? data.extra?.["response"] ?? data.extra?.["output"] ?? data.extra?.["success"];
-          if (payload && !info.payload) info.payload = toShape(shapes, payload);
-          if (response && !info.response) info.response = toShape(shapes, response);
-        }
-        if (data.fn !== undefined) {
-          const bridge = bridgeNames.get(`${fact.source.path}\0${data.fn}`);
-          if (bridge && !info.bridge) info.bridge = bridge;
-        }
-        const handler: StaticValue | undefined = data.args.handler ?? data.extra?.["handler"];
-        ctx.addLink({
-          entity: makeEntityId("ipc-channel", fact.key),
-          role: ROLE_LINK[role],
-          source: fact.source,
-          ...(handler && (role === "handle" || role === "listen-main") ? { handler } : {}),
-          ...(data.fn !== undefined ? { fn: data.fn } : {}),
+        if (fact.key) registrations.push({ role, key: fact.key, source: fact.source, ...(fact.workspace ? { workspace: fact.workspace } : {}), data: sinkData(fact) });
+      }
+    }
+    // `wc.ipc.on(...)` / `target.ipc.handle(...)` on parameters and locals that cannot be resolved to an import.
+    // Only modules importing `electron` (types included) qualify, so unrelated `.ipc` objects never match;
+    // receivers literally named `webContents` are already matched by the sinks above.
+    if (program) {
+      const electronModules = new Set(program.imports().filter((item) => item.specifier === "electron").map((item) => item.module));
+      for (const call of program.calls()) {
+        if (!electronModules.has(call.module)) continue;
+        const [module, path] = splitCalleeName(call.calleeName);
+        const parts = path.split(".");
+        const scoped = SCOPED_IPC.find((item) => item.verb === parts[parts.length - 1]);
+        if (module !== "?" || !scoped || parts.length < 3 || parts[parts.length - 2] !== "ipc" || parts[parts.length - 3] === "webContents") continue;
+        const key = staticString(call.args[0]);
+        if (!key) continue;
+        const args: SinkFactData["args"] = { name: call.args[0] as StaticValue, ...(call.args[1] ? { handler: call.args[1] } : {}) };
+        registrations.push({
+          role: scoped.role,
+          key,
+          source: call.source,
+          ...(call.workspace ? { workspace: call.workspace } : {}),
+          data: { sink: "ipc/scoped-ipc-receiver", callee: call.calleeName, args, byName: true, ...(call.fn !== undefined ? { fn: call.fn } : {}) },
         });
       }
+    }
+
+    const rank: Record<Role, number> = { handle: 0, "listen-main": 1, push: 2, invoke: 3, send: 4, "listen-renderer": 5 };
+    for (const fact of registrations) {
+      const role = fact.role;
+      const data = fact.data;
+      let info = channels.get(fact.key);
+      if (!info) channels.set(fact.key, (info = { roles: new Set(), rank: 99, wrappers: new Set() }));
+      info.roles.add(role);
+      if (rank[role] < info.rank || (rank[role] === info.rank && info.source && (fact.source.path < info.source.path || (fact.source.path === info.source.path && (fact.source.line ?? 0) < (info.source.line ?? 0))))) {
+        info.rank = rank[role];
+        info.source = fact.source;
+        if (fact.workspace) info.workspace = fact.workspace;
+      }
+      for (const wrapper of data.via ?? []) info.wrappers.add(wrapper.split("#").pop() as string);
+      if (shapes) {
+        const payload = data.extra?.["payload"] ?? data.extra?.["input"] ?? data.extra?.["request"];
+        const response = data.extra?.["result"] ?? data.extra?.["response"] ?? data.extra?.["output"] ?? data.extra?.["success"];
+        if (payload && !info.payload) info.payload = toShape(shapes, payload);
+        if (response && !info.response) info.response = toShape(shapes, response);
+      }
+      if (data.fn !== undefined) {
+        const bridge = bridgeNames.get(`${fact.source.path}\0${data.fn}`);
+        if (bridge && !info.bridge) info.bridge = bridge;
+      }
+      const handler: StaticValue | undefined = data.args.handler ?? data.extra?.["handler"];
+      ctx.addLink({
+        entity: makeEntityId("ipc-channel", fact.key),
+        role: ROLE_LINK[role],
+        source: fact.source,
+        ...(handler && (role === "handle" || role === "listen-main") ? { handler } : {}),
+        ...(data.fn !== undefined ? { fn: data.fn } : {}),
+      });
     }
 
     for (const [channel, info] of [...channels.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {

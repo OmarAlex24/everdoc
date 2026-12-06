@@ -659,7 +659,10 @@ class Summarizer {
   private recordCall(node: Node): void {
     const callee = unwrap(node.callee);
     if (callee?.type === "Super" || callee?.type === "Import") return;
-    const c = this.sym(callee, CALLEE_BUDGET);
+    let c = this.sym(callee, CALLEE_BUDGET);
+    // A long builder chain can exhaust the small callee budget before reaching its receiver; retry with the
+    // rich budget instead of dropping the call (`handlers.handle("a", f)...handle("z", g)`).
+    if (symRoot(c).t === "unk" && callee?.type === "MemberExpression" && isCallNode(unwrap(callee.object))) c = this.sym(callee, RICH_CALLEE_BUDGET);
     const root = symRoot(c);
     if (root.t === "unk" || root.t === "lit" || root.t === "undef") return;
     if (root.t === "id" && NOISE_GLOBALS.has(root.n) && !this.isBound(root.n)) return;
@@ -807,7 +810,8 @@ class Summarizer {
   private interesting(callee: Sym, keyed = false): boolean | "rich" {
     const path: string[] = [];
     let current = callee;
-    for (let guard = 0; guard < 64; guard++) {
+    // Bounded by the callee budget: a recorded callee never has more nodes than that.
+    for (let guard = 0; guard < RICH_CALLEE_BUDGET; guard++) {
       if (current.t === "mem") {
         path.unshift(current.p);
         current = current.o;
@@ -941,7 +945,9 @@ class Summarizer {
       case "MetaProperty":
         return { t: "id", n: `${node.meta?.name ?? "import"}.${node.property?.name ?? "meta"}` };
       case "MemberExpression": {
-        const object = this.toSym(node.object, scopes, next, inline);
+        // Builder chains (`a.b(...).c(...).d`) are linear, not nested: their spine does not deepen the value,
+        // so long chains such as `handlers.handle("a", f).handle("b", g)...` keep their root receiver.
+        const object = this.toSym(node.object, scopes, isCallNode(unwrap(node.object)) ? depth : next, inline);
         if (!node.computed) return { t: "mem", o: object, p: nameOf(node.property) };
         const key = this.toSym(node.property, scopes, next, inline);
         if (key.t === "lit" && (typeof key.v === "string" || typeof key.v === "number")) return { t: "mem", o: object, p: String(key.v) };
@@ -967,7 +973,7 @@ class Summarizer {
         }
         const sym: Sym = {
           t: "call",
-          c: this.toSym(callee, scopes, next, inline),
+          c: this.toSym(callee, scopes, callee?.type === "MemberExpression" ? depth : next, inline),
           a: (node.arguments ?? []).map((arg: Node) => this.toSym(arg, scopes, next, inline)),
           l: this.line(node),
         };
@@ -1157,6 +1163,10 @@ function isHandlerMap(node: Node): boolean {
 
 function isFunctionNode(node: Node): boolean {
   return node?.type === "ArrowFunctionExpression" || node?.type === "FunctionExpression" || node?.type === "FunctionDeclaration";
+}
+
+function isCallNode(node: Node): boolean {
+  return node?.type === "CallExpression" || node?.type === "NewExpression";
 }
 
 function unwrap(node: Node): Node {

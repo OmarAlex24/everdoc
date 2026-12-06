@@ -1,5 +1,4 @@
-import { computeFindingId, type Id, type SourceRef } from "@everdoc/ir";
-import { defineExtractor } from "@everdoc/sdk";
+import type { Id, SourceRef } from "@everdoc/ir";
 import type { Token } from "./lexer.js";
 import { armArrow, armBody, enclosingFn, inSkipped, parseRust, readPath, type EnumItem, type RustFile } from "./parse.js";
 
@@ -362,45 +361,3 @@ export function extractRustStateMachines(files: RustStateMachineSourceFiles): Im
 export function extractImplicitRustStateMachines(files: RustStateMachineSourceFiles): ImplicitStateMachine[] {
   return extractRustStateMachines(files);
 }
-
-/** Built-in extractor running deterministic Rust implicit state-machine checks on analyzed `.rs` files. */
-export const rustStateMachinesExtractor = defineExtractor({
-  name: "rust-state-machines",
-  version: "1",
-  description: "Implicit enum state-machine transitions and deterministic state checks for Rust",
-  async link(ctx) {
-    if (!ctx.addFinding) return;
-    const sources: RustStateMachineSourceFile[] = [];
-    for (const path of ctx.files) {
-      if (!path.endsWith(".rs")) continue;
-      try {
-        const text = await ctx.readFile(path);
-        const workspace = ctx.workspaceOf(path);
-        sources.push({ path, text, ...(workspace ? { workspace } : {}) });
-      } catch {
-        // Skip unreadable files.
-      }
-    }
-    if (sources.length === 0) return;
-    for (const machine of extractImplicitRustStateMachines(sources)) {
-      if (machine.transitions.length < 3) continue;
-      for (const state of machine.unreachableStates) {
-        const location = machine.stateSources[state] ?? machine.source;
-        const workspace = machine.workspace ?? ctx.workspaceOf(location.path);
-        ctx.addFinding({
-          id: computeFindingId("state-machine/unreachable-state", location.path, `${machine.name}::${state}`, state),
-          check: "state-machine/unreachable-state",
-          tier: "risk",
-          basis: "proven",
-          severity: "warning",
-          title: `State \`${machine.name}::${state}\` has no incoming transition`,
-          why: `\`${machine.name}\` declares \`${state}\`, but across ${machine.transitions.length} observed transitions nothing enters or initializes it.`,
-          fix: `Add a transition into \`${machine.name}::${state}\`, initialize it explicitly, or remove the dead variant.`,
-          location,
-          ...(workspace ? { workspace } : {}),
-          evidence: [{ text: `Declared in ${machine.name}`, path: machine.source.path, ...(machine.source.line !== undefined ? { line: machine.source.line } : {}), ...(workspace ? { workspace } : {}) }],
-        });
-      }
-    }
-  },
-});

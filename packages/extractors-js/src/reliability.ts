@@ -99,6 +99,8 @@ interface FunctionContext {
   module: string;
   source: SourceRef;
   functions: Set<string>;
+  /** Functions passed directly as the owner call's argument(s), e.g. the `useEffect` callback itself. */
+  roots: Array<{ module: string; fn: number; params: string[] }>;
 }
 
 const NON_BROWSER_RUNTIMES: ReadonlySet<Runtime> = new Set(["node", "bun", "deno", "worker", "edge"]);
@@ -537,7 +539,8 @@ function auditReactListeners(
 ): void {
   const contexts = collectFunctionContexts(program, calls, functions, (name) => isReactCallee(name, "useEffect"), 0);
   for (const effectContext of contexts) {
-    for (const callback of contextRootFunctions(functions, effectContext)) {
+    // Only the effect callback's own return is React's cleanup; nested helpers and listeners return nothing by design.
+    for (const callback of effectContext.roots) {
       const returned = program.returns({ kind: "function", module: callback.module, fn: callback.fn, params: callback.params });
       const noReturn = returned.kind === "unknown" && returned.name === undefined;
       if (!noReturn) continue;
@@ -736,13 +739,15 @@ function collectFunctionContexts(
   const contexts: FunctionContext[] = [];
   for (const site of [...calls].sort(compareCalls)) {
     if (!owner(site.calleeName)) continue;
-    const roots: FnTarget[] = [];
+    const roots: Array<{ module: string; fn: number; params: string[] }> = [];
     const args = argumentIndex === undefined ? site.args : [site.args[argumentIndex]];
-    for (const arg of args) for (const fn of functionValues(program, arg)) roots.push({ module: fn.module, fn: fn.fn });
+    for (const arg of args) for (const fn of functionValues(program, arg)) roots.push(fn);
     if (roots.length === 0) continue;
+    roots.sort(compareTargets);
+    for (let i = roots.length - 1; i > 0; i--) if (compareTargets(roots[i] as FnTarget, roots[i - 1] as FnTarget) === 0) roots.splice(i, 1);
     const id = `${site.source.path}:${site.source.line ?? 0}:${site.source.column ?? 0}`;
-    const context: FunctionContext = { id, module: site.module, source: site.source, functions: new Set() };
-    for (const root of roots.sort(compareTargets)) {
+    const context: FunctionContext = { id, module: site.module, source: site.source, functions: new Set(), roots };
+    for (const root of roots) {
       context.functions.add(fnKey(root.module, root.fn));
       for (const descendant of lexicalDescendants(functions, root)) context.functions.add(fnKey(descendant.module, descendant.fn));
     }
@@ -791,16 +796,6 @@ function propagateFunctionContext(program: ProgramView, keys: Set<string>): void
       }
     }
   }
-}
-
-function contextRootFunctions(
-  functions: readonly ReturnType<ProgramView["functions"]>[number][],
-  context: FunctionContext,
-): Array<{ module: string; fn: number; params: string[] }> {
-  const infos = functions.filter((info) => context.functions.has(fnKey(info.module, info.fn)) && info.parent === undefined);
-  const nested = functions.filter((info) => context.functions.has(fnKey(info.module, info.fn)));
-  const chosen = (infos.length > 0 ? infos : nested).sort((a, b) => compareText(a.module, b.module) || a.fn - b.fn);
-  return chosen.map((info) => ({ module: info.module, fn: info.fn, params: [...info.params] }));
 }
 
 function functionValues(program: ProgramView, value: StaticValue | undefined, depth = 0): Array<{ module: string; fn: number; params: string[] }> {
