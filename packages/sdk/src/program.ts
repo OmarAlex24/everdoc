@@ -168,6 +168,8 @@ export interface CallSite {
   args: StaticValue[];
   /** Function index of the enclosing function, if any. */
   fn?: number;
+  /** True when the call result is discarded (the call is a bare expression statement). */
+  discarded?: true;
 }
 
 export type ReferenceContext = "computed-key" | "computed-member" | "argument" | "property" | "element" | "other";

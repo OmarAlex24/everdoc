@@ -11,15 +11,17 @@ import { eventsExtractor } from "./events.js";
 import { httpExtractor } from "./http.js";
 import { ipcExtractor } from "./ipc.js";
 import { mcpExtractor } from "./mcp.js";
+import { reliabilityExtractor } from "./reliability.js";
 import { routesExtractor } from "./routes.js";
 import { rpcExtractor } from "./rpc.js";
 import { schemasExtractor } from "./schemas.js";
 import { workspacesExtractor } from "./workspaces.js";
 
-export { cliExtractor, dbExtractor, envExtractor, eventsExtractor, httpExtractor, ipcExtractor, mcpExtractor, routesExtractor, rpcExtractor, schemasExtractor, workspacesExtractor };
+export { cliExtractor, dbExtractor, envExtractor, eventsExtractor, httpExtractor, ipcExtractor, mcpExtractor, reliabilityExtractor, routesExtractor, rpcExtractor, schemasExtractor, workspacesExtractor };
 export { schemaIndex, shapeContext, isDiscriminatedUnion } from "./schemas.js";
 export * as db from "./db.js";
 export * as dbChecks from "./db-checks.js";
+export { auditReliability, detectEffectMajorVersions, effectMajorFromVersionSpec, type EffectMajorVersion, type ReliabilityContext, type ReliabilityFinding, type ReliabilityManifest } from "./reliability.js";
 export {
   auditStateMachines,
   extractImplicitStateMachines,
@@ -49,4 +51,5 @@ export const jsExtractors: readonly Extractor[] = [
   routesExtractor,
   eventsExtractor,
   dbExtractor,
+  reliabilityExtractor,
 ];

@@ -31,6 +31,9 @@ export interface ResolvedLink {
   workspace?: Id;
   /** Target label for `spawn` links (the spawned command). */
   target?: string;
+  /** RPC transport or HTTP framework of the linked entity, when known. */
+  transport?: string;
+  framework?: string;
   /** Calls made by the handler, pre-traced by the extractor (languages the engine does not evaluate). */
   calls?: TraceCall[];
 }

@@ -73,7 +73,7 @@ export const eventsExtractor = defineExtractor({
     { id: "pubsub-subscribe", module: [...EFFECT_MODULES], callee: "PubSub.subscribe", fact: "event.hub-subscribe", args: [{ index: 0, role: "payload" }], follow: false, matchByName: false },
     { id: "custom-event", callee: "CustomEvent", fact: "event.emit", args: [{ index: 0, role: "name" }], follow: false },
     { id: "broadcast-channel", callee: "BroadcastChannel", fact: "event.channel", args: [{ index: 0, role: "name" }], follow: false },
-    ...["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"].map((fn) => ({ id: `cp-${fn}`, module: CHILD_PROCESS, callee: fn, fact: "process.spawn", args: [{ index: 0, role: "command" as const }, { index: 1, role: "args" as const }], follow: true })),
+    ...["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"].map((fn) => ({ id: `cp-${fn}`, module: CHILD_PROCESS, callee: fn, fact: "process.spawn", args: [{ index: 0, role: "command" as const }, { index: 1, role: "args" as const }, { index: 2, role: "options" as const }], follow: true })),
     ...["execa", "execaSync", "execaCommand", "execaCommandSync", "execaNode", "$"].map((fn) => ({ id: `execa-${fn.replace("$", "dollar")}`, module: "execa", callee: fn, fact: "process.spawn", args: [{ index: 0, role: "command" as const }, { index: 1, role: "args" as const }], follow: true })),
     { id: "cross-spawn", module: "cross-spawn", callee: "default", fact: "process.spawn", args: [{ index: 0, role: "command" }, { index: 1, role: "args" }] },
     { id: "bun-spawn", callee: "Bun.spawn", fact: "process.spawn", args: [{ index: 0, role: "command" }] },
