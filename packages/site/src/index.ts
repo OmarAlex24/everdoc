@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ANALYTICS_ENV, type SiteAnalytics } from "./lib/analytics.js";
-import { brandAsset, isUrl } from "./lib/brand.js";
+import { brandAsset, isUrl, POWERED_BY_ENV } from "./lib/brand.js";
 import { normalizeBase } from "./lib/context.js";
 import { loadSiteData } from "./lib/data.js";
 import { countFiles } from "./node/finalize.js";
@@ -33,7 +33,7 @@ export { compactChanges, changeMark, topChanges } from "./lib/diff.js";
 export { unionDiscriminant, shapeRefs } from "./lib/shape.js";
 export { finalizeSite, countFiles, type FinalizeOptions, type FinalizeResult } from "./node/finalize.js";
 export { PROTOCOLS, PROTOCOL_COLORS, edgeProtocol, entityProtocol, type Protocol } from "./lib/protocol.js";
-export { EVERDOC_MARK, markSvg, faviconSvg, brandAsset, brandHref, type BrandAsset } from "./lib/brand.js";
+export { EVERDOC_MARK, EVERDOC_HOME, EVERDOC_REPO, markSvg, faviconSvg, brandAsset, brandHref, readPoweredBy, type BrandAsset } from "./lib/brand.js";
 export { renderOgSvg, writeOgCard, OG_WIDTH, OG_HEIGHT, type OgCardOptions } from "./node/og.js";
 export { prefersMarkdown, markdownCandidates, isPagePath, llmsLinkHeader, MARKDOWN_TYPE } from "./lib/negotiate.js";
 export { analyticsHead, readAnalytics, ANALYTICS_ENV, type SiteAnalytics } from "./lib/analytics.js";
@@ -60,6 +60,8 @@ export interface BuildSiteOptions {
   ogImage?: string;
   /** Page analytics providers (`site.analytics`): deferred script tags in every page's `<head>`. */
   analytics?: SiteAnalytics;
+  /** "Built with Everdoc" links in the sidebar and page footer (`site.poweredBy`, default `true`). */
+  poweredBy?: boolean;
   logLevel?: "debug" | "info" | "warn" | "error" | "silent";
 }
 
@@ -109,6 +111,8 @@ export async function buildSite(options: BuildSiteOptions): Promise<BuildSiteRes
   else delete env["EVERDOC_LOGO"];
   if (options.analytics && Object.keys(options.analytics).length > 0) env[ANALYTICS_ENV] = JSON.stringify(options.analytics);
   else delete env[ANALYTICS_ENV];
+  if (options.poweredBy === false) env[POWERED_BY_ENV] = "0";
+  else delete env[POWERED_BY_ENV];
   const args = [astro, "build", "--root", SITE_ROOT, "--outDir", staging];
   if (options.logLevel === "silent" || options.logLevel === "error") args.push("--silent");
   // Without a configured social image, render the card from the data (removed after the build).

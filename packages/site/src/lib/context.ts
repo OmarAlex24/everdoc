@@ -142,7 +142,7 @@ export function channelContext(data: SiteData, channel: string, base = "/"): Cha
     markdown: () => {
       if (!markdown) {
         const involved = data.diffs.filter((diff) => diff.base.channel === channel || diff.head.channel === channel);
-        markdown = Object.fromEntries(Object.entries(renderMarkdownPages(snapshot, involved)).filter(([path]) => !path.startsWith("compare/")));
+        markdown = Object.fromEntries(Object.entries(renderMarkdownPages(snapshot, involved, data.manifest.siteUrl ? { siteUrl: data.manifest.siteUrl } : {})).filter(([path]) => !path.startsWith("compare/")));
       }
       return markdown;
     },

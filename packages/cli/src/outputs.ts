@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { changedEntityPaths, diffSnapshots } from "@everdoc/diff";
 import { collectGitRangeCommits } from "@everdoc/engine";
 import { canonicalStringify, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
-import { buildSiteManifest, comparePagePath, diffLinkOptions, renderDiffMarkdown, renderLlmsFullTxt, renderLlmsTxt, renderMarkdownPages, SITE_MANIFEST_FILE, type LlmsChannel, type LlmsTxtContext } from "@everdoc/llms";
+import { buildSiteManifest, comparePagePath, renderComparePage, renderLlmsFullTxt, renderLlmsTxt, renderMarkdownPages, SITE_MANIFEST_FILE, type LlmsChannel, type LlmsTxtContext } from "@everdoc/llms";
 import type { ResolvedConfig } from "@everdoc/sdk";
 
 const CHANNEL = /^[a-z][a-z0-9-]*$/;
@@ -131,13 +131,13 @@ export function writeLlmsOutputs(outDir: string, options: WriteLlmsOptions = {})
     const involved = diffs.filter((diff) => diff.base.channel === name || diff.head.channel === name);
     result.bytes.full[name] = write(join(dir, "llms-full.txt"), renderLlmsFullTxt(snapshot, diffs.find((diff) => diff.head.channel === name)));
     let bytes = 0;
-    for (const [path, text] of Object.entries(renderMarkdownPages(snapshot, involved))) {
+    for (const [path, text] of Object.entries(renderMarkdownPages(snapshot, involved, siteUrl ? { siteUrl } : {}))) {
       if (comparePages.has(path)) continue;
       bytes += write(join(dir, path), text);
     }
     result.bytes.pages[name] = bytes;
   }
-  for (const diff of diffs) write(join(outDir, comparePagePath(diff)), renderDiffMarkdown(diff, diffLinkOptions(firstSnapshot)));
+  for (const diff of diffs) write(join(outDir, comparePagePath(diff)), renderComparePage(diff, firstSnapshot, siteUrl ? { siteUrl } : {}));
   result.files = files;
   options.log?.(`llms: ${files} files (llms.txt ${result.bytes.llmsTxt} B; ${Object.entries(result.bytes.full).map(([name, size]) => `${name}/llms-full.txt ${size} B`).join(", ")})`);
   return result;

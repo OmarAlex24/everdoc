@@ -11,6 +11,18 @@ export const EVERDOC_MARK =
   '<path d="M11 4.5h11.5a5 5 0 0 1 5 5V21" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>' +
   '<path fill="currentColor" fill-rule="evenodd" d="M7.5 9h11a4.5 4.5 0 0 1 4.5 4.5v11a4.5 4.5 0 0 1-4.5 4.5h-11a4.5 4.5 0 0 1-4.5-4.5v-11a4.5 4.5 0 0 1 4.5-4.5ZM8.5 13h9a1.5 1.5 0 0 1 0 3h-9a1.5 1.5 0 0 1 0-3ZM8.5 17.5h5a1.5 1.5 0 0 1 0 3h-5a1.5 1.5 0 0 1 0-3ZM8.5 22h9a1.5 1.5 0 0 1 0 3h-9a1.5 1.5 0 0 1 0-3Z"/>';
 
+/** Everdoc's home page and repository: the targets of the "Built with Everdoc" links. */
+export const EVERDOC_HOME = "https://everdoc.dev";
+export const EVERDOC_REPO = "https://github.com/OmarAlex24/everdoc";
+
+/** Environment variable the build turns the "Built with Everdoc" links off with (`site.poweredBy: false` → `"0"`). */
+export const POWERED_BY_ENV = "EVERDOC_POWERED_BY";
+
+/** Whether pages show the "Built with Everdoc" links (on unless the build passed `site.poweredBy: false`). */
+export function readPoweredBy(env: Record<string, string | undefined> = process.env): boolean {
+  return env[POWERED_BY_ENV] !== "0";
+}
+
 /** The mark as a standalone SVG document; `color` replaces `currentColor` (e.g. for an `<img>`). */
 export function markSvg(options: { size?: number; color?: string } = {}): string {
   const size = options.size ?? 32;

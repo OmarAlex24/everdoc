@@ -20,7 +20,7 @@ const permalink = ctx.permalink({ path: doc.path });
 const toc = doc.headings.filter((heading) => heading.depth >= 2 && heading.depth <= 3).slice(0, 40).map((heading) => ({ href: `#${heading.slug}`, label: heading.text, depth: heading.depth }));
 ---
 
-<Layout title={doc.title} channel={channel} sub={`guides/${docParam}`} {...(md ? { md } : {})} toc={rendered && toc.length > 1 ? toc : []}>
+<Layout rail title={doc.title} channel={channel} sub={`guides/${docParam}`} {...(md ? { md } : {})} toc={rendered && toc.length > 1 ? toc : []}>
   <div class="flex flex-col gap-8">
     <DocHeader ctx={ctx} crumbs={[{ label: "Guides", href: ctx.url("guides") }, { label: doc.path }]} title={doc.title} md={md} source={permalink ? { label: doc.path, href: permalink } : undefined} />
     <DriftAlert ctx={ctx} doc={doc} />

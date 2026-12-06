@@ -294,3 +294,76 @@ export function Meter({ parts, className, label }: { parts: Array<{ value: numbe
     </div>
   );
 }
+
+/** Vertical numbered stepper on a hairline connector, for real sequences (a reading order, a quickstart). */
+export function Stepper({ children, className, label }: { children: ReactNode; className?: string; label?: string }) {
+  return (
+    <ol className={cn("stepper", className)} aria-label={label}>
+      {children}
+    </ol>
+  );
+}
+
+/** One step of a {@link Stepper}: its number, title, and body. */
+export function Step({ n, title, children }: { n: number; title: ReactNode; children?: ReactNode }) {
+  return (
+    <li className="step">
+      <span className="step-n" aria-hidden="true">
+        {n}
+      </span>
+      <div className="min-w-0">
+        <p className="step-t">{title}</p>
+        {children}
+      </div>
+    </li>
+  );
+}
+
+/** A plain code block with a language header; page-scripts adds its copy button. */
+export function CodeBlock({ code, language }: { code: string; language: string }) {
+  return (
+    <div className="code-block">
+      <div className="code-bar">
+        <span>{language}</span>
+      </div>
+      <pre>
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
+export interface ShowcaseImage {
+  url: string;
+  width?: number;
+  height?: number;
+}
+
+/**
+ * A framed screenshot card: the app window on a muted backdrop (cropped to its top), then a caption
+ * with a bold title. With both themes captured, the light or dark screenshot follows the site theme.
+ */
+export function ShowcaseCard({ id, href, light, dark, bar, title, description, badge, clamp, alt = "", className, imageClassName }: { id?: string; href: string; light?: ShowcaseImage; dark?: ShowcaseImage; bar?: string; title: string; description?: string; badge?: string; clamp?: boolean; alt?: string; className?: string; imageClassName?: string }) {
+  const images: Array<[ShowcaseImage, string]> = light && dark ? [[light, "dark:hidden"], [dark, "hidden dark:block"]] : light || dark ? [[(light ?? dark) as ShowcaseImage, ""]] : [];
+  return (
+    <a id={id} href={href} className={cn("showcase group block transition-shadow hover:shadow-md/5", className)}>
+      {images.length > 0 ? (
+        <div className="showcase-stage" data-crop="">
+          <div className="showcase-window">
+            {bar ? <div className="showcase-bar">{bar}</div> : null}
+            {images.map(([image, theme]) => (
+              <img key={image.url} src={image.url} alt={alt} loading="lazy" decoding="async" {...(image.width ? { width: image.width } : {})} {...(image.height ? { height: image.height } : {})} className={cn(theme, imageClassName)} />
+            ))}
+          </div>
+        </div>
+      ) : null}
+      <div className="showcase-cap">
+        <span className="flex items-center justify-between gap-3">
+          <span className="group-hover:underline group-hover:underline-offset-4">{title}</span>
+          {badge ? <Badge variant="outline">{badge}</Badge> : null}
+        </span>
+        {description ? <p className={clamp ? "line-clamp-2" : undefined}>{description}</p> : null}
+      </div>
+    </a>
+  );
+}

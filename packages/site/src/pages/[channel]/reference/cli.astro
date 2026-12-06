@@ -18,7 +18,7 @@ const groups = groupBy(commands, (entity) => (entity as CliCommandEntity).comman
 const flags = commands.reduce((sum, command) => sum + command.flags.length, 0);
 ---
 
-<Layout title="CLI" channel={channel} sub="reference/cli" {...(md ? { md } : {})} toc={entityToc(ctx, groups)}>
+<Layout rail title="CLI" channel={channel} sub="reference/cli" {...(md ? { md } : {})} toc={entityToc(ctx, groups)}>
   <div class="flex flex-col gap-10">
     <DocHeader ctx={ctx} crumbs={[{ label: "Reference", href: ctx.url("reference") }, { label: "CLI" }]} title="CLI" lede={`${commands.length} commands across ${groups.length} programs, ${flags} flags in total.`} md={md} />
     {commands.length > 0 ? <CliTree ctx={ctx} groups={groups} total={commands.length} /> : null}

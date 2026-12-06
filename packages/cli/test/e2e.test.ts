@@ -366,6 +366,27 @@ describe("Phase 3: everdoc build and everdoc serve", () => {
     expect(readFileSync(join(site, "llms.txt"), "utf8")).toContain("](/stable/skill.md)");
   });
 
+  it("everdoc build renders the editorial chrome: agent actions, CLI quickstart, attribution, JSON-LD, and Markdown frontmatter", () => {
+    const home = readFileSync(join(site, "stable.html"), "utf8");
+    // "Connect agent" and "Copy page" share the header island; the sidebar foot and the footer link back to Everdoc.
+    expect(home).toMatch(/component-url="[^"]*LlmsDialog[^"]*"[^>]*props="[^"]*&quot;skill&quot;:\[0,&quot;stable\/skill.md&quot;\]/);
+    expect(home).toContain("Connect agent");
+    expect(home).toContain('<a href="/llms.txt">llms.txt</a>');
+    expect(home).toContain('<a href="/stable/skill.md">skill.md</a>');
+    expect(home.match(/<a class="(?:sb-link|pf-link)" href="https:\/\/everdoc\.dev" target="_blank" rel="noopener">/g)).toHaveLength(2);
+    expect(home).toContain('href="https://github.com/OmarAlex24/everdoc"');
+    // The fixture's `acme` binary (package.json#bin + commander) becomes a quickstart stepper.
+    expect(home).toContain('id="quickstart"');
+    expect(home).toContain('class="stepper"');
+    expect(home).toMatch(/acme serve +# Start the API server/);
+    const ld = /<script type="application\/ld\+json">([^<]+)<\/script>/.exec(home)?.[1];
+    expect(JSON.parse(ld ?? "{}")).toMatchObject({ "@context": "https://schema.org", "@type": "WebSite", name: "Acme" });
+    expect(readFileSync(join(site, "stable", "index.md"), "utf8")).toMatch(/^---\ntitle: "[^"]+"\ndescription: "[^"]+"\nchannel: "stable"\n---\n\n# /);
+    expect(readFileSync(join(site, "compare", "stable...nightly.md"), "utf8")).toMatch(/^---\ntitle: "stable → nightly"\n/);
+    // Reference pages get the right rail with "For agents".
+    expect(readFileSync(join(site, "stable", "reference", "cli.html"), "utf8")).toContain('<a class="rail-a" href="/stable/reference/cli.md">');
+  });
+
   it("everdoc build output has no broken links", () => {
     const report = checkSiteLinks(site, "/");
     expect(report.problems).toEqual([]);

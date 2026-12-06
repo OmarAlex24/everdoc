@@ -1,7 +1,7 @@
 import { canonicalStringify, makeEntityId, type Snapshot } from "@everdoc/ir";
 import { describe, expect, it } from "vitest";
 import { buildSnapshot } from "../../ir/test/fixture.js";
-import { comparePagePath, flowDocPath, MAX_FLOW_PAGES, MAX_SCHEMAS_PER_PAGE, planPages, rankFlows, renderDiffMarkdown, renderLlmsFullTxt, renderLlmsTxt, renderMarkdownPages, schemaGroups } from "../src/index.js";
+import { canonicalUrl, comparePagePath, flowDocPath, MAX_FLOW_PAGES, MAX_SCHEMAS_PER_PAGE, planPages, rankFlows, renderComparePage, renderDiffMarkdown, renderLlmsFullTxt, renderLlmsTxt, renderMarkdownPages, schemaGroups, withFrontmatter } from "../src/index.js";
 import type { SnapshotDiff } from "@everdoc/ir";
 
 const stable = buildSnapshot();
@@ -150,7 +150,38 @@ describe("markdown pages", () => {
     expect(compare).toContain("> **+1 RPC · 1 breaking · 2 fixes**");
     expect(compare).toContain("- **RPC `thread.create`** · modified: input gained required field `projectId` ([#42](https://github.com/acme/acme/pull/42))");
     expect(compare).toContain("#### Fixes (2)\n\n- fix(server): a ([#43](https://github.com/acme/acme/pull/43))\n- … and 1 more");
-    expect(pages["compare/stable...nightly.md"]).toBe(renderDiffMarkdown(diff, { repoUrl: stable.meta.repo.url }));
+    expect(pages["compare/stable...nightly.md"]).toBe(renderComparePage(diff, stable));
+    expect(pages["compare/stable...nightly.md"]).toContain(renderDiffMarkdown(diff, { repoUrl: stable.meta.repo.url }));
+  });
+
+  it("starts every page with YAML frontmatter: title, description, canonical HTML URL, and channel", () => {
+    const withSite = renderMarkdownPages(stable, [diff], { siteUrl: "https://atlas.acme.dev/docs/" });
+    const fields = (page: string) => Object.fromEntries([.../^---\n([\s\S]*?)\n---\n\n# /.exec(page)?.[1]?.matchAll(/^(\w+): (.+)$/gm) ?? []].map((match) => [match[1], JSON.parse(match[2] as string) as string]));
+    expect(fields(withSite["architecture.md"] as string)).toEqual({ title: "Architecture", description: expect.any(String), canonical: "https://atlas.acme.dev/docs/stable/architecture", channel: "stable" });
+    expect(fields(withSite["index.md"] as string)).toMatchObject({ description: `Architecture, flows, and API reference for ${stable.meta.repo.name}, compiled from source by Everdoc.`, canonical: "https://atlas.acme.dev/docs/stable" });
+    expect(fields(withSite["reference/rpc/thread.md"] as string).canonical).toBe("https://atlas.acme.dev/docs/stable/reference/rpc/thread");
+    expect(fields(withSite["compare/stable...nightly.md"] as string)).toEqual({ title: "stable → nightly", description: `stable → nightly: ${diff.headline}`, canonical: "https://atlas.acme.dev/docs/compare/stable...nightly" });
+    for (const [path, page] of Object.entries(withSite)) {
+      if (path === "skill.md") continue;
+      const meta = fields(page);
+      expect(meta.title, path).toBeTruthy();
+      expect(meta.description?.length, path).toBeLessThanOrEqual(200);
+    }
+    // The Agent Skill keeps its own frontmatter; without a site URL there is no canonical link.
+    expect(withSite["skill.md"]).toMatch(/^---\nname: /);
+    expect(pages["architecture.md"]).not.toContain("canonical:");
+    expect(pages["architecture.md"]).toMatch(/^---\ntitle: "Architecture"\ndescription: "[^"]+"\nchannel: "stable"\n---\n\n# Architecture\n/);
+  });
+
+  it("describes a page by its first prose paragraph, as plain text, and quotes values safely", () => {
+    const page = withFrontmatter('# The `api` "core"\n\n> provenance\n\n| a | b |\n\nSee [the **guide**](x.md) for `serve`: it starts the server.\n', { channel: "stable" });
+    expect(page.split("\n").slice(0, 5)).toEqual(["---", 'title: "The api \\"core\\""', 'description: "See the guide for serve: it starts the server."', 'channel: "stable"', "---"]);
+    expect(withFrontmatter("# Empty\n\n## Only headings\n", { repoName: "Acme" })).toContain('description: "Empty for Acme, compiled from source by Everdoc."');
+    expect(withFrontmatter(`# Long\n\n${"word ".repeat(80)}\n`)).toMatch(/description: "(?:word ){30,}word…"/);
+    expect(withFrontmatter("no title")).toBe("no title");
+    expect(withFrontmatter(page)).toBe(page);
+    expect(canonicalUrl("https://acme.dev/", "stable/index.md")).toBe("https://acme.dev/stable");
+    expect(canonicalUrl(undefined, "stable/index.md")).toBeUndefined();
   });
 
   it("is deterministic across runs and JSON round-trips", () => {

@@ -22,7 +22,7 @@ for (const doc of docs) status[doc.status ?? "fresh"] = (status[doc.status ?? "f
 const toc = [...groups.keys()].map((dir) => ({ href: `#dir-${dir.replace(/[^a-z0-9]+/gi, "-")}`, label: dir }));
 ---
 
-<Layout title="Guides" channel={channel} sub="guides" toc={toc.length > 1 ? toc : []}>
+<Layout rail title="Guides" channel={channel} sub="guides" toc={toc.length > 1 ? toc : []}>
   <div class="flex flex-col gap-10">
     <DocHeader ctx={ctx} crumbs={[{ label: "Guides" }]} title="Guides" lede={`${docs.length} hand-written documents from the repository, checked against the code: ${status["fresh"]} fresh, ${status["stale"]} stale (code they mention changed after they were last edited), ${status["broken"]} with broken links.`} />
     <GuidesIndex ctx={ctx} groups={[...groups]} />

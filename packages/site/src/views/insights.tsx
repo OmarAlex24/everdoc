@@ -1,9 +1,9 @@
 /** Server-rendered insight blocks: the home "Start here" tour, insight link cards, and blast radius. */
 import type { Id, ReadingStepKind } from "@everdoc/ir";
 import { ArrowRightIcon, FlameIcon, ListChecksIcon, WorkflowIcon } from "lucide-react";
-import { ChipLink, ProtocolDot } from "../components/site.js";
+import { ChipLink, ProtocolDot, SectionHeader, Step, Stepper } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";
-import { Frame, FrameDescription, FrameHeader, FramePanel, FrameTitle } from "../components/ui/frame.js";
+import { Frame, FramePanel } from "../components/ui/frame.js";
 import type { ChannelContext } from "../lib/context.js";
 import { blastRadiusView } from "../lib/insights.js";
 import { PROTOCOL_LABELS } from "../lib/protocol.js";
@@ -17,52 +17,39 @@ const STEP_BLURBS: Record<ReadingStepKind, string> = {
   flows: "End-to-end paths, hop by hop, with the source line of every step.",
 };
 
-/** "Start here": the suggested reading order, from leaf contracts to adapters. */
-export function StartHereCard({ ctx, className }: { ctx: ChannelContext; className?: string }) {
+/** "Start here": the suggested reading order, from leaf contracts to adapters, as a vertical stepper. */
+export function StartHere({ ctx, className }: { ctx: ChannelContext; className?: string }) {
   const steps = ctx.snapshot.insights?.readingOrder ?? [];
   if (steps.length === 0) return null;
   const flows = new Map(ctx.snapshot.flows.map((flow) => [flow.id, flow]));
   return (
-    <Frame className={className}>
-      <FrameHeader className="pb-3">
-        <FrameTitle className="text-base">Start here</FrameTitle>
-        <FrameDescription>A suggested reading order, derived from the dependency layers. Each step builds on the one before it.</FrameDescription>
-      </FrameHeader>
-      <FramePanel className="p-0">
-        <ol className="divide-y">
-          {steps.map((step) => (
-            <li key={step.order} className="flex gap-4 px-5 py-4">
-              <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center rounded-lg border bg-muted/72 font-heading font-semibold text-sm tabular-nums">
-                {step.order}
-              </span>
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <div className="flex flex-col gap-0.5">
-                  <span className="font-medium text-sm">{step.title}</span>
-                  <span className="text-muted-foreground text-sm">{STEP_BLURBS[step.kind]}</span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {step.workspaces.map((id) => (
-                    <ChipLink key={id} {...(ctx.workspaceHref(id) ? { href: ctx.workspaceHref(id) as string } : {})}>
-                      {ctx.workspaces.get(id)?.name ?? id}
-                    </ChipLink>
-                  ))}
-                  {step.flows.map((id) => {
-                    const flow = flows.get(id);
-                    if (!flow) return null;
-                    return (
-                      <a key={id} href={ctx.flowHref(id)} className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-md px-1.5 text-muted-foreground text-xs transition-colors hover:bg-accent hover:text-foreground">
-                        <WorkflowIcon aria-hidden="true" className="size-3.5 shrink-0" />
-                        <span className="truncate">{flow.title}</span>
-                      </a>
-                    );
-                  })}
-                </div>
-              </div>
-            </li>
-          ))}
-        </ol>
-      </FramePanel>
-    </Frame>
+    <section className={cn("flex flex-col gap-6", className)}>
+      <SectionHeader id="start-here" title="Start here" description="A reading order derived from the dependency layers. Each step builds on the one before it." />
+      <Stepper label="Reading order">
+        {steps.map((step) => (
+          <Step key={step.order} n={step.order} title={step.title}>
+            <p className="step-d">{STEP_BLURBS[step.kind]}</p>
+            <div className="step-x">
+              {step.workspaces.map((id) => (
+                <ChipLink key={id} {...(ctx.workspaceHref(id) ? { href: ctx.workspaceHref(id) as string } : {})}>
+                  {ctx.workspaces.get(id)?.name ?? id}
+                </ChipLink>
+              ))}
+              {step.flows.map((id) => {
+                const flow = flows.get(id);
+                if (!flow) return null;
+                return (
+                  <a key={id} href={ctx.flowHref(id)} className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-md px-1.5 text-muted-foreground text-xs transition-colors hover:bg-accent hover:text-foreground">
+                    <WorkflowIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                    <span className="truncate">{flow.title}</span>
+                  </a>
+                );
+              })}
+            </div>
+          </Step>
+        ))}
+      </Stepper>
+    </section>
   );
 }
 

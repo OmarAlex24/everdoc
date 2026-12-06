@@ -2,8 +2,9 @@
 import ArchitectureMap from "../islands/ArchitectureMap.tsx";
 import { channelDataPath, mapSources } from "../lib/channel-data.js";
 import type { ChannelContext } from "../lib/context.js";
-import { HomeBody, HomeHero } from "../views/home.tsx";
-import { InsightLinkCards, StartHereCard } from "../views/insights.tsx";
+import { cliQuickstart } from "../lib/quickstart.js";
+import { FeaturedWalkthrough, HomeBody, HomeHero, Quickstart } from "../views/home.tsx";
+import { InsightLinkCards, StartHere } from "../views/insights.tsx";
 import Layout from "./Layout.astro";
 
 interface Props {
@@ -13,22 +14,37 @@ interface Props {
 const { ctx, md } = Astro.props;
 // The system map hydrates when it scrolls into view and only then fetches its data.
 const system = mapSources(ctx, ["system"])[0];
+const quickstart = cliQuickstart(ctx.snapshot);
+const startHere = (ctx.snapshot.insights?.readingOrder.length ?? 0) > 0;
+const walkthroughs = (ctx.snapshot.visualFlows ?? []).some((flow) => flow.steps.some((step) => step.images.light || step.images.dark));
+const toc = [
+  ...(walkthroughs ? [{ href: "#walkthroughs", label: "Walkthroughs" }] : []),
+  ...(startHere ? [{ href: "#start-here", label: "Start here" }] : []),
+  ...(quickstart ? [{ href: "#quickstart", label: "Quickstart" }] : []),
+  ...(system ? [{ href: "#system-map", label: "System architecture" }] : []),
+  { href: "#key-flows", label: "Key flows" },
+  { href: "#reference", label: "Reference" },
+];
 ---
 
-<Layout title={ctx.data.manifest.title} channel={ctx.channel} sub="" {...(md ? { md } : {})} wide>
-  <div class="flex flex-col gap-12">
+<Layout title={ctx.data.manifest.title} channel={ctx.channel} sub="" {...(md ? { md } : {})} wide toc={toc}>
+  <div class="flex flex-col gap-14">
     <HomeHero ctx={ctx} />
+    <FeaturedWalkthrough ctx={ctx} />
     {
-      ctx.snapshot.insights ? (
-        <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          <StartHereCard ctx={ctx} className="lg:col-span-2" />
-          <InsightLinkCards ctx={ctx} />
+      startHere || quickstart ? (
+        <div class="grid grid-cols-1 gap-x-12 gap-y-14 lg:grid-cols-2">
+          <StartHere ctx={ctx} />
+          {quickstart ? <Quickstart ctx={ctx} quickstart={quickstart} /> : <InsightLinkCards ctx={ctx} />}
         </div>
       ) : null
     }
+    {quickstart || !startHere ? <InsightLinkCards ctx={ctx} className="grid sm:grid-cols-2 lg:self-stretch" /> : null}
     {
       system ? (
-        <ArchitectureMap client:visible sources={[system]} edgesUrl={ctx.siteUrl(channelDataPath(ctx.channel, "edge-entities"))} height={560} compact title="System architecture" description={system.description ?? "Workspaces and the protocol edges between them."} exploreHref={ctx.url("architecture")} {...(ctx.headDiff?.base.channel ? { deltaBase: ctx.headDiff.base.channel } : {})} />
+        <div id="system-map" class="scroll-m-20">
+          <ArchitectureMap client:visible sources={[system]} edgesUrl={ctx.siteUrl(channelDataPath(ctx.channel, "edge-entities"))} height={560} compact title="System architecture" description={system.description ?? "Workspaces and the protocol edges between them."} exploreHref={ctx.url("architecture")} {...(ctx.headDiff?.base.channel ? { deltaBase: ctx.headDiff.base.channel } : {})} />
+        </div>
       ) : null
     }
     <HomeBody ctx={ctx} />

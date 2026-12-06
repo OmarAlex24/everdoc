@@ -134,6 +134,7 @@ export default defineConfig({
     logo: "./docs/logo.svg",                      // optional: header logo and favicon (default: the Everdoc mark)
     ogImage: "./docs/social.png",                 // optional: replaces the generated 1200×630 social card
     analytics: { plausible: { domain: "atlas.acme.dev" } }, // optional: cloudflare, plausible, umami, posthog
+    poweredBy: true,                              // optional: "Built with Everdoc" links in the sidebar and footer (default true)
   },
   channels: {
     stable: { tag: /^v\d+\.\d+\.\d+$/ },
@@ -164,13 +165,17 @@ analytics: {
 
 Agent and MCP traffic is measured at the edge instead (see [Deploy](#deploy)).
 
-**Brand and social cards.** Every page carries full Open Graph and Twitter Card tags. Unless `site.ogImage` is set, `everdoc build` renders a 1200×630 card into `dist/og.png` from the data: site title, repository, channel versions, workspace, entity, and flow counts, and your `site.logo`. It uses `sharp` (an optional dependency) and falls back to `dist/og.svg` where `sharp` cannot load.
+**Attribution.** The sidebar foot and the page footer link to [everdoc.dev](https://everdoc.dev) and this repository ("Built with Everdoc ↗"). Set `site.poweredBy: false` to keep only the provenance line and the commit metadata.
+
+**Brand and social cards.** Every page carries full Open Graph and Twitter Card tags, plus a schema.org `WebSite` JSON-LD block. Unless `site.ogImage` is set, `everdoc build` renders a 1200×630 card into `dist/og.png` from the data: site title, repository, channel versions, workspace, entity, and flow counts, and your `site.logo`. It uses `sharp` (an optional dependency) and falls back to `dist/og.svg` where `sharp` cannot load.
 
 ## Markdown for agents
 
 Every HTML page has a Markdown twin, and agents can ask for it by URL or by HTTP header:
 
 - **`<head>` links on every page:** `<link rel="alternate" type="text/markdown" href="…/stable/architecture.md">` for the exact page (the site root points at the default channel's home), `<link rel="alternate" type="text/plain" href="…/llms.txt">`, and a clean `<link rel="canonical">` (`https://acme.dev/atlas/`, never `index.html`).
+- **YAML frontmatter** on every generated `.md` page (`title`, `description`, `canonical` (the HTML page, when `site.baseUrl` is set), `channel`), so agents and indexers get the page's metadata without parsing it.
+- **On every page:** "Copy page" puts the page's Markdown on the clipboard in one click (its menu views the `.md`, or opens `llms.txt` and `skill.md`), and "Connect agent" opens the MCP client configs.
 - **Content negotiation** in both `everdoc serve` and the Cloudflare `_worker.js`: a page requested with `Accept: text/markdown` (preferred over `text/html`, or `text/plain` without `text/html`) is answered with its `.md` sibling as `text/markdown; charset=utf-8`, with `Vary: Accept`. The root answers with `<default channel>/index.md`. Browsers keep getting HTML.
 - **`Link` header** on pages: `Link: </atlas/llms.txt>; rel="alternate"; type="text/markdown"` (also written to `_headers` for static hosts that support it).
 
@@ -244,14 +249,14 @@ comes from `everdoc.json`, `<channel>/snapshot.json`, and `compare/<a>...<b>/dif
 
 | Route | What it shows |
 | --- | --- |
-| `/{channel}` | System diagram, counts with deltas, a "Start here" reading order, top changes since the base channel, key flows |
+| `/{channel}` | Counts with deltas, a framed screenshot from the first walkthrough, a "Start here" reading order and (when the repository declares a CLI binary) a CLI quickstart as numbered steppers, the system diagram, top changes since the base channel, key flows |
 | `/{channel}/architecture`, `/architecture/<workspace>` | System, workspace, and package diagrams; edge inspector; workspace roles, dependencies, owned entities, blast radius, README |
 | `/{channel}/insights` | Bug hotspots (files, workspaces, entities; fixes, reverts, fix-of-fix follow-ups, PRs), hidden co-change coupling, orphan contracts, layer violations |
 | `/{channel}/rules` | Suggested engineering rules by category with evidence, and one-click `AGENTS.md`, `SKILL.md`, and `.cursor/rules` exports |
-| `/{channel}/walkthroughs/<flow>` | Screenshot storyboards (light/dark, `←`/`→`, filmstrip, zoom, stable vs nightly side by side) |
+| `/{channel}/walkthroughs/<flow>` | Screenshot storyboards: each screen framed on a muted backdrop with a Zoom pill and a caption (light/dark, `←`/`→`, filmstrip, steps in the right rail, stable vs nightly side by side) |
 | `/{channel}/flows`, `/flows/<flow>` | Ranked, filterable flows with a complete/partial legend; step-through sequence diagrams (`←`/`→`) with source permalinks |
 | `/{channel}/reference/...` | CLI; env grouped by name prefix or owner (runtime vs build-time, required); RPC and HTTP by namespace (with blast radius); IPC; MCP; UI routes; processes by workspace; schemas by workspace |
-| `/{channel}/guides/<doc>` | Repository Markdown rendered with Shiki, with a fresh/stale/broken drift banner |
+| `/{channel}/guides/<doc>` | Repository Markdown rendered with Shiki (code blocks with a language header and a copy button), with a fresh/stale/broken drift banner |
 | `/{channel}/changes`, `/{channel}/about/coverage` | Releases and commits by subsystem; extractor coverage, pairing, and diagnostics |
 | `/compare/<base>...<head>` | Structural diff explorer (severity, kind, subsystem, text), graph and doc drift, release notes |
 

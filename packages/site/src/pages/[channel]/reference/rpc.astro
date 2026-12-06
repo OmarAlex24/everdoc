@@ -21,7 +21,7 @@ const big = namespaces.filter((ns) => ns.rpcs.length > 1).sort((a, b) => b.rpcs.
 const single = namespaces.filter((ns) => ns.rpcs.length === 1);
 ---
 
-<Layout title="RPC" channel={channel} sub="reference/rpc" {...(md ? { md } : {})}>
+<Layout rail title="RPC" channel={channel} sub="reference/rpc" {...(md ? { md } : {})}>
   <div class="flex flex-col gap-10">
     <DocHeader ctx={ctx} crumbs={[{ label: "Reference", href: ctx.url("reference") }, { label: "RPC" }]} title="RPC" lede={`${total} methods in ${namespaces.length} namespaces. Each method page shows input, output, and error shapes plus where it is defined, handled, and called.`} md={md} />
     <RpcIndex ctx={ctx} big={big} single={single} />

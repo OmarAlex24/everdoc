@@ -6,6 +6,27 @@ import type { ChannelContext } from "./context.js";
 const LANGUAGES: BundledLanguage[] = ["ts", "tsx", "js", "jsx", "json", "jsonc", "bash", "shell", "yaml", "toml", "md", "diff", "html", "css", "sql", "rust", "go", "python", "swift", "kotlin", "dockerfile", "ini", "xml", "graphql"];
 const ALIASES: Record<string, string> = { sh: "bash", zsh: "bash", console: "bash", shellscript: "bash", typescript: "ts", javascript: "js", yml: "yaml", mdx: "md", markdown: "md", text: "plaintext", txt: "plaintext", env: "ini" };
 
+/** Display names of fence languages for the code block header (by alias-resolved language). */
+const LANGUAGE_LABELS: Record<string, string> = {
+  ts: "TypeScript", tsx: "TSX", js: "JavaScript", jsx: "JSX", json: "JSON", jsonc: "JSONC", bash: "Bash", shell: "Shell",
+  yaml: "YAML", toml: "TOML", md: "Markdown", diff: "Diff", html: "HTML", css: "CSS", sql: "SQL", rust: "Rust", rs: "Rust",
+  go: "Go", python: "Python", py: "Python", swift: "Swift", kotlin: "Kotlin", dockerfile: "Dockerfile", ini: "INI", xml: "XML",
+  graphql: "GraphQL", mermaid: "Mermaid", plaintext: "Text", powershell: "PowerShell", ps1: "PowerShell", pwsh: "PowerShell",
+  dotenv: ".env", ruby: "Ruby", rb: "Ruby", php: "PHP", java: "Java", c: "C", cpp: "C++", csharp: "C#", cs: "C#", scala: "Scala",
+  lua: "Lua", nix: "Nix", makefile: "Makefile", proto: "Protobuf", hcl: "HCL", terraform: "Terraform", vue: "Vue", svelte: "Svelte",
+  astro: "Astro", apl: "APL", http: "HTTP", nginx: "Nginx", zig: "Zig", elixir: "Elixir", dart: "Dart", fish: "Fish",
+};
+
+/** Header label of a fenced code block: a known display name, else the fence tag as written, else "Text". */
+export function languageLabel(fence: string | undefined): string {
+  const raw = (fence ?? "").trim().split(/\s+/)[0] ?? "";
+  if (!raw) return "Text";
+  const lower = raw.toLowerCase();
+  if (lower === "console" || lower === "sh" || lower === "zsh" || lower === "shellscript") return lower === "console" ? "Terminal" : "Bash";
+  if (lower === "env") return ".env";
+  return LANGUAGE_LABELS[ALIASES[lower] ?? lower] ?? raw;
+}
+
 let highlighter: Promise<Highlighter> | undefined;
 function getHighlighter(): Promise<Highlighter> {
   highlighter ??= createHighlighter({ themes: ["github-dark-default", "github-light-default"], langs: LANGUAGES });
@@ -110,7 +131,7 @@ export async function renderDoc(ctx: ChannelContext, docPath: string, source: st
         const html = usable
           ? shiki.codeToHtml(token.text, { lang, themes: { dark: "github-dark-default", light: "github-light-default" }, defaultColor: false })
           : `<pre class="shiki"><code>${escapeHtml(token.text)}</code></pre>`;
-        return `<div class="code-block" data-lang="${escapeHtml(raw || "text")}">${html}</div>\n`;
+        return `<div class="code-block" data-lang="${escapeHtml(raw || "text")}"><div class="code-bar"><span>${escapeHtml(languageLabel(raw))}</span></div>${html}</div>\n`;
       },
     },
   });

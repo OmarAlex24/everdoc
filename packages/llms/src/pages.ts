@@ -1,22 +1,21 @@
 import { formatTypeShape, makeEntityId, REF_ENTITY_KINDS, repoWebUrl, type Flow, type GraphEdge, type GraphView, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape, type VisualFlow, type Workspace } from "@everdoc/ir";
-import { diffLinkOptions, renderDiffMarkdown } from "./diff-md.js";
+import { comparePagePath } from "./diff-md.js";
+import { canonicalUrl, renderComparePage, withFrontmatter, type MarkdownPageOptions } from "./frontmatter.js";
 import { renderInsightsPage, renderRulesPage, renderSkillMarkdown } from "./guardrails.js";
 import { attr, capitalize, cmp, code, flowDocPath, isKeyFlow, kindCounts, kindTitle, oneLine, planPages, rankFlows, relLink, rpcNamespace, shortName, shortSha, sourceLink, table, type PagePlan } from "./plan.js";
 
 const SHAPE = { maxDepth: 3, maxItems: 24, maxLength: 1200 } as const;
 const MAX_USAGES = 5;
 
-/** `compare/<base>...<head>.md` for a diff. */
-export function comparePagePath(diff: SnapshotDiff): string {
-  return `compare/${diff.base.channel ?? diff.base.commit.slice(0, 12)}...${diff.head.channel ?? diff.head.commit.slice(0, 12)}.md`;
-}
 
 /**
  * The Markdown mirror of the site for one snapshot: relative `.md` path → content, with
  * keys in sorted order. Includes `compare/<a>...<b>.md` for every diff passed in (those
- * paths are site-level; the rest are relative to the channel root).
+ * paths are site-level; the rest are relative to the channel root). Every page but `skill.md`
+ * (an Agent Skill with its own frontmatter) starts with YAML frontmatter: `title`, `description`,
+ * `channel`, and with `options.siteUrl` the `canonical` URL of its HTML page.
  */
-export function renderMarkdownPages(snapshot: Snapshot, diffs: readonly SnapshotDiff[] = []): Record<string, string> {
+export function renderMarkdownPages(snapshot: Snapshot, diffs: readonly SnapshotDiff[] = [], options: MarkdownPageOptions = {}): Record<string, string> {
   const plan = planPages(snapshot);
   const pages = new Map<string, string>();
   const ctx: Ctx = { snapshot, plan, workspaces: new Map(snapshot.workspaces.map((workspace) => [workspace.id, workspace])), diffs };
@@ -58,7 +57,16 @@ export function renderMarkdownPages(snapshot: Snapshot, diffs: readonly Snapshot
   }));
   pages.set("rules.md", renderRulesPage(snapshot, header(ctx, "Suggested engineering rules")));
   pages.set("skill.md", renderSkillMarkdown(snapshot));
-  for (const diff of diffs) pages.set(comparePagePath(diff), renderDiffMarkdown(diff, diffLinkOptions(snapshot)));
+  const channel = snapshot.meta.channel;
+  const repoName = snapshot.meta.repo.name;
+  for (const [path, text] of pages) {
+    if (path === "skill.md") continue;
+    const canonical = channel ? canonicalUrl(options.siteUrl, `${channel}/${path}`) : undefined;
+    // The home page describes the whole atlas, like its HTML page's meta description.
+    const description = path === "index.md" ? `Architecture, flows, and API reference for ${repoName}, compiled from source by Everdoc.` : undefined;
+    pages.set(path, withFrontmatter(text, { repoName, ...(canonical ? { canonical } : {}), ...(channel ? { channel } : {}), ...(description ? { description } : {}) }));
+  }
+  for (const diff of diffs) pages.set(comparePagePath(diff), renderComparePage(diff, snapshot, options));
   return Object.fromEntries([...pages].sort(([a], [b]) => cmp(a, b)));
 }
 

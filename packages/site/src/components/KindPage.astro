@@ -21,7 +21,7 @@ interface Props {
 const { ctx, sub, title, crumb, lede, groups, md, collapsible = false } = Astro.props;
 ---
 
-<Layout title={title} channel={ctx.channel} sub={sub} {...(md ? { md } : {})} toc={entityToc(ctx, groups)}>
+<Layout rail title={title} channel={ctx.channel} sub={sub} {...(md ? { md } : {})} toc={entityToc(ctx, groups)}>
   <div class="flex flex-col gap-10">
     <DocHeader ctx={ctx} crumbs={[{ label: "Reference", href: ctx.url("reference") }, { label: crumb }]} title={title} lede={lede} md={md} />
     <EntityList ctx={ctx} groups={groups} collapsible={collapsible} />

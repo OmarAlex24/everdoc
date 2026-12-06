@@ -27,7 +27,7 @@ const depth = (route: RouteEntity) => {
 };
 ---
 
-<Layout title="UI routes" channel={channel} sub="reference/routes" {...(md ? { md } : {})} wide>
+<Layout rail title="UI routes" channel={channel} sub="reference/routes" {...(md ? { md } : {})} wide>
   <div class="flex flex-col gap-10">
     <DocHeader ctx={ctx} crumbs={[{ label: "Reference", href: ctx.url("reference") }, { label: "UI routes" }]} title="UI routes" lede={`${routes.length} routes and layouts across ${groups.length} app${groups.length === 1 ? "" : "s"}, in file-tree order.`} md={md} />
     <RoutesView ctx={ctx} groups={groups} depth={depth} />

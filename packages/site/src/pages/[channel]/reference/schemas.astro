@@ -23,7 +23,7 @@ for (const [key, list] of ctx.plan.schemaModules) {
 const owners = [...byOwner].map(([owner, pages]) => ({ owner, pages, count: pages.reduce((sum, page) => sum + page.count, 0) })).sort((a, b) => b.count - a.count || (a.owner < b.owner ? -1 : 1));
 ---
 
-<Layout title="Schemas" channel={channel} sub="reference/schemas" {...(md ? { md } : {})}>
+<Layout rail title="Schemas" channel={channel} sub="reference/schemas" {...(md ? { md } : {})}>
   <div class="flex flex-col gap-10">
     <DocHeader ctx={ctx} crumbs={[{ label: "Reference", href: ctx.url("reference") }, { label: "Schemas" }]} title="Schemas" lede={`${total.toLocaleString("en-US")} schemas on ${ctx.plan.schemaModules.size} pages, grouped by owning workspace (large workspaces split by directory). Every schema has its own anchor; press ⌘K and type "schema" to jump to one.`} md={md} />
     <SchemasIndex ctx={ctx} owners={owners} />

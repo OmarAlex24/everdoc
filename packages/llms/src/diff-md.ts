@@ -16,6 +16,11 @@ export function diffLinkOptions(snapshot: Pick<Snapshot, "meta"> | undefined): D
   return repoUrl ? { repoUrl } : {};
 }
 
+/** `compare/<base>...<head>.md` for a diff. */
+export function comparePagePath(diff: SnapshotDiff): string {
+  return `compare/${diff.base.channel ?? diff.base.commit.slice(0, 12)}...${diff.head.channel ?? diff.head.commit.slice(0, 12)}.md`;
+}
+
 /** Human- and LLM-readable Markdown for a {@link SnapshotDiff} (`compare/<a>...<b>.md`). */
 export function renderDiffMarkdown(diff: SnapshotDiff, options: DiffMarkdownOptions = {}): string {
   const repo = options.repoUrl?.replace(/\/+$/, "").replace(/\.git$/, "");

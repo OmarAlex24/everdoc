@@ -15,7 +15,7 @@ const groups = [...ctx.plan.httpGroups].map(([key, list]) => ({ key, routes: lis
 const total = groups.reduce((sum, group) => sum + group.routes.length, 0);
 ---
 
-<Layout title="HTTP" channel={channel} sub="reference/http" {...(md ? { md } : {})} toc={groups.slice(0, 60).map((group) => ({ href: `#group-${group.key}`, label: group.key }))}>
+<Layout rail title="HTTP" channel={channel} sub="reference/http" {...(md ? { md } : {})} toc={groups.slice(0, 60).map((group) => ({ href: `#group-${group.key}`, label: group.key }))}>
   <div class="flex flex-col gap-10">
     <DocHeader ctx={ctx} crumbs={[{ label: "Reference", href: ctx.url("reference") }, { label: "HTTP" }]} title="HTTP routes" lede={`${total} routes in ${groups.length} groups (by leading path segment).`} md={md} />
     <HttpIndex ctx={ctx} groups={groups} />

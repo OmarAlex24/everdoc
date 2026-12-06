@@ -1,5 +1,5 @@
 import { refEntityKindLabel, repoWebUrl, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
-import { comparePagePath } from "./pages.js";
+import { comparePagePath } from "./diff-md.js";
 import { flowDocPath, isKeyFlow, kindCounts, oneLine, planPages, rankFlows, shortSha } from "./plan.js";
 
 export interface LlmsChannel {

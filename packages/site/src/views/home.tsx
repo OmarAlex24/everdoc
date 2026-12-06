@@ -1,16 +1,18 @@
 import { isKeyFlow, rankFlows } from "@everdoc/llms";
-import { ArrowRightIcon, BotIcon, GitCompareArrowsIcon, NetworkIcon, WorkflowIcon } from "lucide-react";
+import { ArrowRightIcon, GitCompareArrowsIcon, NetworkIcon, PlugIcon, WorkflowIcon } from "lucide-react";
 import { CompletenessBadge } from "../components/completeness.js";
 import { AiSummary } from "../components/summary.js";
-import { DiffBadge, EvidenceLink, KindBadge, MoreLink, ProtocolDot, SectionHeader, StatGrid, Ticks, externalRender, type StatItem } from "../components/site.js";
+import { CodeBlock, DiffBadge, EvidenceLink, KindBadge, MoreLink, ProtocolDot, SectionHeader, ShowcaseCard, StatGrid, Step, Stepper, Ticks, externalRender, type StatItem } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";
 import { buttonVariants } from "../components/ui/button.js";
 import { Card, CardAction, CardDescription, CardHeader, CardPanel, CardTitle } from "../components/ui/card.js";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty.js";
 import { comparePair, type ChannelContext } from "../lib/context.js";
 import { changeMark, commitUrl, kindDeltas, prUrl, topChanges } from "../lib/diff.js";
+import { storyboardFlow } from "../lib/insights.js";
 import { formatDate } from "../lib/page.js";
 import { edgeProtocol, entityProtocol } from "../lib/protocol.js";
+import { commandLines, usageLines, type CliQuickstart } from "../lib/quickstart.js";
 import { REFERENCE_SECTIONS, sectionCounts } from "../lib/routes.js";
 import { cn } from "../lib/utils.js";
 
@@ -94,8 +96,8 @@ export function HomeHero({ ctx }: { ctx: ChannelContext }) {
             </a>
           ) : null}
           <button type="button" data-open-llms className={buttonVariants({ variant: "ghost", size: "lg" })}>
-            <BotIcon />
-            Connect MCP
+            <PlugIcon />
+            Connect agent
           </button>
         </div>
       </div>
@@ -124,7 +126,7 @@ export function HomeBody({ ctx }: { ctx: ChannelContext }) {
     <div className="flex flex-col gap-12">
       <div className={cn("grid grid-cols-1 gap-6", diff && diffTitle ? "xl:grid-cols-2" : "")}>
         {diff && diffTitle ? (
-          <Card>
+          <Card id="changes" className="scroll-m-20">
             <CardHeader>
               <CardTitle className="text-base">{diffTitle}</CardTitle>
               <CardDescription>{diff.headline}</CardDescription>
@@ -173,7 +175,7 @@ export function HomeBody({ ctx }: { ctx: ChannelContext }) {
             </CardPanel>
           </Card>
         ) : null}
-        <Card>
+        <Card id="key-flows" className="scroll-m-20">
           <CardHeader>
             <CardTitle className="text-base">Key flows</CardTitle>
             <CardDescription>The most important execution paths, traced hop by hop.</CardDescription>
@@ -219,7 +221,7 @@ export function HomeBody({ ctx }: { ctx: ChannelContext }) {
       </div>
 
       <section className="flex flex-col gap-4">
-        <SectionHeader title="Reference" description="The public surface of the codebase. Every entry links to the line that defines it." action={<MoreLink href={ctx.url("reference")}>Overview</MoreLink>} />
+        <SectionHeader id="reference" title="Reference" description="The public surface of the codebase. Every entry links to the line that defines it." action={<MoreLink href={ctx.url("reference")}>Overview</MoreLink>} />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
           {REFERENCE_SECTIONS.filter((section) => (counts.get(section.kind) ?? 0) > 0).map((section) => {
             const protocol = entityProtocol(section.kinds[0] as string);
@@ -246,5 +248,74 @@ export function HomeBody({ ctx }: { ctx: ChannelContext }) {
         </div>
       </section>
     </div>
+  );
+}
+
+/** "Quickstart": the repository's top-level CLI binary, its usage, and its top-level commands, as a stepper. */
+export function Quickstart({ ctx, quickstart, className }: { ctx: ChannelContext; quickstart: CliQuickstart; className?: string }) {
+  const { bin, root, commands, total, workspace } = quickstart;
+  return (
+    <section className={cn("flex flex-col gap-6", className)}>
+      <SectionHeader id="quickstart" title="Quickstart" description={`The ${bin} command line, read from ${workspace.name}.`} />
+      <Stepper label="CLI quickstart">
+        <Step
+          n={1}
+          title={
+            <>
+              Run <code className="ui-site-2">{bin}</code>
+            </>
+          }
+        >
+          {root?.description ? (
+            <p className="step-d line-clamp-3">
+              <Ticks text={root.description} />
+            </p>
+          ) : null}
+          <CodeBlock language="Usage" code={usageLines(quickstart)} />
+        </Step>
+        {commands.length > 0 ? (
+          <Step n={2} title="Pick a command">
+            <p className="step-d">
+              {commands.length === total - (root ? 1 : 0) ? "Every command" : `${commands.length} of the top-level commands`}, with the description from its source.
+            </p>
+            <CodeBlock language="Bash" code={commandLines(commands)} />
+          </Step>
+        ) : null}
+        <Step n={commands.length > 0 ? 3 : 2} title="Look up every flag">
+          <p className="step-d">
+            All {total.toLocaleString("en-US")} {total === 1 ? "command" : "commands"} with their flags, arguments, and defaults, each linked to the line that defines it.
+          </p>
+          <div className="step-x">
+            <a href={ctx.url("reference/cli")} className="ui-site-3 text-sm hover:decoration-foreground/64">
+              CLI reference
+            </a>
+          </div>
+        </Step>
+      </Stepper>
+    </section>
+  );
+}
+
+/** One framed screenshot from the first walkthrough, so the home page shows the running product. */
+export function FeaturedWalkthrough({ ctx, className }: { ctx: ChannelContext; className?: string }) {
+  const visual = (ctx.snapshot.visualFlows ?? []).map((flow) => storyboardFlow(ctx, flow)).find((flow) => flow.steps.some((step) => step.light || step.dark));
+  if (!visual) return null;
+  const count = ctx.snapshot.visualFlows?.length ?? 0;
+  const step = visual.steps.find((candidate) => candidate.light || candidate.dark);
+  return (
+    <section className={cn("flex flex-col gap-4", className)}>
+      <SectionHeader id="walkthroughs" title="Walkthroughs" description="The running app, screen by screen, in light and dark." action={<MoreLink href={ctx.url("walkthroughs")}>{count === 1 ? "Open" : `All ${count}`}</MoreLink>} />
+      <ShowcaseCard
+        href={ctx.url(`walkthroughs/${visual.id}`)}
+        {...(step?.light ? { light: step.light } : {})}
+        {...(step?.dark ? { dark: step.dark } : {})}
+        {...(step?.route ? { bar: step.route.label } : {})}
+        alt={`${visual.title}: ${step?.title ?? ""}`}
+        imageClassName="sm:aspect-[2/1]"
+        title={visual.title}
+        description={visual.description ?? `${visual.steps.length} ${visual.steps.length === 1 ? "screen" : "screens"}, starting with ${step?.title ?? "the first"}.`}
+        badge={`${visual.steps.length} ${visual.steps.length === 1 ? "step" : "steps"}`}
+      />
+    </section>
   );
 }

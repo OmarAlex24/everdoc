@@ -209,6 +209,13 @@ describe("resolveConfig", () => {
     ]);
   });
 
+  it("keeps the Built with Everdoc links on by default and records only an explicit opt-out", () => {
+    expect(resolveConfig(minimal).site).not.toHaveProperty("poweredBy");
+    expect(resolveConfig({ ...minimal, site: { poweredBy: true } }).site).not.toHaveProperty("poweredBy");
+    expect(resolveConfig({ ...minimal, site: { poweredBy: false } }).site.poweredBy).toBe(false);
+    expect(issuesOf({ ...minimal, site: { poweredBy: "no" as never } })).toEqual(["site.poweredBy: must be true or false"]);
+  });
+
   it("rejects non-http repo URLs and URLs without a path", () => {
     expect(issuesOf({ repo: { url: "ftp://example.com/a/b" } })).toEqual(["repo.url: must be an http(s) URL"]);
     expect(issuesOf({ repo: { url: "https://github.com" } })).toEqual(["repo.url: must include the repository path"]);

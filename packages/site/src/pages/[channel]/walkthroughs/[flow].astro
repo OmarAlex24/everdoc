@@ -3,7 +3,7 @@ import Layout from "../../../components/Layout.astro";
 import { Badge } from "../../../components/ui/badge.tsx";
 import Storyboard from "../../../islands/Storyboard.tsx";
 import { changedVisualSteps, storyboardFlow } from "../../../lib/insights.js";
-import { ctxFor, data, paramPaths } from "../../../lib/page.js";
+import { ctxFor, data, paramPaths, routeFor } from "../../../lib/page.js";
 import { DocHeader } from "../../../views/header.tsx";
 
 export function getStaticPaths() {
@@ -22,9 +22,12 @@ const otherFlow = other?.snapshot.visualFlows?.find((candidate) => candidate.id 
 const changed = otherFlow ? changedVisualSteps(visual, otherFlow) : new Set<string>();
 const compareSteps = otherFlow && other ? Object.fromEntries(storyboardFlow(ctx, otherFlow, other.name).steps.filter((step) => changed.has(step.id)).map((step) => [step.id, { ...(step.light ? { light: step.light } : {}), ...(step.dark ? { dark: step.dark } : {}) }])) : {};
 const compare = other && Object.keys(compareSteps).length > 0 ? { channelLabel: other.label, steps: compareSteps } : undefined;
+const md = routeFor(`${channel}/walkthroughs/${id}`)?.md;
+// The right rail lists the steps; the storyboard selects the one in the URL hash.
+const toc = flow.steps.length > 1 ? flow.steps.map((step) => ({ href: `#${step.id}`, label: step.title })) : [];
 ---
 
-<Layout title={flow.title} channel={channel} sub={`walkthroughs/${id}`} wide>
+<Layout title={flow.title} channel={channel} sub={`walkthroughs/${id}`} {...(md ? { md } : {})} wide rail toc={toc}>
   <div class="flex flex-col gap-8">
     <DocHeader ctx={ctx} crumbs={[{ label: "Walkthroughs", href: ctx.url("walkthroughs") }]} title={flow.title} lede={flow.description}>
       <div class="flex flex-wrap gap-1.5">

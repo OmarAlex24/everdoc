@@ -15,36 +15,48 @@ document.getElementById("everdoc-theme")?.addEventListener("click", () => {
   }
 });
 
+// "Connect agent" buttons outside the header island open its dialog; a click before the island
+// hydrates leaves a flag the island reads when it mounts.
 for (const button of document.querySelectorAll("[data-open-llms]")) {
-  button.addEventListener("click", () => window.dispatchEvent(new CustomEvent("everdoc:open-llms")));
+  button.addEventListener("click", () => {
+    root.dataset["openLlms"] = "1";
+    window.dispatchEvent(new CustomEvent("everdoc:open-llms"));
+  });
 }
 
-// Copy buttons on rendered code blocks.
+// Copy buttons on rendered code blocks: in the language header when there is one.
 const COPY_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
 const CHECK_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 for (const block of document.querySelectorAll(".code-block")) {
+  const bar = block.querySelector(":scope > .code-bar");
+  const label = (icon: string, text: string) => (bar ? `${icon}<span>${text}</span>` : icon);
   const button = document.createElement("button");
   button.type = "button";
   button.className = "code-copy";
   button.setAttribute("aria-label", "Copy code");
-  button.innerHTML = COPY_ICON;
+  button.innerHTML = label(COPY_ICON, "Copy");
   button.addEventListener("click", () => {
     const text = block.querySelector("pre")?.innerText ?? "";
     const done = () => {
-      button.innerHTML = CHECK_ICON;
+      button.innerHTML = label(CHECK_ICON, "Copied");
       button.setAttribute("data-copied", "");
       setTimeout(() => {
-        button.innerHTML = COPY_ICON;
+        button.innerHTML = label(COPY_ICON, "Copy");
         button.removeAttribute("data-copied");
       }, 1400);
     };
     navigator.clipboard?.writeText(text).then(done, () => {});
   });
-  block.appendChild(button);
+  (bar ?? block).appendChild(button);
 }
 
-// "On this page": highlight the section in view.
+// "On this page": highlight the section in view. Entries without a target element on the page
+// (walkthrough steps) follow the `everdoc:toc` event their island sends with the active ID.
 const toc = document.getElementById("everdoc-toc");
+window.addEventListener("everdoc:toc", (event) => {
+  const id = (event as CustomEvent<string>).detail;
+  for (const link of toc?.querySelectorAll<HTMLAnchorElement>("a") ?? []) link.dataset["active"] = String(link.getAttribute("href") === `#${id}`);
+});
 if (toc && "IntersectionObserver" in window) {
   const fragment = (link: Element) => decodeURIComponent((link.getAttribute("href") ?? "").slice(1));
   const links = [...toc.querySelectorAll<HTMLAnchorElement>("a")];

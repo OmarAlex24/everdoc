@@ -1,14 +1,14 @@
 /**
- * Visual walkthrough storyboard: a framed screenshot stage that follows the site theme (with a
- * manual light/dark switch), ←/→ step-through, a filmstrip, a zoom lightbox, and a side-by-side
- * comparison with another channel's capture of the same step.
+ * Visual walkthrough storyboard: a framed screenshot showcase (the app window on a muted backdrop,
+ * a Zoom pill, and a caption) that follows the site theme (with a manual light/dark switch), ←/→
+ * step-through, a filmstrip, a zoom lightbox, and a side-by-side comparison with another channel's
+ * capture of the same step. Steps are deep-linkable (`#<step-id>`), also from the page's right rail.
  */
 import { ArrowLeftIcon, ArrowRightIcon, Maximize2Icon, MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Badge } from "../components/ui/badge.js";
 import { Button } from "../components/ui/button.js";
 import { Dialog, DialogDescription, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../components/ui/dialog.js";
-import { Frame, FramePanel } from "../components/ui/frame.js";
 import { Kbd } from "../components/ui/kbd.js";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group.js";
 import type { StoryboardFlow, StoryboardImage, StoryboardStep } from "../lib/insights.js";
@@ -47,9 +47,14 @@ function useSiteTheme(): Theme {
   return theme;
 }
 
-/** A stage screenshot: the active step loads first (`fetchpriority="high"`); every other image is lazy. */
-function Shot({ image, alt, eager, className }: { image: StoryboardImage; alt: string; eager?: boolean; className?: string }) {
-  return <img src={image.url} alt={alt} {...(image.width ? { width: image.width } : {})} {...(image.height ? { height: image.height } : {})} loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : "auto"} decoding="async" className={cn("block h-auto max-h-[68vh] w-auto max-w-full rounded-lg border bg-background object-contain shadow-xs/5", className)} />;
+/** A stage screenshot in its app window: the active step loads first (`fetchpriority="high"`); every other image is lazy. */
+function Shot({ image, alt, eager, bar, className }: { image: StoryboardImage; alt: string; eager?: boolean; bar?: string; className?: string }) {
+  return (
+    <span className="showcase-window">
+      {bar ? <span className="showcase-bar">{bar}</span> : null}
+      <img src={image.url} alt={alt} {...(image.width ? { width: image.width } : {})} {...(image.height ? { height: image.height } : {})} loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : "auto"} decoding="async" className={className} />
+    </span>
+  );
 }
 
 export default function Storyboard({ flow, channelLabel, compare }: StoryboardProps) {
@@ -77,7 +82,17 @@ export default function Storyboard({ flow, channelLabel, compare }: StoryboardPr
     if (found >= 0) setIndex(found);
   }, [steps]);
   useEffect(() => {
+    // The right rail lists the steps as `#<step-id>` links.
+    const onHash = () => {
+      const found = steps.findIndex((item) => item.id === decodeURIComponent(window.location.hash.slice(1)));
+      if (found >= 0) setIndex(found);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [steps]);
+  useEffect(() => {
     if (window.location.hash.slice(1) !== step.id && (index > 0 || window.location.hash)) history.replaceState(null, "", `#${step.id}`);
+    window.dispatchEvent(new CustomEvent("everdoc:toc", { detail: step.id }));
   }, [index, step.id]);
 
   useEffect(() => {
@@ -102,85 +117,87 @@ export default function Storyboard({ flow, channelLabel, compare }: StoryboardPr
 
   return (
     <div className="flex flex-col gap-4">
-      <Frame>
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-2 pb-3">
-          <span className="flex items-baseline gap-2 text-sm">
-            <span className="font-medium tabular-nums">
-              Step {index + 1} of {steps.length}
-            </span>
-            <span className="text-muted-foreground">{activeView === "split" ? `${channelLabel} and ${compare?.channelLabel}` : activeView === "other" ? compare?.channelLabel : channelLabel}</span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="flex items-baseline gap-2 text-sm">
+          <span className="font-medium tabular-nums">
+            Step {index + 1} of {steps.length}
           </span>
-          <div className="flex flex-wrap items-center gap-2">
-            {canCompare ? (
-              <ToggleGroup size="sm" variant="outline" value={[activeView]} onValueChange={(value) => value.length > 0 && setView(value[0] as View)} aria-label="Compare channels">
-                <ToggleGroupItem value="current" className="px-2.5 text-xs not-data-pressed:text-muted-foreground">
-                  {channelLabel}
-                </ToggleGroupItem>
-                <ToggleGroupItem value="other" className="px-2.5 text-xs not-data-pressed:text-muted-foreground">
-                  {compare?.channelLabel}
-                </ToggleGroupItem>
-                <ToggleGroupItem value="split" className="px-2.5 text-xs not-data-pressed:text-muted-foreground">
-                  Side by side
-                </ToggleGroupItem>
-              </ToggleGroup>
-            ) : null}
-            {hasBothThemes ? (
-              <ToggleGroup size="sm" variant="outline" value={[override ?? "auto"]} onValueChange={(value) => value.length > 0 && setOverride(value[0] === "auto" ? undefined : (value[0] as Theme))} aria-label="Screenshot theme">
-                <ToggleGroupItem value="auto" aria-label="Follow the site theme" title="Follow the site theme" className="not-data-pressed:text-muted-foreground">
-                  <MonitorIcon />
-                </ToggleGroupItem>
-                <ToggleGroupItem value="light" aria-label="Light screenshots" title="Light" className="not-data-pressed:text-muted-foreground">
-                  <SunIcon />
-                </ToggleGroupItem>
-                <ToggleGroupItem value="dark" aria-label="Dark screenshots" title="Dark" className="not-data-pressed:text-muted-foreground">
-                  <MoonIcon />
-                </ToggleGroupItem>
-              </ToggleGroup>
-            ) : null}
-          </div>
+          <span className="text-muted-foreground">{activeView === "split" ? `${channelLabel} and ${compare?.channelLabel}` : activeView === "other" ? compare?.channelLabel : channelLabel}</span>
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {canCompare ? (
+            <ToggleGroup size="sm" variant="outline" value={[activeView]} onValueChange={(value) => value.length > 0 && setView(value[0] as View)} aria-label="Compare channels">
+              <ToggleGroupItem value="current" className="px-2.5 text-xs not-data-pressed:text-muted-foreground">
+                {channelLabel}
+              </ToggleGroupItem>
+              <ToggleGroupItem value="other" className="px-2.5 text-xs not-data-pressed:text-muted-foreground">
+                {compare?.channelLabel}
+              </ToggleGroupItem>
+              <ToggleGroupItem value="split" className="px-2.5 text-xs not-data-pressed:text-muted-foreground">
+                Side by side
+              </ToggleGroupItem>
+            </ToggleGroup>
+          ) : null}
+          {hasBothThemes ? (
+            <ToggleGroup size="sm" variant="outline" value={[override ?? "auto"]} onValueChange={(value) => value.length > 0 && setOverride(value[0] === "auto" ? undefined : (value[0] as Theme))} aria-label="Screenshot theme">
+              <ToggleGroupItem value="auto" aria-label="Follow the site theme" title="Follow the site theme" className="not-data-pressed:text-muted-foreground">
+                <MonitorIcon />
+              </ToggleGroupItem>
+              <ToggleGroupItem value="light" aria-label="Light screenshots" title="Light" className="not-data-pressed:text-muted-foreground">
+                <SunIcon />
+              </ToggleGroupItem>
+              <ToggleGroupItem value="dark" aria-label="Dark screenshots" title="Dark" className="not-data-pressed:text-muted-foreground">
+                <MoonIcon />
+              </ToggleGroupItem>
+            </ToggleGroup>
+          ) : null}
         </div>
-        <FramePanel className="relative flex items-center justify-center bg-muted/40 p-3 sm:p-6">
+      </div>
+
+      <figure className="showcase">
+        <div className="showcase-stage">
           {activeView === "split" && current ? (
-            <div className="grid w-full grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="grid w-full grid-cols-1 gap-6 md:grid-cols-2">
               {[
                 { label: channelLabel, image: current },
                 { label: compare?.channelLabel ?? "", image: pick(other, theme) as StoryboardImage },
               ].map((side) => (
-                <figure key={side.label} className="flex flex-col items-center gap-2">
-                  <Shot image={side.image} alt={`${alt} (${side.label})`} className="max-h-[56vh]" />
-                  <figcaption className="text-muted-foreground text-xs">{side.label}</figcaption>
-                </figure>
+                <div key={side.label} className="flex flex-col items-center gap-2.5">
+                  <Shot image={side.image} alt={`${alt} (${side.label})`} className="max-h-[52vh]" />
+                  <span className="font-medium text-muted-foreground text-xs">{side.label}</span>
+                </div>
               ))}
             </div>
           ) : shown ? (
-            <button type="button" onClick={() => setZoom(true)} className="group relative cursor-zoom-in rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Zoom: ${alt}`}>
-              <Shot image={shown} alt={alt} eager />
-              <span className="pointer-events-none absolute end-2 top-2 flex size-7 items-center justify-center rounded-md border bg-background/90 text-muted-foreground opacity-0 shadow-xs/5 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-                <Maximize2Icon className="size-3.5" aria-hidden="true" />
-              </span>
-            </button>
+            <>
+              <button type="button" onClick={() => setZoom(true)} className="max-w-full cursor-zoom-in rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Zoom: ${alt}`}>
+                <Shot image={shown} alt={alt} eager {...(step.route ? { bar: step.route.label } : {})} />
+              </button>
+              <button type="button" onClick={() => setZoom(true)} className="showcase-zoom" aria-label="Zoom the screenshot">
+                <Maximize2Icon className="size-3" aria-hidden="true" />
+                Zoom
+              </button>
+            </>
           ) : null}
-        </FramePanel>
-      </Frame>
+        </div>
+        <figcaption className="showcase-cap">
+          <h2>{step.title}</h2>
+          {step.caption ? <p>{step.caption}</p> : null}
+        </figcaption>
+      </figure>
 
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <h2 className="font-heading font-semibold text-lg tracking-tight">{step.title}</h2>
-          {step.caption ? <p className="max-w-2xl text-muted-foreground text-sm">{step.caption}</p> : null}
-          {step.route || step.entity ? (
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              {step.route ? (
-                <Badge variant="outline" className="font-mono" render={step.route.href ? <a href={step.route.href} /> : undefined}>
-                  {step.route.label}
-                </Badge>
-              ) : null}
-              {step.entity ? (
-                <Badge variant="outline" className="gap-1.5" render={step.entity.href ? <a href={step.entity.href} /> : undefined}>
-                  <span className="text-muted-foreground">{step.entity.kind}</span>
-                  <span className="font-mono">{step.entity.label}</span>
-                </Badge>
-              ) : null}
-            </div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {step.route ? (
+            <Badge variant="outline" className="font-mono" render={step.route.href ? <a href={step.route.href} /> : undefined}>
+              {step.route.label}
+            </Badge>
+          ) : null}
+          {step.entity ? (
+            <Badge variant="outline" className="gap-1.5" render={step.entity.href ? <a href={step.entity.href} /> : undefined}>
+              <span className="text-muted-foreground">{step.entity.kind}</span>
+              <span className="font-mono">{step.entity.label}</span>
+            </Badge>
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">

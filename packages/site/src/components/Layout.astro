@@ -7,10 +7,11 @@ import CommandPalette from "../islands/CommandPalette.tsx";
 import LlmsDialog from "../islands/LlmsDialog.tsx";
 import MobileNav from "../islands/MobileNav.tsx";
 import { analyticsHead, readAnalytics } from "../lib/analytics.js";
-import { brandHref, buildBrand, EVERDOC_MARK } from "../lib/brand.js";
+import { brandHref, buildBrand, EVERDOC_HOME, EVERDOC_REPO, readPoweredBy } from "../lib/brand.js";
 import { comparePair } from "../lib/context.js";
 import { base, ctxFor, data, formatDate } from "../lib/page.js";
 import { planSite, REFERENCE_SECTIONS, sectionCounts } from "../lib/routes.js";
+import { websiteJsonLd } from "../lib/structured-data.js";
 
 export interface TocEntry {
   href: string;
@@ -31,11 +32,13 @@ interface Props {
   wide?: boolean;
   /** Compare pair on compare pages. */
   pair?: string;
-  /** "On this page" entries for the right rail (shown at xl and up). */
+  /** "On this page" entries for the right rail (shown at xl and up; 2xl on wide pages). */
   toc?: TocEntry[];
+  /** Show the right rail ("For agents") even without "On this page" entries. */
+  rail?: boolean;
 }
 
-const { title, sub = "", md, description, wide = false, pair, toc = [] } = Astro.props;
+const { title, sub = "", md, description, wide = false, pair, toc = [], rail = false } = Astro.props;
 const site = data();
 const root = base();
 const channel = Astro.props.channel ?? site.channels[0]?.name ?? "stable";
@@ -105,21 +108,26 @@ const groups: NavGroup[] = [
       ...compares.map((compare) => ({ href: `${root}compare/${compare.pair}`, label: "Compare", detail: compare.pair, ...(pair === compare.pair ? { active: true } : {}) })),
     ],
   },
-  {
-    title: "Machine-readable",
-    items: [
-      { href: `${root}llms.txt`, label: "llms.txt", mono: true },
-      { href: `${root}${channel}/llms-full.txt`, label: "llms-full.txt", mono: true },
-      { href: `${root}${channel}/snapshot.json`, label: "snapshot.json", mono: true },
-      ...(pair ? [{ href: `${root}compare/${pair}/diff.json`, label: "diff.json", mono: true }] : []),
-    ],
-  },
 ];
+// The desktop sidebar pins these links to its foot; the mobile drawer lists them as a last group.
+const skillHref = `${root}${channel}/skill.md`;
+const agentGroup: NavGroup = {
+  title: "For agents",
+  items: [
+    { href: `${root}llms.txt`, label: "llms.txt", mono: true },
+    { href: skillHref, label: "skill.md", mono: true },
+    { href: `${root}${channel}/llms-full.txt`, label: "llms-full.txt", mono: true },
+    ...(pair ? [{ href: `${root}compare/${pair}/diff.json`, label: "diff.json", mono: true }] : []),
+  ],
+};
 const repoUrl = ctx.repoUrl;
 const commitHref = ctx.treeUrl;
 const noindex = site.channels.some((item) => item.snapshot.meta.privacy?.noindex === true);
 const serverName = repo.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "everdoc";
 const iconButton = buttonVariants({ variant: "ghost", size: "icon" });
+const poweredBy = readPoweredBy();
+const jsonLd = websiteJsonLd({ name: siteTitle, ...(manifest.siteUrl ? { url: manifest.siteUrl } : {}), description: `Architecture, flows, and API reference for ${repo.name}, compiled from source by Everdoc.`, ...(repoUrl ? { repoUrl } : {}) });
+const showRail = toc.length > 0 || rail;
 // site.analytics: deferred provider scripts (nothing when unconfigured).
 const analytics = analyticsHead(readAnalytics());
 ---
@@ -151,6 +159,7 @@ const analytics = analyticsHead(readAnalytics());
     <meta name="twitter:title" content={pageTitle} />
     <meta name="twitter:description" content={metaDescription} />
     {ogImage ? <meta name="twitter:image" content={ogImage} /> : null}
+    <script is:inline type="application/ld+json" set:html={jsonLd} />
     {analytics ? <Fragment set:html={analytics} /> : null}
     <script is:inline>
       (function () {
@@ -167,35 +176,35 @@ const analytics = analyticsHead(readAnalytics());
     <div class="relative isolate flex min-h-svh flex-col">
       <header class="sticky top-0 z-40 w-full bg-sidebar/80 backdrop-blur-sm before:pointer-events-none before:absolute before:inset-x-0 before:bottom-0 before:h-px before:bg-border/64">
         <div class="relative mx-auto flex h-14 w-full max-w-[100rem] items-center gap-2 px-4 sm:px-6">
-          <MobileNav client:media="(max-width: 1023.98px)" title={siteTitle} subtitle={`${ctx.label} · ${meta.ref ?? meta.commit.slice(0, 12)}`} nav={packNav(groups)} switcher={{ base: root, channels, compares, sub: switchSub, ...(pair ? { currentPair: pair } : { current: channel }) }} />
+          <MobileNav client:media="(max-width: 1023.98px)" title={siteTitle} subtitle={`${ctx.label} · ${meta.ref ?? meta.commit.slice(0, 12)}`} nav={packNav([...groups, agentGroup])} switcher={{ base: root, channels, compares, sub: switchSub, ...(pair ? { currentPair: pair } : { current: channel }) }} />
           <a class="flex min-w-0 shrink-0 items-center gap-2 font-heading font-semibold text-[0.9375rem] tracking-tight" href={root}>
             <span class="flex size-7 shrink-0 items-center justify-center rounded-lg border bg-background shadow-xs/5">
-              {logoHref ? <img class="size-[1.125rem] object-contain" src={logoHref} alt="" width="18" height="18" /> : <svg width="18" height="18" viewBox="0 0 32 32" aria-hidden="true" set:html={EVERDOC_MARK} />}
+              {logoHref ? <img class="size-[1.125rem] object-contain" src={logoHref} alt="" width="18" height="18" /> : <i class="ico ico-mark size-[1.125rem]"></i>}
             </span>
             <span class="truncate max-[359px]:hidden">{siteTitle}</span>
           </a>
           <div class="ms-3 hidden sm:block">
             <ChannelSwitcher client:load base={root} channels={channels} compares={compares} sub={switchSub} {...(pair ? { currentPair: pair } : { current: channel })} />
           </div>
-          <div class="ms-auto flex items-center gap-1.5 sm:gap-2">
+          <div class="max-md:order-last md:ms-3 lg:ms-5">
             <CommandPalette client:idle indexUrl={`${root}${channel}/search-index.json`} channelLabel={ctx.label} switches={switches} />
-            <LlmsDialog client:idle base={root} serverName={serverName} {...(pair ? {} : { channel })} {...(md ? { md } : {})} {...(manifest.siteUrl ? { siteUrl: manifest.siteUrl } : {})} />
+          </div>
+          <div class="ms-auto flex items-center gap-1.5 sm:gap-2">
+            <LlmsDialog client:idle base={root} serverName={serverName} skill={`${channel}/skill.md`} {...(pair ? {} : { channel })} {...(markdownHref ? { md: markdownHref } : {})} {...(manifest.siteUrl ? { siteUrl: manifest.siteUrl } : {})} />
             <div class="mx-1 hidden h-5 w-px bg-border sm:block" role="separator" aria-orientation="vertical"></div>
-            <button type="button" class={iconButton} id="everdoc-theme" aria-label="Toggle light and dark theme">
-              <svg class="dark:hidden" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"></path></svg>
-              <svg class="hidden dark:block" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
-            </button>
-            {repoUrl ? (
-            <a class={`${iconButton} max-sm:hidden`} href={repoUrl} target="_blank" rel="noopener" aria-label={`${repo.name} repository`}>
-              <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .2a8 8 0 0 0-2.5 15.6c.4 0 .5-.2.5-.4v-1.5c-2.2.5-2.7-1-2.7-1-.4-.9-.9-1.2-.9-1.2-.7-.5.1-.5.1-.5.8.1 1.2.8 1.2.8.7 1.3 1.9.9 2.3.7.1-.5.3-.9.5-1.1-1.8-.2-3.6-.9-3.6-4 0-.9.3-1.6.8-2.1-.1-.2-.4-1 .1-2.1 0 0 .7-.2 2.2.8a7.6 7.6 0 0 1 4 0c1.5-1 2.2-.8 2.2-.8.4 1.1.2 1.9.1 2.1.5.6.8 1.3.8 2.1 0 3.1-1.9 3.7-3.6 3.9.3.3.5.8.5 1.5v2.2c0 .2.1.5.6.4A8 8 0 0 0 8 .2Z"></path></svg>
-            </a>
-            ) : null}
+            <button type="button" class={iconButton} id="everdoc-theme" aria-label="Toggle light and dark theme"><i class="ico ico-moon dark:hidden"></i><i class="ico ico-sun hidden dark:block"></i></button>
+            {repoUrl ? <a class={`${iconButton} max-sm:hidden`} href={repoUrl} target="_blank" rel="noopener" aria-label={`${repo.name} repository`}><i class="ico ico-gh"></i></a> : null}
           </div>
         </div>
       </header>
       <div class="mx-auto w-full max-w-[100rem] flex-1 lg:grid lg:grid-cols-[16rem_minmax(0,1fr)]">
-        <aside class="sticky top-14 hidden h-[calc(100svh-3.5rem)] overflow-y-auto overscroll-contain px-2 py-4 [scrollbar-width:thin] lg:block">
+        <aside class="sticky top-14 hidden h-[calc(100svh-3.5rem)] flex-col overflow-y-auto overscroll-contain px-2 pt-4 [scrollbar-width:thin] lg:flex">
           <SidebarNav groups={groups} />
+          <div class="sb-foot">
+            <button type="button" class="sb-link" data-open-llms><i class="ico ico-plug"></i>Connect agent (MCP)</button>
+            <span class="sb-link"><i class="ico ico-file"></i><a href={`${root}llms.txt`}>llms.txt</a>&amp;<a href={skillHref}>skill.md</a><i class="ico ico-ext"></i></span>
+            {poweredBy ? <div class="sb-brand"><a class="sb-link" href={EVERDOC_HOME} target="_blank" rel="noopener"><i class="ico ico-mark"></i>Built with Everdoc<i class="ico ico-ext"></i></a><a class="sb-gh" href={EVERDOC_REPO} target="_blank" rel="noopener" aria-label="Everdoc on GitHub" title="Everdoc on GitHub"><i class="ico ico-gh"></i></a></div> : null}
+          </div>
         </aside>
         <div class="flex min-w-0 items-start">
           <main id="main" class="min-w-0 flex-1 lg:my-6 lg:me-4">
@@ -205,9 +214,11 @@ const analytics = analyticsHead(readAnalytics());
                   <slot />
                 </div>
               </div>
-              <footer class="flex flex-col gap-1.5 border-t px-4 py-4 text-muted-foreground text-xs sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-10">
-                <span>
-                  Powered by <a class="font-medium text-foreground hover:underline hover:underline-offset-4" href="https://github.com/OmarAlex24/everdoc" target="_blank" rel="noopener">Everdoc</a>. Compiled from source by static analysis; no LLM in the loop.
+              <footer class="page-foot">
+                <span class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  {poweredBy ? <a class="pf-link" href={EVERDOC_HOME} target="_blank" rel="noopener"><i class="ico ico-mark"></i>Built with Everdoc<i class="ico ico-ext"></i></a> : null}
+                  {poweredBy ? <a class="pf-link" href={EVERDOC_REPO} target="_blank" rel="noopener"><i class="ico ico-gh"></i>GitHub</a> : null}
+                  <span>Compiled from source by static analysis; no LLM in the loop.</span>
                 </span>
                 <span class="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono">
                   <span>{ctx.label}{meta.ref ? ` ${meta.ref}` : ""}</span>
@@ -220,19 +231,20 @@ const analytics = analyticsHead(readAnalytics());
             </div>
           </main>
           {
-            toc.length > 0 ? (
-              <aside class="sticky top-14 hidden h-[calc(100svh-3.5rem)] w-60 shrink-0 overflow-y-auto overscroll-contain py-8 pe-4 ps-2 [scrollbar-width:none] xl:block" aria-label="On this page">
-                <p class="flex h-7 items-center font-medium text-xs">On this page</p>
-                <div id="everdoc-toc" class="relative ms-3.5 flex flex-col gap-0.5 before:absolute before:inset-y-0 before:-left-3.25 before:w-px before:bg-border">
-                  {toc.map((entry) => (
-                    <a
-                      class="relative py-1 text-[0.8125rem] text-sidebar-foreground leading-[1.125rem] transition-colors before:absolute before:inset-y-px before:-left-3.25 before:w-px before:rounded-full hover:text-foreground data-[active=true]:text-foreground data-[active=true]:before:w-0.5 data-[active=true]:before:bg-primary data-[depth=3]:ps-3.5"
-                      data-depth={entry.depth ?? 2}
-                      href={entry.href}
-                    >
-                      <span class="line-clamp-2">{entry.label}</span>
-                    </a>
-                  ))}
+            showRail ? (
+              <aside class:list={["rail", wide ? "2xl:flex" : "xl:flex"]} aria-label="Page outline and agent links">
+                {toc.length > 0 ? (
+                  <div>
+                    <p class="rail-h">On this page</p>
+                    <nav id="everdoc-toc" class="toc" aria-label="On this page">
+                      {toc.map((entry) => <a class="toc-a" href={entry.href} data-depth={entry.depth === 3 ? 3 : undefined}>{entry.label}</a>)}
+                    </nav>
+                  </div>
+                ) : null}
+                <div>
+                  <p class="rail-h">For agents</p>
+                  <button type="button" class="rail-a" data-open-llms><i class="ico ico-plug"></i>Connect via MCP</button>
+                  {markdownHref ? <a class="rail-a" href={`${root}${markdownHref}`}><i class="ico ico-file"></i>View as Markdown</a> : null}
                 </div>
               </aside>
             ) : null

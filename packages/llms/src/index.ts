@@ -5,8 +5,9 @@
  */
 export { renderLlmsTxt, type LlmsChannel, type LlmsTxtContext } from "./llms-txt.js";
 export { renderLlmsFullTxt } from "./full.js";
-export { renderMarkdownPages, comparePagePath } from "./pages.js";
-export { renderDiffMarkdown, diffLinkOptions, type DiffMarkdownOptions } from "./diff-md.js";
+export { renderMarkdownPages } from "./pages.js";
+export { renderDiffMarkdown, diffLinkOptions, comparePagePath, type DiffMarkdownOptions } from "./diff-md.js";
+export { withFrontmatter, canonicalUrl, renderComparePage, type FrontmatterFields, type MarkdownPageOptions } from "./frontmatter.js";
 export { planPages, permalink, slug, rpcNamespace, httpGroup, schemaGroups, rankFlows, isKeyFlow, flowDocPath, relLink, MAX_FLOW_PAGES, MAX_SCHEMAS_PER_PAGE, type EntityPage, type PagePlan } from "./plan.js";
 export { buildSiteManifest, SITE_MANIFEST_FILE, type SiteManifest } from "./manifest.js";
 export { renderAgentsRulesMarkdown, renderSkillMarkdown, renderCursorRuleMdc, renderRulesBody, renderRulesPage, renderInsightsPage, skillName, RULE_CATEGORY_TITLES, type RulesMarkdownOptions } from "./guardrails.js";

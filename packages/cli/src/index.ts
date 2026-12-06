@@ -306,7 +306,7 @@ export async function main(argv: readonly string[], io: Io = defaultIo): Promise
         const sourceRoot = join(workDir, "src");
         const budget = fileBudget(planSite(loadSiteData(dataDir), normalizeBase(basePath)));
         const visualsRoot = join(workDir, "visuals");
-        const brand = { ...(config?.site.logo ? { logo: config.site.logo } : {}), ...(config?.site.ogImage ? { ogImage: config.site.ogImage } : {}), ...(config?.site.analytics ? { analytics: config.site.analytics } : {}) };
+        const brand = { ...(config?.site.logo ? { logo: config.site.logo } : {}), ...(config?.site.ogImage ? { ogImage: config.site.ogImage } : {}), ...(config?.site.analytics ? { analytics: config.site.analytics } : {}), ...(config?.site.poweredBy === false ? { poweredBy: false } : {}) };
         const site = await buildSite({ dataDir, outDir: out, ...(basePath ? { base: basePath } : {}), ...(siteUrl ? { siteUrl } : {}), ...(existsSync(sourceRoot) ? { sourceRoot } : {}), ...(existsSync(visualsRoot) ? { visualsRoot } : {}), ...brand, logLevel: values.quiet ? "error" : "warn" });
         io.out(`site: ${budget.html} pages, ${budget.markdown} .md, ${budget.json + budget.data} data files${budget.assets > 0 ? `, ${budget.assets} screenshots` : ""}, social card ${site.ogImage}; ${site.files} files total in ${site.durationMs} ms → ${site.outDir}`);
         io.out(`done in ${Math.round(performance.now() - started)} ms`);

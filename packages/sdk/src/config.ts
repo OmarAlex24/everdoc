@@ -4,7 +4,7 @@ import { checkExtractor, type Extractor } from "./extractor.js";
 /** Repository to analyze: a remote to fetch, a local clone to read, or both. */
 export interface RepoConfig {
   /**
-   * Git remote: an HTTPS URL (`https://github.com/pingdotgg/t3code`), an SSH remote
+   * Git remote: an HTTPS URL (`https://github.com/acme/app`), an SSH remote
    * (`git@github.com:org/repo.git`, `ssh://git@host/org/repo.git`), or GitHub `owner/repo` shorthand.
    */
   url?: string;
@@ -60,6 +60,11 @@ export interface SiteConfig {
   ogImage?: string;
   /** Privacy-friendly page analytics: deferred, non-blocking script tags in every page's `<head>`. Off by default. */
   analytics?: AnalyticsConfig;
+  /**
+   * "Built with Everdoc" links in the sidebar and page footer (to everdoc.dev and the Everdoc
+   * repository). Default `true`; `false` keeps only the provenance line and commit metadata.
+   */
+  poweredBy?: boolean;
 }
 
 /** Page analytics providers; each configured one adds its script tag (none are added by default). */
@@ -387,7 +392,7 @@ export type ResolvedChannel =
 export interface ResolvedConfig {
   repo: ResolvedRepoConfig;
   /** `logo` and `ogImage` are absolute paths (or URLs) once loaded by the engine. */
-  site: { title: string; description?: string; baseUrl?: string; outDir: string; logo?: string; ogImage?: string; analytics?: AnalyticsConfig };
+  site: { title: string; description?: string; baseUrl?: string; outDir: string; logo?: string; ogImage?: string; analytics?: AnalyticsConfig; /** Present (`false`) only when the "Built with Everdoc" links are turned off. */ poweredBy?: false };
   /** Sorted by name. */
   channels: ResolvedChannel[];
   compare: Array<{ base: string; head: string; title: string }>;
@@ -653,6 +658,7 @@ export function resolveConfig(config: EverdocConfig): ResolvedConfig {
   }
 
   if (config.site?.analytics !== undefined) checkAnalytics(config.site.analytics, "site.analytics", issue);
+  if (config.site?.poweredBy !== undefined && typeof config.site.poweredBy !== "boolean") issue("site.poweredBy", "must be true or false");
 
   if (issues.length > 0) throw new ConfigError(issues);
 
@@ -673,6 +679,7 @@ export function resolveConfig(config: EverdocConfig): ResolvedConfig {
       ...(config.site?.logo ? { logo: config.site.logo.trim() } : {}),
       ...(config.site?.ogImage ? { ogImage: config.site.ogImage.trim() } : {}),
       ...(config.site?.analytics && Object.keys(config.site.analytics).length > 0 ? { analytics: config.site.analytics } : {}),
+      ...(config.site?.poweredBy === false ? { poweredBy: false as const } : {}),
     },
     channels,
     compare,

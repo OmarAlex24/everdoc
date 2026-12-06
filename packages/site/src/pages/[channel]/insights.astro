@@ -6,7 +6,7 @@ import InsightsTabs from "../../islands/InsightsTabs.tsx";
 import { insightsModel } from "../../lib/insights.js";
 import { channelPaths, ctxFor, formatDate, routeFor } from "../../lib/page.js";
 import { DocHeader } from "../../views/header.tsx";
-import { StartHereCard } from "../../views/insights.tsx";
+import { StartHere } from "../../views/insights.tsx";
 
 export function getStaticPaths() {
   return channelPaths("insights");
@@ -31,17 +31,15 @@ const stats = model
   : [];
 ---
 
-<Layout title="Insights and hotspots" channel={channel} sub="insights" {...(md ? { md } : {})} wide>
+<Layout title="Insights and hotspots" channel={channel} sub="insights" {...(md ? { md } : {})} wide rail toc={model ? [{ href: "#at-a-glance", label: "At a glance" }, { href: "#hotspots", label: "Hotspots and coupling" }, ...((ctx.snapshot.insights?.readingOrder.length ?? 0) > 0 ? [{ href: "#start-here", label: "Start here" }] : [])] : []}>
   <div class="flex flex-col gap-10">
     <DocHeader ctx={ctx} crumbs={[{ label: "Insights" }]} title="Insights and hotspots" lede={lede} md={md} />
     {
       model ? (
         <>
-          <StatGrid items={stats} />
-          <InsightsTabs client:load model={model} />
-          <section class="flex max-w-4xl flex-col gap-4">
-            <StartHereCard ctx={ctx} />
-          </section>
+          <div id="at-a-glance" class="scroll-m-20"><StatGrid items={stats} /></div>
+          <div id="hotspots" class="scroll-m-20"><InsightsTabs client:load model={model} /></div>
+          <StartHere ctx={ctx} className="max-w-3xl" />
         </>
       ) : (
         <Empty className="py-16">
