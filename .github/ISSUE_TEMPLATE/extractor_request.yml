@@ -1,0 +1,61 @@
+name: Framework or language request
+description: Ask Everdoc to recognize a framework, library, or language it does not read yet.
+labels: [extractor]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Extractors recognize framework APIs generically, so a request is about a framework's shape,
+        never about one repository. Concrete code samples make a request easy to act on.
+  - type: input
+    id: framework
+    attributes:
+      label: Framework or language
+      placeholder: "Hono RPC, NestJS controllers, tRPC v11, Go net/http, Python FastAPI, Kotlin Ktor…"
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What should it become
+      multiple: true
+      options:
+        - CLI commands and flags
+        - Environment variables
+        - RPC methods
+        - HTTP routes
+        - IPC channels
+        - MCP tools, resources, or prompts
+        - UI routes
+        - Events
+        - Schemas
+        - Spawned processes
+        - Workspaces or packages (a new manifest or build system)
+        - Cross-language bridge
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: samples
+    attributes:
+      label: How it looks in code
+      description: Short, typical snippets of the definition and of a call site (invented names are fine).
+      render: ts
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expect on the atlas
+      description: The entities, fields, and edges you would expect, e.g. method name, input and output types, the handler, the callers.
+  - type: input
+    id: example
+    attributes:
+      label: Public repository that uses it (optional)
+      description: Useful to check a recognizer against real code; the extractor itself stays generic.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contributing
+      options:
+        - label: I would like to implement this (see "Adding a language or an extractor pack" in CONTRIBUTING.md).

@@ -4,7 +4,7 @@ import type { TypeShape } from "./shape.js";
 /** A package/app in the analyzed monorepo (or the single root package). */
 export interface Workspace {
   id: Id;
-  /** Package name, e.g. `@t3tools/web`. */
+  /** Package name, e.g. `@acme/web`. */
   name: string;
   /** Directory relative to the repository root (`.` for the root package). */
   path: string;

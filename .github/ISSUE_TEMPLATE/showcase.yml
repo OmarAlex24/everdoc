@@ -1,0 +1,37 @@
+name: Submit a public showcase repo
+description: Suggest a public repository whose Everdoc atlas could join the showcases.
+labels: [showcase]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Showcases are live atlases of public repositories, rebuilt on every release (like
+        [t3code.everdoc.dev](https://t3code.everdoc.dev) and [klav.everdoc.dev](https://klav.everdoc.dev)).
+        They exercise Everdoc on real code; nothing in Everdoc is tuned for them.
+  - type: input
+    id: repo
+    attributes:
+      label: Repository
+      placeholder: https://github.com/acme/app
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it makes a good showcase
+      description: Languages, frameworks, size, and what the atlas would show that others do not.
+    validations:
+      required: true
+  - type: input
+    id: atlas
+    attributes:
+      label: An atlas you already built (optional)
+      description: A URL, or the output of `everdoc doctor` on its snapshot.
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Before you submit
+      options:
+        - label: The repository is public and its license allows publishing an analysis of it.
+          required: true
+        - label: I maintain this repository, or its maintainers are fine with a public atlas.

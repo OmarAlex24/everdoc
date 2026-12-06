@@ -1,0 +1,79 @@
+name: Bug report
+description: Everdoc crashed, produced wrong or nondeterministic output, or the site misbehaves.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. A minimal reproduction gets a bug fixed fastest. Security problems go to
+        [private vulnerability reporting](https://github.com/OmarAlex24/everdoc/security/advisories/new), not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command or page, what you saw, and what you expected instead.
+      placeholder: |
+        `everdoc build` on a pnpm monorepo lists the `serve` command twice on /stable/reference/cli.
+        Expected one entry with both flags.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: A public repository and commit, or a minimal code sample, plus the command you ran.
+      placeholder: |
+        1. Clone https://github.com/acme/app at abc1234
+        2. Run `npx everdoc init --yes && npx everdoc build`
+        3. Open /stable/reference/cli
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: everdoc.config.ts
+      description: The relevant part of your config (remove anything private).
+      render: ts
+  - type: textarea
+    id: output
+    attributes:
+      label: Output or logs
+      description: The error, `everdoc doctor` output, or the wrong snippet of snapshot.json or Markdown.
+      render: shell
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - Extraction (snapshot.json)
+        - Static site
+        - Markdown, llms.txt, or skill.md
+        - MCP server
+        - GitHub Action
+        - PR check
+        - CLI (init, serve, capture, doctor)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Everdoc version
+      description: "`everdoc --version`, or the ref you use in `uses: OmarAlex24/everdoc@…`."
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Node.js version, OS, and CI provider if any.
+      placeholder: Node 24.3, macOS 15, GitHub Actions ubuntu-latest
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I searched the existing issues and this is not a duplicate.
+          required: true
+        - label: The report contains no tokens, private code, or other secrets.
+          required: true

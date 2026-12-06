@@ -538,7 +538,9 @@ pnpm test        # Vitest (resolves workspace packages to src/, no build needed)
 pnpm clean
 ```
 
-CI runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm test`, and an `npm pack --dry-run` of every package on every push to `main` and every pull request. Every push to `main` also rebuilds and redeploys the [Everdoc Atlas](https://everdoc.dev/).
+CI runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm test`, and an `npm pack --dry-run` of every package on every push to `main` and every pull request, and Everdoc's own [PR check](.github/workflows/pr-check.yml) comments the structural diff on every pull request. Every push to `main` also rebuilds and redeploys the [Everdoc Atlas](https://everdoc.dev/).
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request (coding agents: [AGENTS.md](AGENTS.md)). Report security problems privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 

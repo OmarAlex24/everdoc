@@ -14,7 +14,7 @@ import type { VisualFlow } from "./visual.js";
 export interface SnapshotMeta {
   repo: {
     /**
-     * Browsable HTTPS URL, e.g. `https://github.com/pingdotgg/t3code`, or a bare name when the
+     * Browsable HTTPS URL, e.g. `https://github.com/acme/app`, or a bare name when the
      * repository has no browsable remote (renderers then emit no repository links).
      */
     url: string;

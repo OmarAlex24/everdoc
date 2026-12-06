@@ -491,14 +491,14 @@ describe("engine support for polyglot repositories", () => {
 });
 
 describe("genericity", () => {
-  it("hard-codes no analyzed project anywhere in the sources", () => {
+  it("hard-codes no analyzed project anywhere in the sources (the public showcases included)", () => {
     const root = fileURLToPath(new URL("../../", import.meta.url));
     const offenders: string[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
         const path = join(dir, name);
         if (statSync(path).isDirectory()) walk(path);
-        else if (/\.(ts|tsx|mjs|js|astro)$/.test(name) && /klav/i.test(readFileSync(path, "utf8"))) offenders.push(path);
+        else if (/\.(ts|tsx|mjs|js|astro|css)$/.test(name) && /klav|t3code|t3tools|pingdotgg/i.test(readFileSync(path, "utf8"))) offenders.push(path);
       }
     };
     for (const pkg of readdirSync(root)) {
