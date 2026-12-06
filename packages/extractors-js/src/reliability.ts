@@ -1,5 +1,5 @@
 import { computeShapeHash, hashValue, type Flow, type Id, type RefEntity, type Runtime, type SourceRef, type TypeShape, type Workspace } from "@everdoc/ir";
-import { defineExtractor, getEntry, splitCalleeName, unwrapPipe, type CallSite, type EntityLink, type ProgramView, type StaticValue } from "@everdoc/sdk";
+import { defineExtractor, findFunctionValue, getEntry, splitCalleeName, unwrapPipe, type CallSite, type EntityLink, type ProgramView, type StaticValue } from "@everdoc/sdk";
 
 /** Effect major lines whose API names are recognized by this pack. */
 export type EffectMajorVersion = 3 | 4;
@@ -211,7 +211,7 @@ export function auditReliability(context: ReliabilityContext): ReliabilityFindin
     const thunks = functionValues(program, site.args[0]);
     for (const thunk of thunks) {
       if (thunk.params.length !== 0) continue;
-      const inner = program.functionCalls(thunk.module, thunk.fn, true);
+      const inner = transitiveFunctionCalls(program, thunk.module, thunk.fn);
       const offending = inner.find((call) => isFetchCall(call.calleeName) || spawnMethod(call.calleeName, ALL_SPAWNS) !== undefined);
       if (!offending) continue;
       emit({
@@ -335,7 +335,7 @@ function auditUnboundedSpawns(context: ReliabilityContext, calls: readonly CallS
   for (const site of calls) {
     const method = spawnMethod(site.calleeName, ASYNC_SPAWNS);
     if (!method || !nonBrowser(context, site.module)) continue;
-    const bounded = site.args.slice(1, 4).some((arg) => objectHasAnyKey(program, arg, ["timeout", "signal"]));
+    const bounded = objectHasAnyKey(program, childProcessOptions(program, site, method), ["timeout", "signal"]);
     const workspace = workspaceOf(program, site.module);
     const key = workspace ?? "";
     let list = groups.get(key);
@@ -405,7 +405,7 @@ function auditLayerResources(
   effectMajor: (module: string) => EffectMajorVersion | undefined,
   emit: (input: Omit<ReliabilityFinding, "id" | "tier">) => void,
 ): void {
-  const layers = collectFunctionContexts(program, calls, functions, (name) => isEffectCallee(name, ["Layer.effect", "Layer.scoped"]));
+  const layers = collectFunctionContexts(program, calls, functions, (name) => isEffectCallee(name, ["Layer.effect", "Layer.scoped"]), undefined, true);
   if (layers.length === 0) return;
   const layerCalls = layers.map((layer) => ({ layer, calls: calls.filter((site) => site.fn !== undefined && layer.functions.has(fnKey(site.module, site.fn))) }));
   const managedByLayer = new Map<string, boolean>();
@@ -646,7 +646,7 @@ function computeReachability(program: ProgramView, links: readonly ReliabilityLi
   };
   for (const link of [...links].sort(compareLinks)) {
     if (!link.handler || (link.role !== "handle" && link.role !== "define")) continue;
-    const target = findFunction(program, link.handler);
+    const target = findFunctionValue(program, link.handler);
     if (target) visit(target.module, target.fn, handler);
   }
   for (const site of calls) {
@@ -661,28 +661,24 @@ function callTargets(program: ProgramView, call: CallSite): FnTarget[] {
   return value.kind === "function" ? [{ module: value.module, fn: value.fn }] : [];
 }
 
-function findFunction(program: ProgramView, value: StaticValue | undefined, depth = 0): FnTarget | undefined {
-  if (!value || depth > 4) return undefined;
-  const resolved = program.deref(value);
-  switch (resolved.kind) {
-    case "function":
-      return { module: resolved.module, fn: resolved.fn };
-    case "call": {
-      for (const arg of [...resolved.args].reverse()) {
-        const found = findFunction(program, arg, depth + 1);
-        if (found) return found;
+
+/** Direct and lexically nested calls of a function plus calls in local functions it invokes. */
+function transitiveFunctionCalls(program: ProgramView, module: string, fn: number): CallSite[] {
+  const out: CallSite[] = [];
+  const seen = new Set<string>();
+  const queue: FnTarget[] = [{ module, fn }];
+  while (queue.length > 0) {
+    const current = queue.shift() as FnTarget;
+    const key = fnKey(current.module, current.fn);
+    if (!seen.add(key)) continue;
+    for (const call of program.functionCalls(current.module, current.fn, true)) {
+      out.push(call);
+      for (const target of callTargets(program, call)) {
+        if (!seen.has(fnKey(target.module, target.fn))) queue.push(target);
       }
-      return resolved.callee.kind === "call" ? findFunction(program, resolved.callee, depth + 1) : undefined;
     }
-    case "alt":
-      for (const option of resolved.options) {
-        const found = findFunction(program, option, depth + 1);
-        if (found) return found;
-      }
-      return undefined;
-    default:
-      return undefined;
   }
+  return out.sort(compareCalls);
 }
 
 function collectFunctionContexts(
@@ -691,6 +687,7 @@ function collectFunctionContexts(
   functions: readonly ReturnType<ProgramView["functions"]>[number][],
   owner: (calleeName: string) => boolean,
   argumentIndex?: number,
+  propagate = false,
 ): FunctionContext[] {
   const contexts: FunctionContext[] = [];
   for (const site of [...calls].sort(compareCalls)) {
@@ -705,6 +702,7 @@ function collectFunctionContexts(
       context.functions.add(fnKey(root.module, root.fn));
       for (const descendant of lexicalDescendants(functions, root)) context.functions.add(fnKey(descendant.module, descendant.fn));
     }
+    if (propagate) propagateFunctionContext(program, context.functions);
     contexts.push(context);
   }
   return contexts;
@@ -856,6 +854,15 @@ function isLayerResource(name: string): boolean {
   if (CHILD_PROCESS_MODULES.has(module) && last === "spawn") return true;
   if (FS_MODULES.has(module) && last === "watch") return true;
   return (module === "http" || module === "node:http" || module === "https" || module === "node:https" || module === "net" || module === "node:net") && last === "createServer";
+}
+
+/** Options argument for Node child_process calls, accounting for their overloads. */
+function childProcessOptions(program: ProgramView, site: CallSite, method: string): StaticValue | undefined {
+  if (method === "exec" || method === "execSync") return site.args[1];
+  const second = site.args[1] ? program.deref(site.args[1] as StaticValue) : undefined;
+  if (second?.kind === "object") return second;
+  if (second?.kind === "array") return site.args[2];
+  return site.args[2] ?? site.args[1];
 }
 
 function nonBrowser(context: ReliabilityContext, module: string): boolean {

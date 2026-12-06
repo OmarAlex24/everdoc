@@ -85,10 +85,12 @@ import { spawn } from "node:child_process";
 export const a = Effect.tryPromise(() => fetch("https://example.test"));
 export const ok = Effect.promise((signal) => fetch("https://example.test", { signal }));
 export const b = Effect.tryPromise(() => { spawn("worker"); });
+function startFetch() { return fetch("https://example.test/indirect"); }
+export const c = Effect.tryPromise(() => startFetch());
 `,
     });
     const findings = audit(program).filter((finding) => finding.check === "effect/uninterruptible-promise");
-    expect(findings.map((finding) => finding.location.line)).toEqual([3, 5]);
+    expect(findings.map((finding) => finding.location.line)).toEqual([3, 5, 7]);
     expect(findings[0]).toMatchObject({ tier: 2, basis: "proven", severity: "risk", workspace: WORKSPACE_ID });
   });
 
@@ -192,6 +194,21 @@ fetch("e");
     expect(findings[0]).toMatchObject({ location: { line: 6 }, basis: "convention", peers: { total: 5, conforming: 4, failing: 1 } });
   });
 
+  it("understands child_process options overload positions", () => {
+    const program = makeProgram({
+      "a.ts": `import { spawn, exec, execFile } from "node:child_process";
+spawn("a", { timeout: 1 });
+spawn("b", [], { timeout: 1 });
+exec("c", { timeout: 1 });
+execFile("d", { timeout: 1 });
+spawn("e");
+`,
+    });
+    const findings = audit(program).filter((finding) => finding.check === "timeout/unbounded-spawn");
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.location.line).toBe(6);
+  });
+
   it("does not flag spawn outliers below the peer threshold", () => {
     const program = makeProgram({ "a.ts": spawnSource.replace('spawn("d", [], { timeout: 1 });', 'spawn("d");') });
     expect(checks(audit(program))).not.toContain("timeout/unbounded-spawn");
@@ -243,7 +260,8 @@ const e = Layer.effect(T, () => { Effect.forkDaemon(work); return {}; });
     const program = makeProgram({
       "a.ts": `import { Effect, Layer } from "effect";
 declare const T: unknown;
-const layer = Layer.effect(T, () => { setInterval(() => {}, 1000); return {}; });
+function openTimer() { setInterval(() => {}, 1000); }
+const layer = Layer.effect(T, Effect.gen(function*() { openTimer(); return {}; }));
 `,
     });
     const findings = audit(program).filter((finding) => finding.check === "effect/unreleased-resource-in-layer");
@@ -255,7 +273,7 @@ const layer = Layer.effect(T, () => { setInterval(() => {}, 1000); return {}; })
     const program = makeProgram({
       "a.ts": `import { Effect, Layer } from "effect";
 declare const T: unknown;
-const layer = Layer.scoped(T, () => { setInterval(() => {}, 1000); Effect.addFinalizer(() => Effect.void); return {}; });
+const layer = Layer.scoped(T, Effect.gen(function*() { setInterval(() => {}, 1000); Effect.addFinalizer(() => Effect.void); return {}; }));
 `,
     });
     expect(checks(audit(program))).not.toContain("effect/unreleased-resource-in-layer");
@@ -308,6 +326,23 @@ describe("schema/cross-workspace-drift", () => {
     const findings = audit(program, { entities: [left, right, contract] }).filter((finding) => finding.check === "schema/cross-workspace-drift");
     expect(findings).toHaveLength(1);
     expect(findings[0]).toMatchObject({ basis: "proven", severity: "risk", entity: left.id });
+  });
+
+  it("treats a shared flow payload as a cross-workspace reference", () => {
+    const program = makeProgram({ "a.ts": `export const empty = 1;` });
+    const left = schema("schema:User:packages%2Fa", "workspace:a", "string");
+    const right = schema("schema:User:packages%2Fb", "workspace:b", "number");
+    const flow = {
+      id: "flow:user-sync",
+      title: "User sync",
+      trigger: { kind: "route", label: "sync" },
+      pinned: false,
+      steps: [
+        { id: "step:in", title: "in", from: "a", to: "b", payload: { kind: "ref", name: "User", target: left.id } as TypeShape },
+        { id: "step:out", title: "out", from: "b", to: "a", payload: { kind: "ref", name: "User", target: right.id } as TypeShape },
+      ],
+    };
+    expect(checks(audit(program, { entities: [left, right], flows: [flow] }))).toContain("schema/cross-workspace-drift");
   });
 
   it("does not flag matching shapes or schemas not shared by a contract", () => {

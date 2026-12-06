@@ -1,5 +1,5 @@
 import { makeEntityId, type EdgeKind, type Flow, type FlowStep, type Id, type RefEntity, type Runtime, type SourceRef, type Workspace } from "@everdoc/ir";
-import type { ResolvedConfig, StaticValue } from "@everdoc/sdk";
+import { findFunctionValue, type ResolvedConfig, type StaticValue } from "@everdoc/sdk";
 import type { BuiltGraph, ResolvedLink } from "./graph.js";
 import { PROTOCOL_EDGE } from "./graph.js";
 import type { Program } from "./program.js";
@@ -148,7 +148,7 @@ export function traceFlows(input: FlowInput): Flow[] {
         fromAt.push(targetNode);
       }
     } else if (handler && handlerNode && program) {
-      const fn = findFunction(program, handler.handler);
+      const fn = findFunctionValue(program, handler.handler);
       if (!fn) {
         partial = true;
       } else {
@@ -185,7 +185,7 @@ export function traceFlows(input: FlowInput): Flow[] {
                 // Service method: `Service.method(...)` dispatched to its `Service.of({ method })` implementation.
                 const impl = program.serviceImplementation(callee.module, callee.name);
                 const method = impl?.kind === "object" ? impl.entries.find((entry) => entry.key === callee.path[0])?.value : undefined;
-                const fn = findFunction(program, method);
+                const fn = findFunctionValue(program, method);
                 if (fn) value = program.functionValue(fn.module, fn.fn);
                 else if (impl === undefined) partial = true;
               }
@@ -283,30 +283,6 @@ function boundaryTarget(
   return handler ? nodeOf(handler.source.path) : undefined;
 }
 
-/** Finds the implementation function inside a handler value (`fn`, `Effect.fn(...)(fn)`, wrappers). */
-function findFunction(program: Program, value: StaticValue | undefined, depth = 0): { module: string; fn: number } | undefined {
-  if (!value || depth > 4) return undefined;
-  const resolved = program.deref(value);
-  switch (resolved.kind) {
-    case "function":
-      return { module: resolved.module, fn: resolved.fn };
-    case "call": {
-      for (const arg of [...resolved.args].reverse()) {
-        const found = findFunction(program, arg, depth + 1);
-        if (found) return found;
-      }
-      return resolved.callee.kind === "call" ? findFunction(program, resolved.callee, depth + 1) : undefined;
-    }
-    case "alt":
-      for (const option of resolved.options) {
-        const found = findFunction(program, option, depth + 1);
-        if (found) return found;
-      }
-      return undefined;
-    default:
-      return undefined;
-  }
-}
 
 function compareRefs(a: SourceRef, b: SourceRef): number {
   return a.path < b.path ? -1 : a.path > b.path ? 1 : (a.line ?? 0) - (b.line ?? 0);

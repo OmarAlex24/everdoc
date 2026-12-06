@@ -1,5 +1,5 @@
 import type { Id, RefEntity } from "@everdoc/ir";
-import type { CallSite, EntityLink, StaticValue } from "@everdoc/sdk";
+import { findFunctionValue, type CallSite, type EntityLink, type StaticValue } from "@everdoc/sdk";
 import type { Program } from "./program.js";
 
 /** Protocol family of a request-handler link, with Effect transports distinguished when known. */
@@ -62,7 +62,7 @@ export function computeHandlerReachability(program: Program, links: readonly Rea
   const seeds: Array<{ target: FnTarget; origin: Origin }> = [];
   links.forEach((link) => {
     if (!link.handler || (link.role !== "handle" && link.role !== "define")) return;
-    const target = findFunction(program, link.handler);
+    const target = findFunctionValue(program, link.handler);
     if (!target) return;
     seeds.push({
       target,
@@ -143,36 +143,12 @@ function callTargets(program: Program, call: CallSite): FnTarget[] {
   if (value.kind !== "function" && callee.path.length === 1) {
     const impl = program.serviceImplementation(callee.module, callee.name);
     const method = impl?.kind === "object" ? impl.entries.find((entry) => entry.key === callee.path[0])?.value : undefined;
-    const fn = findFunction(program, method);
+    const fn = findFunctionValue(program, method);
     if (fn) value = program.functionValue(fn.module, fn.fn);
   }
   return value.kind === "function" ? [{ module: value.module, fn: value.fn }] : [];
 }
 
-/** Finds the implementation function inside a handler value (`fn`, wrappers, nested calls). */
-function findFunction(program: Program, value: StaticValue | undefined, depth = 0): FnTarget | undefined {
-  if (!value || depth > 4) return undefined;
-  const resolved = program.deref(value);
-  switch (resolved.kind) {
-    case "function":
-      return { module: resolved.module, fn: resolved.fn };
-    case "call": {
-      for (const arg of [...resolved.args].reverse()) {
-        const found = findFunction(program, arg, depth + 1);
-        if (found) return found;
-      }
-      return resolved.callee.kind === "call" ? findFunction(program, resolved.callee, depth + 1) : undefined;
-    }
-    case "alt":
-      for (const option of resolved.options) {
-        const found = findFunction(program, option, depth + 1);
-        if (found) return found;
-      }
-      return undefined;
-    default:
-      return undefined;
-  }
-}
 
 function handlerKind(program: Program, link: ReachabilityLink): HandlerKind {
   const entity = link.entity;
