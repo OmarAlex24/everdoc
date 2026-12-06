@@ -2,7 +2,7 @@ import { ModuleResolver, Program, matchSinks, registerMemberSinks, registerSinks
 import type { RefEntity } from "@everdoc/ir";
 import { compileSinkPattern, createMemoryFactStore, resolveConfig, type EntityLink, type Extractor } from "@everdoc/sdk";
 import { describe, expect, it } from "vitest";
-import { cliExtractor, envExtractor, eventsExtractor, httpExtractor, mcpExtractor, rpcExtractor, schemasExtractor } from "../src/index.js";
+import { cliExtractor, envExtractor, eventsExtractor, httpExtractor, ipcExtractor, mcpExtractor, rpcExtractor, schemasExtractor } from "../src/index.js";
 
 /** Runs sinks + link phases of extractor packs over in-memory modules. */
 async function run(files: Record<string, string>, extractors: Extractor[]) {
@@ -176,5 +176,30 @@ describe("Effect packs", () => {
     expect(entities.get("event:changes")).toMatchObject({ channel: "pubsub" });
     expect(linkCount("event:changes", "subscribe")).toBe(1);
     expect(entities.get("external-process:git")).toMatchObject({ args: ["status", "--short"] });
+  });
+
+  it("pairs Electron webContents.ipc handlers with ipcRenderer callers", async () => {
+    const { entities, linkCount } = await run(
+      {
+        "main.ts": `
+          import { BrowserWindow } from "electron";
+          export function wire(win: BrowserWindow) {
+            win.webContents.ipc.on("preview:input", (_e, payload) => payload);
+            win.webContents.ipc.handle("preview:pick", () => ({ ok: true }));
+          }
+        `,
+        "preload.ts": `
+          import { ipcRenderer } from "electron";
+          export const send = (p: unknown) => ipcRenderer.send("preview:input", p);
+          export const pick = () => ipcRenderer.invoke("preview:pick");
+        `,
+      },
+      [ipcExtractor],
+    );
+    expect(entities.get("ipc-channel:preview%3Ainput")).toMatchObject({ direction: "renderer-to-main" });
+    expect(linkCount("ipc-channel:preview%3Ainput", "handle")).toBe(1);
+    expect(linkCount("ipc-channel:preview%3Ainput", "call")).toBe(1);
+    expect(linkCount("ipc-channel:preview%3Apick", "handle")).toBe(1);
+    expect(linkCount("ipc-channel:preview%3Apick", "call")).toBe(1);
   });
 });
