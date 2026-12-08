@@ -262,10 +262,12 @@ describe("features config validation", () => {
     expect(issues.some((line) => line.startsWith("features.exclude:") && line.includes("array"))).toBe(true);
   });
 
-  it("normalizes exclude entries to lowercase singular stems", () => {
-    const resolved = resolveConfig({ repo: { url: "https://github.com/a/b" }, features: { exclude: ["Report", "reports", "Workflow-VCS"] } });
-    expect(resolved.features.exclude).toContain("report");
-    expect(resolved.features.exclude).toContain("workflow-vcs");
+  it("normalizes exclude entries to lowercase singular stems without mangling -es/-ies plurals", () => {
+    const resolved = resolveConfig({
+      repo: { url: "https://github.com/a/b" },
+      features: { exclude: ["Report", "reports", "Workflow-VCS", "branches", "addresses", "processes", "statuses", "cookies", "caches"] },
+    });
+    expect(resolved.features.exclude).toEqual(expect.arrayContaining(["report", "workflow-vcs", "branch", "address", "process", "status", "cookie", "cache"]));
     expect(resolved.features.exclude).not.toContain("Report");
     expect(resolved.features.exclude).not.toContain("reports");
   });

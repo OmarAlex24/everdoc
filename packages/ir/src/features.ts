@@ -143,7 +143,6 @@ export interface ChangelogFeatureGroup {
   featureId?: Id;
   slug: string;
   title: string;
-  status?: "new" | "updated";
   summary?: string;
   breaking: ChangelogItem[];
   features: ChangelogItem[];

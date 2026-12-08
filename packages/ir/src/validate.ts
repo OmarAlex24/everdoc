@@ -680,7 +680,6 @@ const changelogGroupV = object<ChangelogFeatureGroup>({
   featureId: opt(nonEmpty),
   slug: nonEmpty,
   title: nonEmpty,
-  status: opt(oneOf(["new", "updated"])),
   summary: opt(str),
   breaking: array(changelogItemV),
   features: array(changelogItemV),

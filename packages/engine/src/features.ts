@@ -162,6 +162,19 @@ function prefixStem(name: string): string | undefined {
   return domain.join("-");
 }
 
+/** Domain prefix of an IPC channel: `git:status` / `ipc:git:status` / `git/status` → `git`. */
+function ipcStem(channel: string): string | undefined {
+  const parts = channel.split(/[:/]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    for (const part of parts) {
+      const clean = featureSlug(part);
+      if (!clean || NOISE.has(clean) || VERBS.has(clean) || clean === "ipc") continue;
+      return clean;
+    }
+  }
+  return prefixStem(channel);
+}
+
 /** Tokens of a tool/channel name with trailing action verbs stripped (`pull_request_list` → `[pull, request]`). */
 function coreTokens(name: string): string[] {
   const tokens = nameTokens(name).map((token) => token.toLowerCase());
@@ -268,8 +281,10 @@ function buildGraphIndex(input: FeatureBuildInput, entitiesById: Map<Id, RefEnti
       ? entity.namespace ?? prefixStem(entity.method)
       : entity.kind === "http-route"
         ? httpStem(entity.path)
-        : entity.kind === "ipc-channel" || entity.kind === "mcp-tool"
-          ? prefixStem(entity.kind === "ipc-channel" ? entity.channel : entity.name)
+        : entity.kind === "ipc-channel"
+          ? ipcStem(entity.channel)
+          : entity.kind === "mcp-tool"
+            ? prefixStem(entity.name)
           : entity.kind === "route"
             ? routeStem(entity.path)
             : isTable(entity)
@@ -394,7 +409,7 @@ function collectSeeds(
   for (const entity of input.entities) {
     if (entity.kind === "rpc") addSeed("rpc-namespace", entity.namespace ?? prefixStem(entity.method), entity.source, entity, [], 5);
     else if (entity.kind === "http-route") addSeed("http-prefix", httpStem(entity.path), entity.source, entity, [], 4);
-    else if (entity.kind === "ipc-channel") addSeed("ipc-prefix", prefixStem(entity.channel), entity.source, entity, [], 4);
+    else if (entity.kind === "ipc-channel") addSeed("ipc-prefix", ipcStem(entity.channel), entity.source, entity, [], 4);
     else if (entity.kind === "route") addSeed("route-prefix", routeStem(entity.path), entity.source, entity, [], 3);
     else if (entity.kind === "mcp-tool") {
       mcpTools.push(entity);
@@ -621,8 +636,8 @@ function clusterSeeds(
   const strongRoots = [...initialComponents.entries()].filter(([root]) => componentStrong.get(root) ?? false).sort(([a], [b]) => cmp(a, b));
   for (let i = 0; i < strongRoots.length; i++) {
     for (let j = i + 1; j < strongRoots.length; j++) {
-      const [leftRoot, left] = strongRoots[i]!;
-      const [rightRoot, right] = strongRoots[j]!;
+      const [, left] = strongRoots[i]!;
+      const [, right] = strongRoots[j]!;
       const leftStem = seeds[left[0]!]!.stem;
       const rightStem = seeds[right[0]!]!.stem;
       const short = leftStem.length <= rightStem.length ? leftStem : rightStem;
@@ -656,7 +671,6 @@ interface ClusterAssembly {
   tableIds: Id[];
   protocolCount: number;
   entityCount: number;
-  kindCount: number;
   score: number;
   expandedPaths: Set<string>;
   clusterPaths: Set<string>;
@@ -701,7 +715,6 @@ function assembleCluster(component: number[], seeds: Seed[], alias: Record<strin
     tableIds: [],
     protocolCount: 0,
     entityCount: 0,
-    kindCount: 0,
     score: 0,
     expandedPaths: new Set(clusterPaths),
     clusterPaths,
@@ -738,7 +751,7 @@ function expandClusterEntities(
   entitiesById: Map<Id, RefEntity>,
   seededEntityIds: ReadonlySet<Id>,
   expansion: ExpansionIndex,
-): { entityIdsOf: Array<Set<Id>>; entityClusters: Map<Id, Set<number>> } {
+): Array<Set<Id>> {
   const clusterPathsOf = assemblies.map((assembly) => assembly.clusterPaths);
   const entityClusters = new Map<Id, Set<number>>();
   const attach = (entity: RefEntity, cluster: number) => {
@@ -748,7 +761,7 @@ function expandClusterEntities(
     set.add(cluster);
   };
   const entityIdsOf = assemblies.map((assembly) => new Set<Id>(assembly.entityIds));
-  assemblies.forEach((assembly, cluster) => {
+  assemblies.forEach((_, cluster) => {
     for (const id of entityIdsOf[cluster]!) {
       let set = entityClusters.get(id);
       if (!set) entityClusters.set(id, (set = new Set()));
@@ -778,33 +791,36 @@ function expandClusterEntities(
     }
   }
   // Type-shape references: schemas referenced by an attached entity join the same feature.
-  // Iterating to a bounded fixed point makes expansion order-independent: `ChargeInput →
-  // mid → leaf` attaches the whole chain identically regardless of entity enumeration order.
+  // Each round stages additions from the previous round's frozen membership (level-synchronous
+  // BFS), so expansion is strictly independent of entity name/enumeration order at every depth.
   const TYPE_EXPANSION_DEPTH = 3;
   for (let round = 0; round < TYPE_EXPANSION_DEPTH; round++) {
-    let changed = false;
+    const additions: Array<[RefEntity, number]> = [];
     for (const entity of input.entities) {
       const referrers = index.referencedBy.get(entity.id);
       if (!referrers) continue;
+      const targetClusters = new Set<number>();
       for (const referrer of referrers) {
-        for (const cluster of [...(entityClusters.get(referrer) ?? [])].sort((a, b) => a - b)) {
-          if (entityIdsOf[cluster]!.has(entity.id)) continue;
-          if (isTable(entity) || isEnvOrConfig(entity)) {
-            if (concentratedAccess(entity, index.linksByEntity.get(entity.id) ?? [], clusterPathsOf[cluster]!, assemblies[cluster]!.domainDirectories)) {
-              attach(entity, cluster);
-              changed = true;
-            }
-          } else {
-            attach(entity, cluster);
-            changed = true;
+        for (const cluster of entityClusters.get(referrer) ?? []) targetClusters.add(cluster);
+      }
+      for (const cluster of [...targetClusters].sort((a, b) => a - b)) {
+        if (entityIdsOf[cluster]!.has(entity.id)) continue;
+        if (isTable(entity) || isEnvOrConfig(entity)) {
+          if (concentratedAccess(entity, index.linksByEntity.get(entity.id) ?? [], clusterPathsOf[cluster]!, assemblies[cluster]!.domainDirectories)) {
+            additions.push([entity, cluster]);
           }
+        } else {
+          additions.push([entity, cluster]);
         }
       }
     }
-    if (!changed) break;
+    if (additions.length === 0) break;
+    for (const [entity, cluster] of additions) attach(entity, cluster);
   }
-  // Ubiquitous utility schemas (shared primitive wrappers referenced across many features)
-  // are infrastructure, not vertical surface: exclude them from every feature.
+  // Ubiquitous utility schemas (shared primitive wrappers referenced across >= 5 features)
+  // are infrastructure, not vertical surface: exclude them with a fixed floor independent of
+  // unrelated cluster counts.
+  const UBIQUITOUS_MIN_CLUSTERS = 5;
   const schemaClusterCount = new Map<Id, number>();
   for (const [id, clusters] of entityClusters) {
     const entity = entitiesById.get(id);
@@ -812,12 +828,11 @@ function expandClusterEntities(
     schemaClusterCount.set(id, clusters.size);
   }
   for (const [id, count] of schemaClusterCount) {
-    const ubiquitous = count >= 5 || (assemblies.length >= 5 && count / assemblies.length > 0.2);
-    if (!ubiquitous) continue;
+    if (count < UBIQUITOUS_MIN_CLUSTERS) continue;
     for (const cluster of entityClusters.get(id) ?? []) entityIdsOf[cluster]!.delete(id);
     entityClusters.delete(id);
   }
-  return { entityIdsOf, entityClusters };
+  return entityIdsOf;
 }
 
 /** Builds deterministic vertical feature clusters from graph-anchored high-signal seeds. */
@@ -856,7 +871,7 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
     if (!set) map.set(path, (set = new Set()));
     set.add(cluster);
   };
-  assemblies.forEach((assembly, cluster) => {
+  assemblies.forEach((_, cluster) => {
     for (const path of clusterPathsOf[cluster]!) {
       addIndex(exactPathClusters, path, cluster);
       for (const neighbor of index.adjacency.get(path) ?? []) addIndex(neighborPathClusters, neighbor, cluster);
@@ -864,7 +879,7 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
   });
 
   // --- Pass 2: per-entity expansion driven by the inverted indexes.
-  const { entityIdsOf, entityClusters } = expandClusterEntities(input, index, assemblies, seeds, entitiesById, seededEntityIds, { exactPathClusters, neighborPathClusters });
+  const entityIdsOf = expandClusterEntities(input, index, assemblies, seeds, entitiesById, seededEntityIds, { exactPathClusters, neighborPathClusters });
   // --- Pass 3: per-cluster rollup of flows, machines, workspaces, score.
   const results: ClusterAssembly[] = [];
   assemblies.forEach((assembly, cluster) => {
@@ -921,7 +936,6 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
       return entity && isTable(entity);
     }));
     assembly.entityCount = entityIds.size;
-    assembly.kindCount = kinds.size;
     assembly.passes = (assembly.entityCount >= 2 && kinds.size >= 2) || (assembly.protocolCount >= 1 && (assembly.tableIds.length + assembly.machineIds.size + assembly.flowIds.size > 0 || [...entityIds].some((id) => (index.linksByEntity.get(id) ?? []).some((link) => link.role === "handle" || link.role === "read" || link.role === "write")))) || (assembly.workspaces.size >= 2 && assembly.entityCount >= 2);
     if (!assembly.passes) return;
     assembly.docs = sorted(input.docs.filter((page) => page.mentions.some((mention) => entityIds.has(mention.entity))).map((page) => page.id));

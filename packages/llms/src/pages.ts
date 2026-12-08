@@ -465,7 +465,7 @@ function changesPage(ctx: Ctx): string {
       for (const group of bucket.groups) {
         const featureSlug = group.featureId ? ctx.plan.features.get(group.featureId) : undefined;
         const title = featureSlug ? `[${group.title}](features/${featureSlug}.md)` : group.title;
-        lines.push(`#### ${title}${group.status ? ` — ${group.status}` : ""}`, "");
+        lines.push(`#### ${title}`, "");
         const sections: Array<[string, readonly import("@everdoc/ir").ChangelogItem[]]> = [["Breaking", group.breaking], ["Features", group.features], ["Fixes", group.fixes], ["Other", group.other]];
         for (const [label, items] of sections) if (items.length > 0) lines.push(`**${label}**`, "", ...itemLines(items), "");
       }
@@ -483,8 +483,7 @@ function changesPage(ctx: Ctx): string {
       const list = history.commits.filter((commit) => match(commit.type));
       if (list.length === 0) continue;
       lines.push(`### ${title} (${list.length})`, "");
-      for (const commit of list.slice(0, 20)) lines.push(`- ${commit.subject}${commit.breaking ? " **(breaking)**" : ""} (${commitLink(commit.sha)})`);
-      if (list.length > 20) lines.push(`- … and ${list.length - 20} more`);
+      for (const commit of list) lines.push(`- ${commit.subject}${commit.breaking ? " **(breaking)**" : ""} (${commitLink(commit.sha)})`);
       lines.push("");
     }
   }

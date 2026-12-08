@@ -378,6 +378,80 @@ describe("buildFeatures regression coverage", () => {
     for (const feature of result.features) expect(feature.entities).not.toContain(shared.id);
   });
 
+  it("expands deep schema chains identically regardless of ascending vs descending names (5a)", () => {
+    const run = (names: readonly [string, string, string, string, string, string]) => {
+      const schemas: RefEntity[] = [];
+      for (let index = names.length - 1; index >= 0; index--) {
+        const next = schemas[0];
+        const currentShape = next ? { kind: "ref" as const, name: next.name, target: next.id } : shape;
+        schemas.unshift({
+          id: makeEntityId("schema", names[index]!),
+          kind: "schema",
+          name: names[index]!,
+          source: src(`packages/contracts/src/chain-${index}.ts`, 1),
+          shape: currentShape,
+          shapeHash: computeShapeHash(currentShape),
+        });
+      }
+      const rpcEntity = { ...rpc("orders.place", "packages/contracts/src/orders.ts"), input: { kind: "ref" as const, name: names[0], target: schemas[0]!.id } };
+      const links = [link(rpcEntity.id, "define", "packages/contracts/src/orders.ts"), link(rpcEntity.id, "handle", "apps/server/src/orders/handlers.ts")];
+      const result = harness([rpcEntity, ...schemas], links, [], []);
+      const feature = result.features.find((candidate) => candidate.entities.includes(rpcEntity.id));
+      return schemas.map((schema) => feature?.entities.includes(schema.id) ?? false);
+    };
+    const asc = run(["AOrder", "BLineItem", "CProduct", "DPrice", "ECurrency", "FLocale"]);
+    const desc = run(["ZOrder", "YLineItem", "XProduct", "WPrice", "VCurrency", "ULocale"]);
+    expect(asc).toEqual(desc);
+    expect(asc).toEqual([true, true, true, true, false, false]);
+  });
+
+  it("keeps 2-feature shared schemas stable regardless of unrelated cluster count (5b)", () => {
+    const withUnrelated = (extraDomains: number) => {
+      const money: RefEntity = { id: makeEntityId("schema", "Money"), kind: "schema", name: "Money", source: src("packages/contracts/src/money.ts", 1), shape, shapeHash: computeShapeHash(shape) };
+      const billingRpc = { ...rpc("billing.charge", "packages/contracts/src/billing.ts"), input: { kind: "ref" as const, name: "Money", target: money.id } };
+      const invoiceRpc = { ...rpc("invoice.issue", "packages/contracts/src/invoice.ts"), input: { kind: "ref" as const, name: "Money", target: money.id } };
+      const entities: RefEntity[] = [money, billingRpc, invoiceRpc];
+      const links: ResolvedLink[] = [
+        link(billingRpc.id, "define", "packages/contracts/src/billing.ts"),
+        link(billingRpc.id, "handle", "apps/server/src/billing/handlers.ts"),
+        link(invoiceRpc.id, "define", "packages/contracts/src/invoice.ts"),
+        link(invoiceRpc.id, "handle", "apps/server/src/invoice/handlers.ts"),
+      ];
+      for (let index = 0; index < extraDomains; index++) {
+        const extra = rpc(`extra${index}.run`, `packages/contracts/src/extra${index}.ts`);
+        entities.push(extra);
+        links.push(link(extra.id, "define", `packages/contracts/src/extra${index}.ts`), link(extra.id, "handle", `apps/server/src/extra${index}/handlers.ts`));
+      }
+      const result = harness(entities, links, [], []);
+      return {
+        billing: result.features.find((feature) => feature.slug === "billing")?.entities.includes(money.id) ?? false,
+        invoice: result.features.find((feature) => feature.slug === "invoice")?.entities.includes(money.id) ?? false,
+      };
+    };
+    expect(withUnrelated(2)).toEqual({ billing: true, invoice: true });
+    expect(withUnrelated(4)).toEqual({ billing: true, invoice: true });
+    expect(withUnrelated(8)).toEqual({ billing: true, invoice: true });
+  });
+
+  it("groups colon-delimited IPC channels under one namespace feature without a 6->7 hub cliff", () => {
+    const channels = ["git:status", "git:diff", "git:log", "git:blame", "git:config", "git:stash", "git:history"];
+    const entities: RefEntity[] = channels.map((channel, index) => ({
+      id: makeEntityId("ipc-channel", channel),
+      kind: "ipc-channel",
+      name: channel,
+      channel,
+      direction: "renderer-to-main",
+      source: src("apps/desktop/src/ipc/git.ts", index + 1),
+    }));
+    const links: ResolvedLink[] = entities.flatMap((entity) => [
+      link(entity.id, "define", "apps/desktop/src/ipc/git.ts"),
+      link(entity.id, "handle", "apps/desktop/src/git/handlers.ts"),
+    ]);
+    const result = harness(entities, links, [], []);
+    expect(result.features.map((feature) => feature.slug)).toEqual(["git"]);
+    expect(result.features[0]?.entities).toHaveLength(7);
+  });
+
   it("clusters 200 domains across 5k files in under two seconds", () => {
     const entities: RefEntity[] = [];
     const links: ResolvedLink[] = [];
