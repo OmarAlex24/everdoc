@@ -1,3 +1,4 @@
+import { normalizeFeatureStem } from "./stems.js";
 import { remoteWebUrl } from "@everdoc/ir";
 import { checkExtractor, type Extractor } from "./extractor.js";
 
@@ -587,8 +588,10 @@ export function resolveConfig(config: EverdocConfig): ResolvedConfig {
   if (!Number.isInteger(maxKeyFlows) || maxKeyFlows < 0) issue("flows.maxKeyFlows", "must be a non-negative integer");
 
   // features
-  const featureExclude = [...(config.features?.exclude ?? [])];
-  for (const [index, value] of featureExclude.entries()) if (typeof value !== "string" || value.trim() === "") issue(`features.exclude[${index}]`, "must be a non-empty feature stem or slug");
+  const rawExclude: unknown = config.features?.exclude;
+  if (rawExclude !== undefined && !Array.isArray(rawExclude)) issue("features.exclude", "must be an array of feature stems or slugs");
+  const featureExclude = [...new Set((Array.isArray(rawExclude) ? rawExclude : []).map((value) => (typeof value === "string" ? normalizeFeatureStem(value) : value)))].filter((value): value is string => typeof value === "string" && value !== "");
+  for (const [index, value] of (Array.isArray(rawExclude) ? rawExclude : []).entries()) if (typeof value !== "string" || value.trim() === "") issue(`features.exclude[${index}]`, "must be a non-empty feature stem or slug");
   const featureAlias: Record<string, string> = {};
   for (const [from, to] of Object.entries(config.features?.alias ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) {
     if (from.trim() === "") issue("features.alias", "alias keys must be non-empty feature stems");

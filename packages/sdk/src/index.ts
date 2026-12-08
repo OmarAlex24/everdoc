@@ -9,3 +9,4 @@ export * from "./program.js";
 export * from "./http.js";
 export * from "./match.js";
 export * from "./testing.js";
+export { normalizeFeatureStem, singularizeDomainStem } from "./stems.js";

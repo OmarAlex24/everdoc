@@ -333,6 +333,25 @@ describe("vertical feature markdown", () => {
     expect(pages["changes.md"]).toContain("… and 5 more");
   });
 
+  it("keeps the full commits-by-type changes.md for zero-feature repositories", () => {
+    const snapshot = buildSnapshot();
+    snapshot.features = [];
+    snapshot.history!.changelog = [{
+      id: "window:2026-W44",
+      kind: "window",
+      label: "2026-W44",
+      date: "2026-11-01",
+      groups: [],
+      platform: [{ sha: "0123456", subject: "feat(server): add threads", date: "2026-11-01T12:00:00Z", type: "feat" }],
+      counts: { commits: 1, breaking: 0, features: 1, fixes: 0 },
+    }];
+    const pages = renderMarkdownPages(snapshot);
+    expect(pages["changes.md"]).not.toContain("## Feature changelog");
+    expect(pages["changes.md"]).not.toContain("Platform / cross-cutting");
+    expect(pages["changes.md"]).toContain("## Commits since the previous release");
+    expect(pages["changes.md"]).toContain("feat(server): add threads");
+  });
+
   it("keeps the releases table in changes.md even when changelog buckets exist", () => {
     const snapshot = featuredSnapshot();
     snapshot.history!.releases = [{ tag: "v1.0.0", channel: "stable", date: "2026-11-01T12:00:00Z", commit: "0".repeat(40) }];

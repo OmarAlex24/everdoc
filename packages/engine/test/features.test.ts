@@ -2,7 +2,7 @@ import { computeShapeHash, makeEntityId, type CommitInfo, type Feature, type Flo
 import { resolveConfig } from "@everdoc/sdk";
 import { describe, expect, it } from "vitest";
 import { buildFeatureChangelog, isoWeek, isSemverTag } from "../src/changelog.js";
-import { buildFeatures } from "../src/features.js";
+import { buildFeatures, singularizeDomainStem } from "../src/features.js";
 import type { BuiltGraph, ResolvedLink } from "../src/graph.js";
 
 const ws = {
@@ -297,6 +297,106 @@ describe("buildFeatures", () => {
 function bareFeature(id: string): Feature {
   return { id: makeEntityId("feature", id), slug: id, title: id, seeds: [], workspaces: [], modules: [], entities: [], flows: [] };
 }
+
+describe("singularizeDomainStem", () => {
+  it("never mangles invariant nouns or endings", () => {
+    for (const word of ["status", "canvas", "redis", "series", "species", "kubernetes", "news", "alias", "basis", "lens", "postgres"]) {
+      expect(singularizeDomainStem(word), word).toBe(word);
+    }
+  });
+  it("singularizes ordinary plurals", () => {
+    expect(singularizeDomainStem("reports")).toBe("report");
+    expect(singularizeDomainStem("features")).toBe("feature");
+    expect(singularizeDomainStem("companies")).toBe("company");
+    expect(singularizeDomainStem("metrics")).toBe("metric");
+  });
+});
+
+describe("buildFeatures regression coverage", () => {
+  const mcp = (name: string, file: string): RefEntity => ({ id: makeEntityId("mcp-tool", name), kind: "mcp-tool", name, source: src(file, 2), input: shape, output: shape });
+
+  it("never seeds verb-only stems and unifies compound pull_request domains", () => {
+    const tools = [mcp("subscribe_updates", "packages/contracts/src/mcp/sub.ts"), mcp("unsubscribe_updates", "packages/contracts/src/mcp/sub.ts"), mcp("pull_request_list", "apps/server/src/mcp/pulls.ts"), mcp("pull_request_get", "apps/server/src/mcp/pulls.ts"), mcp("pull_request_create", "apps/server/src/mcp/pulls.ts")];
+    const links = tools.flatMap((tool) => [link(tool.id, "define", tool.source.path), link(tool.id, "handle", tool.source.path)]);
+    const result = harness(tools, links, [], []);
+    const slugs = result.features.map((feature) => feature.slug);
+    expect(slugs).not.toContain("subscribe");
+    expect(slugs).not.toContain("unsubscribe");
+    expect(slugs).not.toContain("pull");
+    expect(slugs).toContain("pull-request");
+    const pr = result.features.find((feature) => feature.slug === "pull-request");
+    expect(pr?.entities).toEqual(expect.arrayContaining(tools.filter((tool) => tool.name.startsWith("pull_request")).map((tool) => tool.id)));
+  });
+
+  it("never seeds features from fixture or test directories", () => {
+    const rpcEntity = rpc("issues.list", "apps/server/src/fixtures/issue-18188/api.ts", ws.server);
+    const httpEntity = http("GET", "/api/issues", "apps/server/src/fixtures/issue-18188/http.ts", ws.server);
+    const links = [link(rpcEntity.id, "define", "apps/server/src/fixtures/issue-18188/api.ts"), link(rpcEntity.id, "handle", "apps/server/src/fixtures/issue-18188/handlers.ts"), link(httpEntity.id, "handle", "apps/server/src/fixtures/issue-18188/http.ts")];
+    const result = harness([rpcEntity, httpEntity], links, [], []);
+    expect(result.features.some((feature) => feature.slug.includes("18188"))).toBe(false);
+  });
+
+  it("attaches entities defined nine-deep in a single-domain toolkit file", () => {
+    const rpcs = Array.from({ length: 9 }, (_, index) => rpc(`toolkit.op${index}`, "packages/contracts/src/toolkit.ts"));
+    const links = rpcs.flatMap((entity) => [link(entity.id, "define", "packages/contracts/src/toolkit.ts"), link(entity.id, "handle", "apps/server/src/toolkit/handlers.ts")]);
+    const result = harness(rpcs, links, [], []);
+    const feature = result.features.find((candidate) => candidate.entities.includes(rpcs[0]!.id));
+    expect(feature).toBeDefined();
+    expect(feature?.entities).toEqual(expect.arrayContaining(rpcs.map((entity) => entity.id)));
+  });
+
+  it("expands schema reference chains order-independently", () => {
+    const build = (mid: string, leaf: string) => {
+      const leafSchema: RefEntity = { id: makeEntityId("schema", leaf), kind: "schema", name: leaf, source: src("packages/contracts/src/schemas.ts", 2), shape, shapeHash: computeShapeHash(shape) };
+      const midSchema: RefEntity = { id: makeEntityId("schema", mid), kind: "schema", name: mid, source: src("packages/contracts/src/schemas.ts", 3), shape: { kind: "ref" as const, name: leaf, target: leafSchema.id }, shapeHash: computeShapeHash(shape) };
+      const input: RefEntity = { id: makeEntityId("schema", "ChargeInput"), kind: "schema", name: "ChargeInput", source: src("packages/contracts/src/billing.ts", 2), shape: { kind: "ref" as const, name: mid, target: midSchema.id }, shapeHash: computeShapeHash(shape) };
+      const rpcEntity = { ...rpc("billing.charge", "packages/contracts/src/billing.ts"), input: { kind: "ref" as const, name: "ChargeInput", target: input.id } };
+      const links = [link(rpcEntity.id, "define", "packages/contracts/src/billing.ts"), link(rpcEntity.id, "handle", "apps/server/src/billing/handlers.ts")];
+      const result = harness([rpcEntity, input, midSchema, leafSchema], links, [], []);
+      const feature = result.features.find((candidate) => candidate.entities.includes(rpcEntity.id));
+      return { inputIn: feature?.entities.includes(input.id) ?? false, midIn: feature?.entities.includes(midSchema.id) ?? false, leafIn: feature?.entities.includes(leafSchema.id) ?? false };
+    };
+    const forward = build("Amount", "Zone");
+    const swapped = build("Zone", "Amount");
+    expect(forward).toEqual(swapped);
+    expect(forward.inputIn).toBe(true);
+    expect(forward.midIn).toBe(true);
+    expect(forward.leafIn).toBe(true);
+  });
+
+  it("excludes ubiquitous utility schemas referenced across many features", () => {
+    const shared: RefEntity = { id: makeEntityId("schema", "TrimmedNonEmptyString"), kind: "schema", name: "TrimmedNonEmptyString", source: src("packages/contracts/src/util.ts", 2), shape, shapeHash: computeShapeHash(shape) };
+    const entities: RefEntity[] = [shared];
+    const links: ResolvedLink[] = [];
+    for (let index = 0; index < 6; index++) {
+      const rpcEntity = { ...rpc(`domain${index}.act`, `packages/contracts/src/domain${index}.ts`), input: { kind: "ref" as const, name: "TrimmedNonEmptyString", target: shared.id } };
+      entities.push(rpcEntity);
+      links.push(link(rpcEntity.id, "define", `packages/contracts/src/domain${index}.ts`), link(rpcEntity.id, "handle", `apps/server/src/domain${index}/handlers.ts`));
+    }
+    const result = harness(entities, links, [], []);
+    expect(result.features.length).toBeGreaterThanOrEqual(5);
+    for (const feature of result.features) expect(feature.entities).not.toContain(shared.id);
+  });
+
+  it("clusters 200 domains across 5k files in under two seconds", () => {
+    const entities: RefEntity[] = [];
+    const links: ResolvedLink[] = [];
+    const files: string[] = [];
+    for (let index = 0; index < 5000; index++) files.push(`packages/w${index % 20}/src/f${index}.ts`);
+    for (let domain = 0; domain < 200; domain++) {
+      for (const op of ["create", "list"]) {
+        const entity = rpc(`domain${domain}.${op}`, `packages/w${domain % 20}/src/contracts/d${domain}.ts`);
+        entities.push(entity);
+        links.push(link(entity.id, "define", `packages/w${domain % 20}/src/contracts/d${domain}.ts`), link(entity.id, "handle", `packages/w${domain % 20}/src/domain${domain}/handlers.ts`));
+      }
+    }
+    const started = performance.now();
+    const result = harness(entities, links, [], [], [], files);
+    const elapsed = performance.now() - started;
+    expect(result.features.length).toBeGreaterThan(100);
+    expect(elapsed, `clustering took ${elapsed.toFixed(0)}ms`).toBeLessThan(2000);
+  });
+});
 
 describe("buildFeatureChangelog", () => {
   it("down-weights shared infrastructure paths and populates commit/feature attribution", () => {

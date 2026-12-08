@@ -449,7 +449,10 @@ function changesPage(ctx: Ctx): string {
   const commitLink = (sha: string) => (repo ? `[\`${sha.slice(0, 7)}\`](${repo}/commit/${sha})` : code(sha.slice(0, 7)));
   if (history.releases.length > 0) lines.push("## Releases", "", table(["Tag", "Channel", "Date", "Commit"], history.releases.map((release) => [release.url ? `[${release.tag}](${release.url})` : release.tag, release.channel, release.date.slice(0, 10), code(shortSha(release.commit))])));
   const changelog = history.changelog ?? [];
-  if (changelog.length > 0) {
+  // Zero-feature repositories (or windows where nothing attributed) must not regress to a
+  // platform-only truncated list: they keep the full commits-by-type view below instead.
+  const hasFeatureGroups = changelog.some((bucket) => bucket.groups.length > 0);
+  if (changelog.length > 0 && hasFeatureGroups) {
     lines.push("## Feature changelog", "");
     const itemLines = (items: readonly import("@everdoc/ir").ChangelogItem[]) => {
       const rendered = items.slice(0, 20).map((commit) => `- ${commit.subject}${commit.breaking ? " **(breaking)**" : ""} (${commitLink(commit.sha)})`);

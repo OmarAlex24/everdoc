@@ -59,7 +59,16 @@ const MAX_REASONS = 8;
 export function diffSnapshots(base: Snapshot, head: Snapshot, options: DiffOptions = {}): SnapshotDiff {
   const shapes = comparer(base, head);
   const pending = matchEntities(base, head, shapes);
-  const commits = options.commits ?? head.history?.commits ?? [];
+  // History-path commits are evidence only when strictly newer than the base snapshot:
+  // anything at or before base.meta.committedAt can never evidence a base..head change, so
+  // it is excluded before the evidence index is even built.
+  const baseInstant = Date.parse(base.meta.committedAt ?? "");
+  const inRange = (commit: EvidenceCommit): boolean => {
+    if (!Number.isFinite(baseInstant)) return true;
+    const time = Date.parse(commit.date);
+    return !Number.isFinite(time) || time > baseInstant;
+  };
+  const commits: readonly EvidenceCommit[] = (options.commits ?? head.history?.commits ?? []).filter((commit) => (commit as EvidenceCommit).files !== undefined || inRange(commit));
   const source: SnapshotDiff["commits"]["source"] = options.commits ? (options.commits.some((commit) => commit.files !== undefined) ? "git" : "history") : commits.length > 0 ? "history" : "none";
   const index = new EvidenceIndex(commits);
   const bySha = new Map(commits.map((commit) => [commit.sha, commit]));

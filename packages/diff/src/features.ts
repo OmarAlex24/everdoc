@@ -17,26 +17,38 @@ function overlap(a: readonly string[], b: readonly string[]): { score: number; c
 }
 
 /**
- * Commits evidencing a feature change. Git-range commits carry touched `files` (never
- * `features`), so they are matched against the feature's entity files through the evidence
- * index. History commits match by their `features` attribution but only when they postdate
- * the base snapshot — anything older cannot evidence a change inside the `base..head` range.
+ * Commits evidencing a feature change. All commits reaching this function are already
+ * restricted to the `base..head` range (see `diffSnapshots`), so nothing here can cite a
+ * pre-base commit. Git-range commits carry touched `files`/`entities` (never `features`):
+ * they are matched directly by overlap count, because the generic evidence index drops any
+ * file family touched by more than a handful of in-range commits — exactly the shape of an
+ * active feature. History commits match by their feature attribution, falling back to the
+ * range-restricted index for entity/file overlap.
  */
-function evidenceFor(feature: Feature | undefined, other: Feature | undefined, ids: Id[], files: string[], commits: readonly EvidenceCommit[], index: EvidenceIndex, max: number, baseCommittedAt: string | undefined): CommitEvidence[] {
+function evidenceFor(feature: Feature | undefined, other: Feature | undefined, ids: Id[], files: string[], commits: readonly EvidenceCommit[], index: EvidenceIndex, max: number): CommitEvidence[] {
   const featureIds = new Set([feature?.id, other?.id].filter((id): id is Id => id !== undefined));
-  const baseInstant = baseCommittedAt !== undefined ? Date.parse(baseCommittedAt) : Number.NaN;
-  const inRange = (commit: EvidenceCommit): boolean => {
-    if (commit.files !== undefined) return true;
-    if (!Number.isFinite(baseInstant)) return true;
-    const time = Date.parse(commit.date);
-    return !Number.isFinite(time) || time > baseInstant;
-  };
-  const direct = commits
-    .filter((commit) => inRange(commit) && commit.features?.some((id) => featureIds.has(id)))
+  const idSet = new Set(ids);
+  const fileSet = new Set(files);
+  const toEvidence = (commit: EvidenceCommit, match: "history" | "file"): CommitEvidence => ({ sha: commit.sha, subject: commit.subject, match, ...(commit.pr !== undefined ? { pr: commit.pr } : {}) });
+  const attributed = commits
+    .filter((commit) => commit.features?.some((id) => featureIds.has(id)))
     .sort(newestFirst)
     .slice(0, max)
-    .map((commit) => ({ sha: commit.sha, subject: commit.subject, match: "history" as const, ...(commit.pr !== undefined ? { pr: commit.pr } : {}) }));
-  if (direct.length > 0) return direct;
+    .map((commit) => toEvidence(commit, "history"));
+  if (attributed.length > 0) return attributed;
+  const overlapping = commits
+    .map((commit) => {
+      if (commit.files === undefined && commit.entities === undefined) return undefined;
+      const fileHits = (commit.files ?? []).filter((file) => fileSet.has(file)).length;
+      const entityHits = (commit.entities ?? []).filter((id) => idSet.has(id)).length;
+      const hits = fileHits + entityHits;
+      return hits > 0 ? { commit, hits } : undefined;
+    })
+    .filter((entry): entry is { commit: EvidenceCommit; hits: number } => entry !== undefined)
+    .sort((a, b) => b.hits - a.hits || newestFirst(a.commit, b.commit))
+    .slice(0, max)
+    .map((entry) => toEvidence(entry.commit, "file"));
+  if (overlapping.length > 0) return overlapping;
   return index.find({ ids, paths: [], files }, max);
 }
 
@@ -65,7 +77,6 @@ export function diffFeatures(base: Snapshot, head: Snapshot, index: EvidenceInde
   const unmatchedHead = new Map(headFeatures.map((feature) => [feature.id, feature]));
   const pairs: Array<{ base?: Feature; head?: Feature }> = [];
 
-  const bySlugBase = new Map(baseFeatures.map((feature) => [feature.slug, feature]));
   const bySlugHead = new Map(headFeatures.map((feature) => [feature.slug, feature]));
   for (const feature of baseFeatures) {
     const exact = unmatchedHead.get(feature.id) ?? bySlugHead.get(feature.slug);
@@ -135,7 +146,7 @@ export function diffFeatures(base: Snapshot, head: Snapshot, index: EvidenceInde
       addedTables,
       addedStateMachines,
       headline: headline(status, addedEntities, removedEntities, addedFlows, addedTables, addedStateMachines),
-      evidence: evidenceFor(pair.head, pair.base, ids, files, commits, index, maxEvidence, base.meta.committedAt),
+      evidence: evidenceFor(pair.head, pair.base, ids, files, commits, index, maxEvidence),
     });
   }
   const rank: Record<FeatureDiffStatus, number> = { added: 0, expanded: 1, modified: 2, removed: 3 };

@@ -952,14 +952,26 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
     commit.entities?.forEach((id, j) => ref(entities, "entity", id, `$.history.commits[${i}].entities[${j}]`));
     commit.features?.forEach((id, j) => ref(features, "feature", id, `$.history.commits[${i}].features[${j}]`));
   });
+  const featureBySlug = new Map((snapshot.features ?? []).map((feature) => [feature.id, feature]));
+  const checkItemSha = (sha: string, path: string) => {
+    if (commitShas.size > 0 && !commitShas.has(sha)) ctx.fail(path, "dangling-reference", `changelog item commit "${sha.slice(0, 12)}" is not in history.commits`);
+  };
   snapshot.history?.changelog?.forEach((bucket, i) => {
     bucket.groups.forEach((group, j) => {
       ref(features, "feature", group.featureId, `$.history.changelog[${i}].groups[${j}].featureId`);
+      const owner = group.featureId ? featureBySlug.get(group.featureId) : undefined;
+      if (owner && group.slug !== owner.slug) ctx.fail(`$.history.changelog[${i}].groups[${j}].slug`, "invalid-value", `group slug "${group.slug}" does not match feature slug "${owner.slug}"`);
       for (const [section, items] of [["breaking", group.breaking], ["features", group.features], ["fixes", group.fixes], ["other", group.other]] as const) {
-        items.forEach((item, k) => item.entities?.forEach((id, l) => ref(entities, "entity", id, `$.history.changelog[${i}].groups[${j}].${section}[${k}].entities[${l}]`)));
+        items.forEach((item, k) => {
+          checkItemSha(item.sha, `$.history.changelog[${i}].groups[${j}].${section}[${k}].sha`);
+          item.entities?.forEach((id, l) => ref(entities, "entity", id, `$.history.changelog[${i}].groups[${j}].${section}[${k}].entities[${l}]`));
+        });
       }
     });
-    bucket.platform?.forEach((item, j) => item.entities?.forEach((id, k) => ref(entities, "entity", id, `$.history.changelog[${i}].platform[${j}].entities[${k}]`)));
+    bucket.platform?.forEach((item, j) => {
+      checkItemSha(item.sha, `$.history.changelog[${i}].platform[${j}].sha`);
+      item.entities?.forEach((id, k) => ref(entities, "entity", id, `$.history.changelog[${i}].platform[${j}].entities[${k}]`));
+    });
     const all = [...bucket.groups.flatMap((group) => [...group.breaking, ...group.features, ...group.fixes, ...group.other]), ...(bucket.platform ?? [])];
     const seen = new Set<string>();
     const unique = all.filter((entry) => !seen.has(entry.sha) && (seen.add(entry.sha), true));

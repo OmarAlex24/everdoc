@@ -147,9 +147,22 @@ export default defineConfig({
   },
   subsystems: { from: "commit-scope" },
   flows: { maxKeyFlows: 10 },
+  features: {
+    exclude: ["health", "metrics"],        // feature stems or slugs to drop (normalized: case- and plural-insensitive)
+    alias: { "billing-v2": "billing" },    // canonicalize duplicate stems before clustering
+  },
   llm: { mode: "off" },
 });
 ```
+
+**Vertical features.** Everdoc clusters cross-workspace protocol, database, state-machine, flow, and
+documentation evidence into deterministic vertical features — no LLM involved. They render as `features.md`
+plus one page per feature (`features/<slug>.md`: API surface, configuration, tables, state machines, flows,
+docs, and recent attributed commits), and `changes.md` groups each release or rolling week's commits under the
+feature they touched (cross-cutting work stays under "Platform"). The same data powers the MCP tools
+`list_features`, `get_feature`, and `get_changelog`. Tune clustering with `features.exclude` (drop noise stems;
+entries are matched against both the stem and the final slug) and `features.alias` (fold spelling variants into
+one canonical stem).
 
 **Page analytics (optional).** `site.analytics` adds one deferred, non-blocking script tag per configured
 provider to every page's `<head>`, and nothing when it is unset:

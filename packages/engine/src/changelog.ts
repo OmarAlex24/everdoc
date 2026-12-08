@@ -1,5 +1,6 @@
 import type { ChangelogBucket, ChangelogFeatureGroup, ChangelogItem, CommitInfo, Feature, History, Id } from "@everdoc/ir";
 import { compareVersions } from "./resolve.js";
+import { SHARED_IMPLEMENTATION_FILE } from "./features.js";
 import type { ChangeRecord } from "./history.js";
 
 function cmp(a: string, b: string): number {
@@ -21,7 +22,7 @@ function newestFirst(a: { date: string; sha: string }, b: { date: string; sha: s
   return instant(b.date) - instant(a.date) || cmp(a.sha, b.sha);
 }
 
-const SHARED_PATH = /(?:^|\/)(?:components\/ui|ui\/components|i18n|locales?|translations?|lockfiles?)(?:\/|$)|(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock)$/i;
+const SHARED_PATH = SHARED_IMPLEMENTATION_FILE;
 const GENERIC_PATH = /(?:^|\/)(?:src|lib|app|apps|packages|crates)(?:\/|$)/;
 
 /** Strict semver tags only; CI/build artifact tags never define release buckets. */
@@ -48,6 +49,12 @@ export interface ChangelogInput {
   features: readonly Feature[];
   files: ReadonlyMap<string, ReadonlyMap<Id, number>>;
   changeLog: readonly ChangeRecord[] | undefined;
+  /**
+   * Commit SHA → first release tag containing it, computed from real git ancestry. When
+   * present this is authoritative; without it (synthetic inputs, no git) bucketing falls
+   * back to positional/instant boundaries.
+   */
+  releaseMembership?: ReadonlyMap<string, string>;
 }
 
 export interface ChangelogResult {
@@ -208,11 +215,21 @@ export function buildFeatureChangelog(input: ChangelogInput): ChangelogResult {
   });
 
   const boundaries = releaseBoundaries(input.history);
+  const releaseByTag = new Map(input.history.releases.map((release) => [release.tag, release]));
   const buckets = new Map<string, ChangelogBucket>();
   for (const [index, commit] of input.history.commits.entries()) {
-    // The first (oldest) release whose ancestry contains this commit. Positions are indexes
-    // into the newest-first list: a commit at or beyond a boundary position is inside it.
-    const boundary = boundaries.find((candidate) => index >= candidate.position);
+    // The first (oldest) release whose ancestry contains this commit. Real git ancestry is
+    // authoritative when available; otherwise positions in the newest-first list decide.
+    let boundary: ReleaseBoundary | undefined;
+    if (input.releaseMembership) {
+      const tag = input.releaseMembership.get(commit.sha);
+      if (tag) {
+        const release = releaseByTag.get(tag);
+        if (release) boundary = { tag, date: release.date, position: -1, ...(release.previousTag ? { previousTag: release.previousTag } : {}), ...(release.url ? { url: release.url } : {}) };
+      }
+    } else {
+      boundary = boundaries.find((candidate) => index >= candidate.position);
+    }
     const key = boundary ? `release:${boundary.tag}` : `window:${isoWeek(commit.date)}`;
     let bucket = buckets.get(key);
     if (!bucket) {
@@ -246,15 +263,8 @@ export function buildFeatureChangelog(input: ChangelogInput): ChangelogResult {
     .map(finalizeBucket)
     .sort((a, b) => instant(b.date) - instant(a.date) || cmp(a.id, b.id));
 
-  // Group status: a feature is "new" in the chronologically first bucket where it appears.
-  const seenFeatures = new Set<Id>();
-  for (const bucket of [...changelog].reverse()) {
-    for (const group of bucket.groups) {
-      if (!group.featureId) continue;
-      group.status = seenFeatures.has(group.featureId) ? "updated" : "new";
-      seenFeatures.add(group.featureId);
-    }
-  }
-
+  // Group `status` stays unset: a truncated commit window cannot prove a feature is new, and
+  // AGENTS.md forbids guessed output. Real new/updated/removed states come from snapshot
+  // diffs (`diffFeatures`), which compare actual bases.
   return { commits, features, changelog };
 }

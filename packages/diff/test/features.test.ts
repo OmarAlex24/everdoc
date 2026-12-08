@@ -77,4 +77,29 @@ describe("diffFeatures", () => {
     expect(shas).not.toContain("d".repeat(40));
     expect(shas).toContain("e".repeat(40));
   });
+
+  it("returns real evidence when 5-10 in-range git commits touch a feature", () => {
+    const { base, head } = pair();
+    const commits = Array.from({ length: 7 }, (_, index) => ({
+      sha: String(index + 1).padStart(40, "0"),
+      subject: `feat: threads work ${index}`,
+      date: `2026-01-0${index + 1}T00:00:00Z`,
+      type: "feat" as const,
+      files: ["packages/contracts/src/rpc.ts"],
+    }));
+    const diff = diffSnapshots(base, head, { commits });
+    const threads = diff.features?.find((feature) => feature.slug === "threads");
+    expect(threads?.evidence.length).toBeGreaterThan(0);
+    expect(threads?.evidence.length).toBeLessThanOrEqual(5);
+    expect(threads?.evidence[0]?.match).toBe("file");
+  });
+
+  it("returns empty evidence on the history path when no post-base commit matches", () => {
+    const { base, head } = pair();
+    head.history!.commits = [{ sha: "d".repeat(40), subject: "feat: ancient pre-base work", date: "2020-01-01T00:00:00Z", type: "feat", features: ["feature:threads"] }];
+    const diff = diffSnapshots(base, head);
+    const threads = diff.features?.find((feature) => feature.slug === "threads");
+    const shas = (threads?.evidence ?? []).map((entry) => entry.sha);
+    expect(shas).not.toContain("d".repeat(40));
+  });
 });

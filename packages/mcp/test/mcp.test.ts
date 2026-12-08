@@ -55,6 +55,10 @@ beforeAll(async () => {
       evidence: [],
     },
   ];
+  // The base..head range is strictly newer than the base snapshot commit: the fixture's
+  // history commit shares base.meta.committedAt exactly, so move it one hour later for it
+  // to represent genuine in-range work.
+  stable.history!.commits = stable.history!.commits!.map((commit) => ({ ...commit, date: "2026-11-01T13:00:00Z" }));
   const threadRpc = stable.entities.find((entity) => entity.id === "rpc:thread.create")!;
   const machine = {
     id: makeEntityId("state-machine", "thread", "packages/contracts/src/machine.ts"),

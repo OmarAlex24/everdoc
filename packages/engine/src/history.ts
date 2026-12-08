@@ -89,6 +89,27 @@ export function collectHistory(input: HistoryInput): History {
   return { releases, commits };
 }
 
+/**
+ * Actual per-release commit membership from git ancestry: for each release in ascending
+ * version order, the full `rev-list` of its tag, first-containing-release wins. This is the
+ * only correct answer for late-merged branches (a commit authored before `v1.0.0` but merged
+ * into `v1.1.0` belongs to `v1.1.0` no matter its date) and for maintenance tags cut after
+ * newer majors (`v1.0.1` tagged after `v2.0.0` does not contain trunk commits).
+ *
+ * Purely in-memory: the map is passed to the changelog builder but never persisted.
+ */
+export function collectReleaseMembership(repoDir: string, releases: readonly ReleaseInfo[]): Map<string, string> {
+  const membership = new Map<string, string>();
+  const ordered = [...releases].sort((a, b) => compareVersions(a.tag.replace(/^v/, ""), b.tag.replace(/^v/, "")) || (a.tag < b.tag ? -1 : 1));
+  for (const release of ordered) {
+    const out = git(repoDir, ["rev-list", "--no-merges", release.commit], { env: NO_LAZY_FETCH, allowFailure: true });
+    for (const sha of out.split("\n").filter(Boolean)) {
+      if (!membership.has(sha)) membership.set(sha, release.tag);
+    }
+  }
+  return membership;
+}
+
 export interface ChangeRecord {
   sha: string;
   /** ISO-8601 committer date. */

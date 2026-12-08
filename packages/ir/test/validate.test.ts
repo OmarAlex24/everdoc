@@ -311,6 +311,28 @@ describe("feature, state-machine, and changelog validation", () => {
     expect(errors.some((line) => line.includes("counts.commits"))).toBe(true);
   });
 
+  it("rejects changelog item shas missing from history.commits and slug mismatches", () => {
+    const snapshot = clone();
+    const feature = validFeature();
+    snapshot.features = [feature as never];
+    snapshot.history = {
+      commits: [{ sha: "a".repeat(40), subject: "real", date: "2026-01-05T00:00:00Z" }],
+      releases: [],
+      changelog: [{
+        id: "window:2026-W01",
+        kind: "window",
+        label: "2026-W01",
+        date: "2026-01-05T00:00:00Z",
+        groups: [{ featureId: feature.id, slug: "wrong-slug", title: "Workflow", breaking: [], features: [{ sha: "f".repeat(40), subject: "ghost", date: "2026-01-05T00:00:00Z", type: "feat" }], fixes: [], other: [] }],
+        counts: { commits: 1, breaking: 0, features: 1, fixes: 0 },
+      }],
+    } as never;
+    snapshot.contentHash = computeSnapshotContentHash(snapshot);
+    const errors = errorsOf(snapshot);
+    expect(errors.some((line) => line.includes("not in history.commits"))).toBe(true);
+    expect(errors.some((line) => line.includes("does not match feature slug"))).toBe(true);
+  });
+
   it("accepts a consistent feature/changelog/state-machine snapshot", () => {
     const snapshot = clone();
     snapshot.entities.push({ id: "schema:valid_table" as never, kind: "schema", name: "valid_table", source: { path: "apps/server/src/db.ts", line: 1 }, shape: { kind: "object", fields: [] }, shapeHash: "0".repeat(32), tags: ["db-table"] } as never);

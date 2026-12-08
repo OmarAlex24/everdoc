@@ -43,7 +43,7 @@ import { commitDate } from "./git.js";
 import { buildFeatureChangelog } from "./changelog.js";
 import { buildFeatures } from "./features.js";
 import { buildGraph, type FileImport, type ResolvedLink } from "./graph.js";
-import { collectHistory, lastModified, readChangeLog } from "./history.js";
+import { collectHistory, collectReleaseMembership, lastModified, readChangeLog } from "./history.js";
 import { analyzeChanges, CODE_FILE, computeInsights, INSIGHTS_WINDOW_COMMITS } from "./insights.js";
 import { ingestVisualFlows } from "./visuals.js";
 import { compileSinkPattern } from "@everdoc/sdk";
@@ -596,7 +596,8 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   });
   let featureList = featureBuild.features;
   if (history) {
-    const assembled = buildFeatureChangelog({ history, features: featureList, files: featureBuild.files, changeLog });
+    const releaseMembership = collectReleaseMembership(tree.repoDir, history.releases ?? []);
+    const assembled = buildFeatureChangelog({ history, features: featureList, files: featureBuild.files, changeLog, releaseMembership });
     featureList = assembled.features;
     history = { ...history, commits: assembled.commits, changelog: assembled.changelog };
   }

@@ -255,3 +255,18 @@ describe("resolveConfig", () => {
     ]);
   });
 });
+
+describe("features config validation", () => {
+  it("rejects a non-array features.exclude with a precise issue", () => {
+    const issues = issuesOf({ repo: { url: "https://github.com/a/b" }, features: { exclude: "workflow" as never } });
+    expect(issues.some((line) => line.startsWith("features.exclude:") && line.includes("array"))).toBe(true);
+  });
+
+  it("normalizes exclude entries to lowercase singular stems", () => {
+    const resolved = resolveConfig({ repo: { url: "https://github.com/a/b" }, features: { exclude: ["Report", "reports", "Workflow-VCS"] } });
+    expect(resolved.features.exclude).toContain("report");
+    expect(resolved.features.exclude).toContain("workflow-vcs");
+    expect(resolved.features.exclude).not.toContain("Report");
+    expect(resolved.features.exclude).not.toContain("reports");
+  });
+});
