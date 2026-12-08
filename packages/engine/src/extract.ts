@@ -591,6 +591,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
     flows: featureInputFlows,
     stateMachines,
     docs,
+    files: trackedPaths,
     workspaceOf: workspaceOfPath,
   });
   if (history) buildFeatureChangelog({ history, features: featureBuild.features, files: featureBuild.files, changeLog });

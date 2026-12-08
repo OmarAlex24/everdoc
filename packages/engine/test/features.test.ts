@@ -32,7 +32,7 @@ function schema(name: string, file: string, workspace?: Id): RefEntity {
   return { id: makeEntityId("schema", name), kind: "schema", name, source: src(file, 2), shape, shapeHash: computeShapeHash(shape), ...(workspace ? { workspace } : {}) };
 }
 
-function harness(entities: RefEntity[], links: ResolvedLink[], stateMachines: StateMachine[], flows: Flow[], docs: any[] = []) {
+function harness(entities: RefEntity[], links: ResolvedLink[], stateMachines: StateMachine[], flows: Flow[], docs: any[] = [], files: string[] = [], imports: { from: string; to: string; line: number }[] = []) {
   const moduleIds = new Map<string, Id>();
   for (const path of new Set([...entities.map((entity) => entity.source.path), ...links.map((link) => link.source.path), ...stateMachines.map((machine) => machine.source.path)])) moduleIds.set(path, `module:${path}` as Id);
   const graph = {
@@ -43,7 +43,7 @@ function harness(entities: RefEntity[], links: ResolvedLink[], stateMachines: St
     moduleNodeOf: (path: string) => moduleIds.get(path),
   } as unknown as BuiltGraph;
   const workspaceOf = (path: string) => workspaces.find((workspace) => path === workspace.path || path.startsWith(`${workspace.path}/`));
-  return buildFeatures({ config, workspaces, entities, links, imports: [], graph, flows, stateMachines, docs, workspaceOf });
+  return buildFeatures({ config, workspaces, entities, links, imports, graph, flows, stateMachines, docs, files, workspaceOf });
 }
 
 function link(entity: Id, role: ResolvedLink["role"], path: string): ResolvedLink {
@@ -132,6 +132,71 @@ describe("buildFeatures", () => {
     expect(feature).toBeDefined();
     expect(feature?.entities).toEqual(expect.arrayContaining([linkRpc.id, unlinkRpc.id, peerHttp.id, linkedRoute.id]));
     expect(feature?.slug).toMatch(/^peer/);
+  });
+
+  it("does not absorb a foreign protocol surface through import-only service dependencies", () => {
+    const fixture = productFixture();
+    const foreignHttp = http("GET", "/api/auth/session", "packages/contracts/src/environmentHttp.ts", ws.server);
+    const entities = [...fixture.entities, foreignHttp];
+    const links = [...fixture.links, link(foreignHttp.id, "define", "packages/contracts/src/environmentHttp.ts"), link(foreignHttp.id, "handle", "apps/server/src/auth/http.ts")];
+    const result = harness(entities, links, [fixture.machine], [fixture.flow], fixture.docs, [], [{ from: "apps/server/src/auth/http.ts", to: "apps/server/src/workflows/handlers.ts", line: 1 }]);
+    const feature = result.features.find((candidate) => candidate.entities.includes(fixture.rpcEntity.id));
+    expect(feature).toBeDefined();
+    expect(feature?.entities).not.toContain(foreignHttp.id);
+  });
+
+  it("unifies same-stem protocol and database slices across workspaces", () => {
+    const rpcEntity = rpc("orchestration.start", "packages/contracts/src/orchestration.ts");
+    const events = table("orchestration_events", "apps/server/src/persistence/Migrations/001_OrchestrationEvents.ts", ws.server);
+    const receipts = table("orchestration_receipts", "apps/server/src/persistence/Migrations/002_OrchestrationReceipts.ts", ws.server);
+    const entities = [rpcEntity, events, receipts];
+    const links = [
+      link(rpcEntity.id, "define", "packages/contracts/src/orchestration.ts"),
+      link(rpcEntity.id, "call", "packages/client-runtime/src/state/orchestration.ts"),
+      link(events.id, "write", "apps/server/src/orchestration/store.ts"),
+      link(receipts.id, "write", "apps/server/src/orchestration/store.ts"),
+    ];
+    const result = harness(entities, links, [], [], [], [], [{ from: "apps/server/src/orchestration/store.ts", to: "packages/contracts/src/orchestration.ts", line: 1 }]);
+    const matching = result.features.filter((feature) => feature.entities.includes(rpcEntity.id) || feature.entities.includes(events.id));
+    expect(matching).toHaveLength(1);
+    expect(matching[0]?.entities).toEqual(expect.arrayContaining([rpcEntity.id, events.id, receipts.id]));
+    expect(matching[0]?.slug).toBe("orchestration");
+  });
+
+  it("does not attach widely shared database tables through one incidental feature access", () => {
+    const fixture = productFixture();
+    const globalTable = table("projection_projects", "apps/server/src/persistence/Migrations/005_Projections.ts", ws.server);
+    const privateTable = table("notification_preferences", "apps/server/src/persistence/Migrations/006_Notifications.ts", ws.server);
+    const entities = [...fixture.entities, globalTable, privateTable];
+    const links = [
+      ...fixture.links,
+      link(globalTable.id, "define", "apps/server/src/persistence/Migrations/005_Projections.ts"),
+      link(globalTable.id, "read", "apps/server/src/workflows/handlers.ts"),
+      link(globalTable.id, "read", "apps/server/src/projects/store.ts"),
+      link(globalTable.id, "read", "apps/server/src/serverSettings.ts"),
+      link(globalTable.id, "write", "apps/server/src/orchestration/projectStore.ts"),
+      link(privateTable.id, "define", "apps/server/src/persistence/Migrations/006_Notifications.ts"),
+      link(privateTable.id, "write", "apps/server/src/workflows/handlers.ts"),
+    ];
+    const result = harness(entities, links, [fixture.machine], [fixture.flow], fixture.docs);
+    const feature = result.features.find((candidate) => candidate.entities.includes(fixture.rpcEntity.id));
+    expect(feature?.tables).toEqual(expect.arrayContaining([fixture.runs.id, fixture.steps.id, privateTable.id]));
+    expect(feature?.tables).not.toContain(globalTable.id);
+  });
+
+  it("attributes implementation-only files inside a feature directory to that feature", () => {
+    const fixture = productFixture();
+    const implementationFile = "apps/server/src/workflows/service.ts";
+    const result = harness(fixture.entities, fixture.links, [fixture.machine], [fixture.flow], fixture.docs, [
+      implementationFile,
+      "apps/server/src/workflows/handlers.ts",
+    ]);
+    const feature = result.features.find((candidate) => candidate.entities.includes(fixture.rpcEntity.id))!;
+    const history: History = { releases: [], commits: [{ sha: "c".repeat(40), subject: "fix: workflow service edge case", date: "2026-01-05T00:00:00Z", type: "fix" as const }] };
+    buildFeatureChangelog({ history, features: [feature], files: result.files, changeLog: [{ sha: "c".repeat(40), subject: "fix: workflow service edge case", date: "2026-01-05T00:00:00Z", files: [implementationFile], changes: {} }] });
+    expect(history.commits[0]?.features).toEqual([feature.id]);
+    expect(history.changelog?.[0]?.groups[0]?.slug).toBe("workflow");
+    expect(history.changelog?.[0]?.platform ?? []).toEqual([]);
   });
 
   it("is deterministic for repeated canonical construction", () => {

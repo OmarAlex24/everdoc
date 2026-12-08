@@ -103,12 +103,14 @@ export function buildFeatureChangelog(input: ChangelogInput): void {
     const scores = new Map<Id, number>();
     const files = range?.files ?? [];
     // IDF: files claimed by many features, shared UI/i18n/lockfiles, and generic roots carry less evidence.
+    let nonSharedFeatureFiles = 0;
     for (const file of files) {
       const attribution = input.files.get(file);
       if (!attribution) continue;
+      const claimants = attribution.size;
+      if (claimants === 1 && !SHARED_PATH.test(file)) nonSharedFeatureFiles++;
       const sharedPenalty = SHARED_PATH.test(file) ? 0.1 : GENERIC_PATH.test(file) ? 0.65 : 1;
       for (const [id, weight] of [...attribution].sort(([a], [b]) => cmp(a, b))) {
-        const claimants = input.files.get(file)?.size ?? 1;
         const idf = 1 / (1 + Math.log(claimants));
         scores.set(id, (scores.get(id) ?? 0) + weight * idf * sharedPenalty);
       }
@@ -124,8 +126,9 @@ export function buildFeatureChangelog(input: ChangelogInput): void {
     const top = ranked[0]?.[1] ?? 0;
     const attributed = new Set<Id>();
     const totalScore = ranked.reduce((sum, [, score]) => sum + score, 0);
-    const dispersedLargeChange = files.length > 20 && ranked.length >= 2 && top < totalScore * 0.65;
-    const entropy = ranked.length >= 4 || dispersedLargeChange;
+    const competing = ranked.filter(([, score]) => score >= Math.max(0.25 * top, 0.5));
+    const dispersedLargeChange = nonSharedFeatureFiles > 20 && competing.length >= 2 && top < totalScore * 0.65;
+    const entropy = competing.length >= 4 || dispersedLargeChange;
     if (!entropy && top > 0) {
       for (const [id, score] of ranked) {
         if (attributed.size >= 3 || score < Math.max(0.35 * top, 0.5)) break;
