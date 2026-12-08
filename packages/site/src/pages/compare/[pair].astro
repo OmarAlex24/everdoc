@@ -6,7 +6,7 @@ import ReleaseNotes, { type ReleaseNote } from "../../islands/ReleaseNotes.tsx";
 import { channelContext, comparePair } from "../../lib/context.js";
 import { commitUrl, compactChanges, prUrl } from "../../lib/diff.js";
 import { base, data, routes } from "../../lib/page.js";
-import { CompareDetails, CompareSummary } from "../../views/compare.tsx";
+import { CompareDetails, CompareFeatures, CompareSummary } from "../../views/compare.tsx";
 
 export function getStaticPaths() {
   return routes("compare").map((route) => ({ params: { pair: route.param as string } }));
@@ -46,6 +46,7 @@ const props = { diff, head, base: baseCtx, md, pair };
 <Layout title={`${diff.base.channel} → ${diff.head.channel}`} channel={diff.head.channel as string} sub="" md={md} pair={pair} wide>
   <div class="flex flex-col gap-12">
     <CompareSummary {...props} />
+    <CompareFeatures {...props} />
     <section class="flex flex-col gap-4">
       <div class="flex flex-col gap-1">
         <h2 id="changes" class="scroll-m-20 font-heading font-semibold text-xl tracking-tight">Entity changes</h2>

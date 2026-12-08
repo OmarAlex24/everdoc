@@ -2,7 +2,7 @@
 import Layout from "../../components/Layout.astro";
 import { channelPaths, ctxFor, routeFor } from "../../lib/page.js";
 import { DocHeader } from "../../views/header.tsx";
-import { ChangesView } from "../../views/project.tsx";
+import { ChangesView, hasFeatureChangelog } from "../../views/project.tsx";
 
 export function getStaticPaths() {
   return channelPaths("changes");
@@ -11,11 +11,17 @@ const { channel } = Astro.params as { channel: string };
 const ctx = ctxFor(channel);
 const md = routeFor(`${channel}/changes`)?.md;
 const history = ctx.snapshot.history;
+const buckets = history?.changelog?.length ?? 0;
+const lede = !history
+  ? "No git history was collected for this snapshot."
+  : hasFeatureChangelog(ctx.snapshot)
+    ? `${buckets} ${buckets === 1 ? "release or week" : "releases and weeks"} of history, newest first, with each commit grouped under the feature it changed. ${history.releases.length} recent releases on this channel.`
+    : `${history.releases.length} recent releases and ${history.commits.length} commits since the previous release on this channel, grouped by subsystem.`;
 ---
 
 <Layout title="Changes" channel={channel} sub="changes" {...(md ? { md } : {})}>
   <div class="flex flex-col gap-10">
-    <DocHeader ctx={ctx} crumbs={[{ label: "Changes" }]} title="Changes" lede={history ? `${history.releases.length} recent releases and ${history.commits.length} commits since the previous release on this channel, grouped by subsystem.` : "No git history was collected for this snapshot."} md={md} />
+    <DocHeader ctx={ctx} crumbs={[{ label: "Changes" }]} title="Changes" lede={lede} md={md} />
     <ChangesView ctx={ctx} />
   </div>
 </Layout>

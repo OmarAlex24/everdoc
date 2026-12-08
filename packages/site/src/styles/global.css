@@ -421,6 +421,248 @@
   .fd-more[open] > summary {
     @apply mb-4;
   }
+  /* Vertical features: index cards, the slice overview, entity rows, and the feature changelog. One class per part, not utility strings per row. */
+  .ft-grid {
+    @apply grid grid-cols-1 gap-3 lg:grid-cols-2;
+  }
+  .ft-card {
+    @apply relative flex min-w-0 flex-col gap-3 rounded-xl border bg-background p-4 shadow-xs/5 transition-colors hover:bg-[color-mix(in_srgb,var(--background),var(--color-black)_2%)] sm:p-5 dark:hover:bg-[color-mix(in_srgb,var(--background),var(--color-white)_3%)];
+  }
+  .ft-head {
+    @apply flex min-w-0 items-start justify-between gap-3;
+  }
+  .ft-title {
+    @apply min-w-0 font-heading font-semibold text-base leading-snug tracking-tight;
+  }
+  /* The title link covers the card, so the whole card opens the feature. */
+  .ft-card .ft-title > a {
+    @apply after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring;
+  }
+  .ft-from {
+    @apply text-muted-foreground text-sm leading-6 text-pretty;
+  }
+  .ft-metrics {
+    @apply flex flex-wrap items-center gap-x-4 gap-y-1.5 text-muted-foreground text-xs tabular-nums;
+  }
+  .ft-metrics > span {
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap;
+  }
+  .ft-metrics strong {
+    @apply font-semibold text-foreground;
+  }
+  .ft-ws {
+    @apply truncate border-t border-dashed pt-3 font-mono text-[0.75rem] text-muted-foreground;
+  }
+  /* Feature changes relative to the base channel: a glyph and a word, tinted by status. */
+  .ft-status {
+    @apply inline-flex h-5 shrink-0 items-center gap-1 rounded-md px-1.5 font-medium text-xs whitespace-nowrap;
+  }
+  .ft-status[data-status="added"] {
+    @apply bg-success/10 text-success-foreground;
+  }
+  .ft-status[data-status="expanded"] {
+    @apply bg-info/10 text-info-foreground;
+  }
+  .ft-status[data-status="modified"] {
+    @apply bg-warning/12 text-warning-foreground;
+  }
+  .ft-status[data-status="removed"] {
+    @apply bg-muted text-muted-foreground;
+  }
+  a.ft-status {
+    @apply underline-offset-4 hover:underline;
+  }
+  .ft-chips {
+    @apply flex flex-wrap gap-1.5;
+  }
+  .ft-chip {
+    @apply inline-flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-lg border bg-background px-2 text-[0.8125rem] shadow-xs/5 transition-colors hover:bg-accent/50 dark:bg-input/32 dark:hover:bg-input/64;
+  }
+  .ft-chip > span:last-child {
+    @apply truncate;
+  }
+  /* The slice overview: each layer of the feature, top to bottom of the stack, linked to its section. */
+  .ft-slice {
+    @apply grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-flow-col lg:auto-cols-fr lg:grid-cols-none lg:gap-5;
+  }
+  .ft-layer {
+    @apply relative flex min-w-0 flex-col gap-1.5 rounded-xl border bg-background p-3 shadow-xs/5 transition-colors hover:bg-accent/40;
+  }
+  .ft-layer:not(:last-child)::after {
+    @apply absolute top-1/2 -right-[0.9rem] hidden size-1.5 -translate-y-1/2 rotate-45 border-t border-r border-muted-foreground/64 content-[''] lg:block;
+  }
+  .ft-layer-h {
+    @apply flex items-center justify-between gap-2 text-muted-foreground text-xs;
+  }
+  .ft-layer-h strong {
+    @apply font-heading font-semibold text-foreground text-sm tabular-nums;
+  }
+  .ft-layer ul {
+    @apply flex min-w-0 flex-col gap-0.5 font-mono text-[0.75rem];
+  }
+  .ft-layer li {
+    @apply truncate;
+  }
+  .ft-rows {
+    @apply flex flex-col divide-y;
+  }
+  .ft-row {
+    @apply flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 px-4 py-2.5 text-sm sm:flex-nowrap;
+  }
+  .ft-name {
+    @apply min-w-0 truncate font-mono text-[0.8125rem];
+  }
+  a.ft-name {
+    @apply underline decoration-foreground/16 underline-offset-4 hover:decoration-foreground/64;
+  }
+  .ft-meta {
+    @apply min-w-0 truncate text-muted-foreground text-xs;
+  }
+  .ft-end {
+    @apply flex min-w-0 shrink-0 items-center gap-2 sm:ms-auto;
+  }
+  .ft-end > .fd-src {
+    @apply min-w-0 truncate;
+  }
+  .ft-more {
+    @apply px-4 py-2.5 text-muted-foreground text-xs;
+  }
+  .ft-more a {
+    @apply underline underline-offset-4 hover:text-foreground;
+  }
+  .ft-sub {
+    @apply flex items-center gap-2 font-medium text-sm;
+  }
+  .ft-sub > span:last-child {
+    @apply font-normal text-muted-foreground tabular-nums;
+  }
+  .ft-details > summary {
+    @apply flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-muted-foreground text-sm transition-colors hover:text-foreground;
+  }
+  .ft-details > summary::-webkit-details-marker {
+    display: none;
+  }
+  .ft-details > summary::before {
+    @apply size-1.5 -rotate-45 border-e-[1.5px] border-b-[1.5px] border-current transition-transform content-[''];
+  }
+  .ft-details[open] > summary::before {
+    @apply rotate-45;
+  }
+  /* Static state diagrams (SVG): theme tokens only, so light and dark need no second drawing. */
+  .sm-frame {
+    @apply overflow-x-auto rounded-lg border border-dashed bg-card p-3 [scrollbar-width:thin];
+  }
+  .sm-svg {
+    @apply mx-auto font-mono;
+  }
+  .sm-node {
+    fill: var(--background);
+    stroke: color-mix(in srgb, var(--foreground) 28%, transparent);
+    stroke-width: 1;
+  }
+  .sm-node[data-initial] {
+    stroke: color-mix(in srgb, var(--foreground) 64%, transparent);
+    stroke-width: 1.5;
+  }
+  .sm-node[data-unreachable] {
+    stroke-dasharray: 4 3;
+  }
+  .sm-state {
+    fill: var(--foreground);
+    font-size: 12px;
+  }
+  .sm-edge {
+    fill: none;
+    stroke: color-mix(in srgb, var(--foreground) 42%, transparent);
+    stroke-width: 1.25;
+  }
+  .sm-arrow,
+  .sm-start {
+    fill: color-mix(in srgb, var(--foreground) 64%, transparent);
+  }
+  .sm-start-line {
+    stroke: color-mix(in srgb, var(--foreground) 64%, transparent);
+    stroke-width: 1.25;
+  }
+  .sm-event {
+    fill: var(--muted-foreground);
+    font-size: 10.5px;
+    paint-order: stroke;
+    stroke: var(--card);
+    stroke-width: 4px;
+    stroke-linejoin: round;
+  }
+  /* Feature changelog: buckets on a hairline timeline, newest first. */
+  .cl-list {
+    @apply flex flex-col;
+  }
+  .cl-bucket {
+    @apply relative flex min-w-0 scroll-m-20 flex-col gap-4 ps-6 pb-10 last:pb-0;
+  }
+  .cl-bucket::before {
+    @apply absolute start-[0.28rem] top-2 size-2.5 rounded-full border-2 border-foreground/56 bg-card content-[''];
+  }
+  .cl-bucket:not(:last-child)::after {
+    @apply absolute start-[0.59rem] top-6 bottom-1 w-px bg-border content-[''];
+  }
+  .cl-bucket[data-kind="release"]::before {
+    @apply border-foreground bg-foreground;
+  }
+  .cl-head {
+    @apply flex flex-wrap items-center gap-x-3 gap-y-1.5;
+  }
+  .cl-label {
+    @apply font-mono font-semibold text-base tracking-tight;
+  }
+  .cl-date {
+    @apply text-muted-foreground text-xs tabular-nums;
+  }
+  .cl-counts {
+    @apply flex flex-wrap gap-1.5 sm:ms-auto;
+  }
+  .cl-group {
+    @apply flex min-w-0 flex-col gap-2.5 rounded-xl border bg-background p-4 shadow-xs/5;
+  }
+  .cl-group-h {
+    @apply flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1;
+  }
+  .cl-group-h > a:first-child,
+  .cl-group-h > span:first-child {
+    @apply font-heading font-semibold text-[0.9375rem] tracking-tight;
+  }
+  .cl-group-h > a:first-child {
+    @apply hover:underline hover:underline-offset-4;
+  }
+  .cl-how {
+    @apply text-muted-foreground text-xs whitespace-nowrap transition-colors hover:text-foreground;
+  }
+  .cl-sec {
+    @apply flex min-w-0 flex-col gap-1;
+  }
+  .cl-sec > p {
+    @apply font-medium text-muted-foreground text-xs;
+  }
+  .cl-sec[data-sec="breaking"] > p {
+    @apply text-destructive-foreground;
+  }
+  .cl-items {
+    @apply flex min-w-0 flex-col gap-1 text-sm;
+  }
+  .cl-items > li {
+    @apply flex min-w-0 items-center gap-2;
+  }
+  .cl-items > li > span:first-child {
+    @apply min-w-0 flex-1 truncate;
+  }
+  .cl-sha {
+    @apply shrink-0 font-mono text-muted-foreground text-xs hover:text-foreground;
+  }
+  .cl-platform {
+    @apply rounded-xl border border-dashed;
+  }
+  .cl-platform > .cl-items {
+    @apply border-t border-dashed px-4 py-3;
+  }
   /* Long reference lists and accordions: off-screen sections skip layout and paint until scrolled near. */
   .cv-auto {
     content-visibility: auto;

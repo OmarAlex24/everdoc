@@ -367,11 +367,11 @@ describe("vertical feature markdown", () => {
     expect(pages["changes.md"]).toContain("## Feature changelog");
   });
 
-  it("omits canonical links for feature pages until HTML routes exist", () => {
+  it("links feature pages to their canonical HTML routes", () => {
     const snapshot = featuredSnapshot();
     const pages = renderMarkdownPages(snapshot, [], { siteUrl: "https://docs.example.com" });
-    expect(pages["features/threads.md"]).not.toContain("canonical:");
-    expect(pages["features.md"]).not.toContain("canonical:");
+    expect(pages["features.md"]).toContain('canonical: "https://docs.example.com/stable/features"');
+    expect(pages["features/threads.md"]).toContain('canonical: "https://docs.example.com/stable/features/threads"');
     expect(pages["index.md"]).toContain("canonical:");
   });
 

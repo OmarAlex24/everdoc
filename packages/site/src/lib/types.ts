@@ -182,9 +182,9 @@ export interface ShapeBlock {
 }
 
 export interface SearchItem {
-  /** Result type: `e` entity, `w` workspace, `f` flow, `d` doc, `p` page. */
-  t: "e" | "w" | "f" | "d" | "p";
-  /** Entity kind, workspace role, flow trigger kind, or page section. */
+  /** Result type: `ft` vertical feature, `e` entity, `w` workspace, `f` flow, `d` doc, `p` page. */
+  t: "ft" | "e" | "w" | "f" | "d" | "p";
+  /** Entity kind, workspace role, flow trigger kind, page section, or `feature`. */
   k: string;
   n: string;
   h: string;

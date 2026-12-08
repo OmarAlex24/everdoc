@@ -1,6 +1,6 @@
 import type { SnapshotDiff } from "@everdoc/ir";
 import { ArrowRightIcon, FileTextIcon, FileWarningIcon, GitCommitHorizontalIcon, ShieldAlertIcon, TriangleAlertIcon } from "lucide-react";
-import { DiffBadge, MoreLink, PageHeader, SectionHeader, StatGrid, TextLink, Ticks, externalRender } from "../components/site.js";
+import { DiffBadge, EvidenceLink, MoreLink, PageHeader, SectionHeader, StatGrid, TextLink, Ticks, externalRender } from "../components/site.js";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert.js";
 import { AiSummary } from "../components/summary.js";
 import { Badge } from "../components/ui/badge.js";
@@ -9,8 +9,10 @@ import { Card, CardDescription, CardHeader, CardPanel, CardTitle } from "../comp
 import { Frame, FramePanel } from "../components/ui/frame.js";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table.js";
 import type { ChannelContext } from "../lib/context.js";
-import { commitUrl } from "../lib/diff.js";
+import { commitUrl, prUrl } from "../lib/diff.js";
+import { splitFeatureDiffs } from "../lib/features.js";
 import { countFindings, diffFindings, groupFindings, isPrimary } from "../lib/findings.js";
+import { FeatureStatus } from "./features.js";
 import { Src } from "./findings.js";
 
 interface CompareProps {
@@ -132,6 +134,66 @@ export function CompareSummary({ diff, head, base, md, pair }: CompareProps) {
         </Alert>
       ) : null}
     </div>
+  );
+}
+
+/** Vertical features added, expanded, modified, and removed between the two channels, each linked to its "How it works" page. */
+export function CompareFeatures({ diff, head, base }: CompareProps) {
+  const { updated, removed } = splitFeatureDiffs(diff);
+  if (updated.length + removed.length === 0) return null;
+  const repo = head.repoUrl;
+  const rows = (changes: typeof updated, ctx: ChannelContext) =>
+    changes.map((change) => {
+      const href = ctx.featureHref(change.id) ?? ctx.featureHref(change.slug);
+      return (
+        <li key={`${change.status}-${change.id}`} className="ft-row">
+          <FeatureStatus status={change.status} text={change.status} />
+          {href ? (
+            <a className="min-w-0 truncate font-medium hover:underline hover:underline-offset-4" href={href}>
+              {change.title}
+            </a>
+          ) : (
+            <span className="min-w-0 truncate font-medium">{change.title}</span>
+          )}
+          <span className="ft-meta">{change.headline}</span>
+          <span className="ft-end">
+            {change.evidence.slice(0, 3).map((evidence) => (
+              <EvidenceLink key={evidence.sha} href={evidence.pr !== undefined ? prUrl(repo, evidence.pr) : commitUrl(repo, evidence.sha)} sha={evidence.sha} {...(evidence.pr !== undefined ? { pr: evidence.pr } : {})} title={evidence.subject} />
+            ))}
+            {href && change.status !== "removed" ? (
+              <a className="cl-how" href={href}>
+                How it works →
+              </a>
+            ) : null}
+          </span>
+        </li>
+      );
+    });
+  return (
+    <section className="flex flex-col gap-4">
+      <SectionHeader id="features" title="Features" description={[updated.length > 0 ? `${updated.length} new and updated in ${head.label}` : undefined, removed.length > 0 ? `${removed.length} removed` : undefined].filter(Boolean).join(" · ")} />
+      {updated.length > 0 ? (
+        <Frame>
+          <FramePanel className="p-0">
+            <ul className="ft-rows" aria-label="New and updated features">
+              {rows(updated, head)}
+            </ul>
+          </FramePanel>
+        </Frame>
+      ) : null}
+      {removed.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          <p className="font-medium text-muted-foreground text-sm">Removed features</p>
+          <Frame>
+            <FramePanel className="p-0">
+              <ul className="ft-rows" aria-label="Removed features">
+                {rows(removed, base)}
+              </ul>
+            </FramePanel>
+          </Frame>
+        </div>
+      ) : null}
+    </section>
   );
 }
 

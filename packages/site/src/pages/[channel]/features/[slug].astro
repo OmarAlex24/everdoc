@@ -1,0 +1,27 @@
+---
+import Layout from "../../../components/Layout.astro";
+import { ctxFor, paramPaths, routeFor } from "../../../lib/page.js";
+import { FeatureBody, FeatureSummary, featureModel } from "../../../views/features.tsx";
+import { DocHeader } from "../../../views/header.tsx";
+
+export function getStaticPaths() {
+  return paramPaths("feature", "slug");
+}
+const { channel, slug } = Astro.params as { channel: string; slug: string };
+const ctx = ctxFor(channel);
+const feature = (ctx.snapshot.features ?? []).find((candidate) => ctx.plan.features.get(candidate.id) === slug);
+if (!feature) throw new Error(`Unknown feature ${slug}`);
+const md = routeFor(`${channel}/features/${slug}`)?.md;
+const model = featureModel(ctx, feature);
+const toc = model.sections.map((section) => ({ href: `#${section.id}`, label: section.label }));
+---
+
+<Layout title={feature.title} channel={channel} sub={`features/${slug}`} {...(md ? { md } : {})} toc={toc} description={`How ${feature.title} works in ${ctx.snapshot.meta.repo.name}: ${feature.summary ?? "its routes, API surface, tables, and state machines"}.`}>
+  <div class="flex flex-col gap-10">
+    <div class="flex flex-col gap-6">
+      <DocHeader ctx={ctx} crumbs={[{ label: "Features", href: ctx.url("features") }, { label: feature.title }]} title={feature.title} lede={feature.summary} md={md} />
+      <FeatureSummary ctx={ctx} model={model} />
+    </div>
+    <FeatureBody ctx={ctx} model={model} md={md} />
+  </div>
+</Layout>

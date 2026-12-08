@@ -20,8 +20,9 @@ export function unpackSearchIndex(data: PackedSearchIndex | SearchIndex): Search
   if (data.v === 1) return data;
   const items = data.i.map(([typeKind, name, path, anchor, detail]): SearchItem => {
     const tk = data.s[typeKind] as string;
-    const t = tk.slice(0, 1) as SearchItem["t"];
-    const k = tk.slice(2);
+    const colon = tk.indexOf(":");
+    const t = tk.slice(0, colon) as SearchItem["t"];
+    const k = tk.slice(colon + 1);
     const hash = anchor === 0 ? defaultSearchAnchor(k, name) : typeof anchor === "string" ? anchor : undefined;
     const d = detail !== undefined ? data.s[detail] : undefined;
     return { t, k, n: name, h: `${data.s[path]}${hash !== undefined ? `#${hash}` : ""}`, ...(d !== undefined ? { d } : {}) };
@@ -41,6 +42,7 @@ export const SEARCH_PREFIXES: Record<string, { label: string; t?: SearchItem["t"
   schema: { label: "Schemas", kinds: ["schema"] },
   event: { label: "Events", kinds: ["event"] },
   proc: { label: "Processes", kinds: ["external-process"] },
+  feature: { label: "Features", t: "ft" },
   flow: { label: "Flows", t: "f" },
   doc: { label: "Guides", t: "d" },
   ws: { label: "Workspaces", t: "w" },
@@ -59,7 +61,8 @@ export function parseQuery(query: string): ParsedQuery {
   return { text: query.trim() };
 }
 
-const TYPE_BOOST: Record<SearchItem["t"], number> = { p: 6, w: 5, f: 2, d: 3, e: 4 };
+/** Features outrank every other type at the same match quality: they are the product-level answer to a query. */
+const TYPE_BOOST: Record<SearchItem["t"], number> = { ft: 8, p: 6, w: 5, f: 2, d: 3, e: 4 };
 
 function words(text: string): string[] {
   return text
@@ -100,4 +103,25 @@ export function searchItems(items: readonly SearchItem[], query: string, limit =
   }
   scored.sort((a, b) => b.score - a.score || (a.item.n < b.item.n ? -1 : 1));
   return scored.slice(0, limit).map((entry) => entry.item);
+}
+
+/**
+ * Groups ranked results by type for the palette: groups follow their best result (so `flows`
+ * opens with the Flows page), except that Features always come before Reference.
+ */
+export function groupSearchResults(results: readonly SearchItem[]): Array<{ t: SearchItem["t"]; items: SearchItem[] }> {
+  const byType = new Map<SearchItem["t"], SearchItem[]>();
+  for (const item of results) {
+    const list = byType.get(item.t) ?? [];
+    list.push(item);
+    byType.set(item.t, list);
+  }
+  const order = [...byType.keys()];
+  const features = order.indexOf("ft");
+  const reference = order.indexOf("e");
+  if (features > reference && reference >= 0) {
+    order.splice(features, 1);
+    order.splice(reference, 0, "ft");
+  }
+  return order.map((t) => ({ t, items: byType.get(t) as SearchItem[] }));
 }

@@ -9,9 +9,9 @@ import MobileNav from "../islands/MobileNav.tsx";
 import { analyticsHead, readAnalytics } from "../lib/analytics.js";
 import { brandHref, buildBrand, EVERDOC_HOME, EVERDOC_REPO, readPoweredBy } from "../lib/brand.js";
 import { comparePair } from "../lib/context.js";
-import { hasFindings, snapshotFindings } from "../lib/findings.js";
 import { base, ctxFor, data, formatDate } from "../lib/page.js";
-import { planSite, REFERENCE_SECTIONS, sectionCounts } from "../lib/routes.js";
+import { planSite } from "../lib/routes.js";
+import { sidebarGroups } from "../lib/sidebar.js";
 import { websiteJsonLd } from "../lib/structured-data.js";
 
 export interface TocEntry {
@@ -44,7 +44,6 @@ const site = data();
 const root = base();
 const channel = Astro.props.channel ?? site.channels[0]?.name ?? "stable";
 const ctx = ctxFor(channel);
-const counts = sectionCounts(ctx);
 const manifest = site.manifest;
 const meta = ctx.snapshot.meta;
 const repo = meta.repo;
@@ -82,35 +81,7 @@ const switches = [
   ...channels.filter((item) => pair || item.name !== channel).map((item) => ({ label: `Switch to ${item.label}`, href: item.href, ...(item.ref ? { detail: item.ref } : {}) })),
   ...compares.filter((item) => item.pair !== pair).map((item) => ({ label: `Compare ${item.label}`, href: `${root}compare/${item.pair}`, detail: item.pair })),
 ];
-const isCurrent = (path: string) => (path === "" ? sub === "" && !pair : sub === path || sub.startsWith(`${path}/`));
-const groups: NavGroup[] = [
-  {
-    title: "Explore",
-    items: [
-      { href: ctx.url(), label: "Overview", ...(isCurrent("") ? { active: true } : {}) },
-      { href: ctx.url("architecture"), label: "Architecture", count: ctx.snapshot.workspaces.length, ...(isCurrent("architecture") ? { active: true } : {}) },
-      { href: ctx.url("flows"), label: "Flows", count: ctx.snapshot.flows.length, ...(isCurrent("flows") ? { active: true } : {}) },
-      ...((ctx.snapshot.visualFlows?.length ?? 0) > 0 ? [{ href: ctx.url("walkthroughs"), label: "Walkthroughs", count: ctx.snapshot.visualFlows?.length ?? 0, ...(isCurrent("walkthroughs") ? { active: true } : {}) }] : []),
-      { href: ctx.url("findings"), label: "Findings", ...(hasFindings(ctx.snapshot) ? { count: snapshotFindings(ctx.snapshot).length } : {}), ...(isCurrent("findings") ? { active: true } : {}) },
-      { href: ctx.url("insights"), label: "Insights", ...(isCurrent("insights") ? { active: true } : {}) },
-      { href: ctx.url("rules"), label: "Suggested rules", ...(ctx.snapshot.rules ? { count: ctx.snapshot.rules.length } : {}), ...(isCurrent("rules") ? { active: true } : {}) },
-    ],
-  },
-  {
-    title: "Reference",
-    href: ctx.url("reference"),
-    items: REFERENCE_SECTIONS.filter((section) => (counts.get(section.kind) ?? 0) > 0).map((section) => ({ href: ctx.url(section.sub), label: section.label, count: counts.get(section.kind) ?? 0, ...(isCurrent(section.sub) ? { active: true } : {}) })),
-  },
-  {
-    title: "Project",
-    items: [
-      { href: ctx.url("guides"), label: "Guides", count: ctx.snapshot.docs.length, ...(isCurrent("guides") ? { active: true } : {}) },
-      { href: ctx.url("changes"), label: "Changes", ...(ctx.snapshot.history ? { count: ctx.snapshot.history.releases.length } : {}), ...(isCurrent("changes") ? { active: true } : {}) },
-      { href: ctx.url("about/coverage"), label: "Coverage", ...(isCurrent("about/coverage") ? { active: true } : {}) },
-      ...compares.map((compare) => ({ href: `${root}compare/${compare.pair}`, label: "Compare", detail: compare.pair, ...(pair === compare.pair ? { active: true } : {}) })),
-    ],
-  },
-];
+const groups: NavGroup[] = sidebarGroups(ctx, { sub, pair, compares });
 // The desktop sidebar pins these links to its foot; the mobile drawer lists them as a last group.
 const skillHref = `${root}${channel}/skill.md`;
 const agentGroup: NavGroup = {

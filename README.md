@@ -267,11 +267,12 @@ comes from `everdoc.json`, `<channel>/snapshot.json`, and `compare/<a>...<b>/dif
 | `/{channel}/insights` | Bug hotspots (files, workspaces, entities; fixes, reverts, fix-of-fix follow-ups, PRs), hidden co-change coupling, orphan contracts, layer violations |
 | `/{channel}/rules` | Suggested engineering rules by category with evidence, and one-click `AGENTS.md`, `SKILL.md`, and `.cursor/rules` exports |
 | `/{channel}/walkthroughs/<flow>` | Screenshot storyboards: each screen framed on a muted backdrop with a Zoom pill and a caption (light/dark, `←`/`→`, filmstrip, steps in the right rail, stable vs nightly side by side) |
+| `/{channel}/features`, `/features/<feature>` | Vertical features ranked by structural evidence (only when the snapshot has any); each feature's slice from UI routes and API surface down to workspaces, modules, tables, state machines (static SVG plus Mermaid source), configuration, key flows, and recent commits |
 | `/{channel}/flows`, `/flows/<flow>` | Ranked, filterable flows with a complete/partial legend; step-through sequence diagrams (`←`/`→`) with source permalinks |
 | `/{channel}/reference/...` | CLI; env grouped by name prefix or owner (runtime vs build-time, required); RPC and HTTP by namespace (with blast radius); IPC; MCP; UI routes; processes by workspace; schemas by workspace |
 | `/{channel}/guides/<doc>` | Repository Markdown rendered with Shiki (code blocks with a language header and a copy button), with a fresh/stale/broken drift banner |
-| `/{channel}/changes`, `/{channel}/about/coverage` | Releases and commits by subsystem; extractor coverage, pairing, and diagnostics |
-| `/compare/<base>...<head>` | Structural diff explorer (severity, kind, subsystem, text), graph and doc drift, release notes |
+| `/{channel}/changes`, `/{channel}/about/coverage` | A feature changelog by release or week (commits grouped by feature, cross-cutting work folded), else commits by subsystem; releases; extractor coverage, pairing, and diagnostics |
+| `/compare/<base>...<head>` | New, expanded, and removed features; structural diff explorer (severity, kind, subsystem, text), graph and doc drift, release notes |
 
 **Page weight.** Pages ship a server-rendered outline and the interactive islands fetch their datasets on demand
 from `/{channel}/data/*.json`: the architecture maps load `graph-system.json`, `graph-workspaces.json`, or

@@ -66,8 +66,7 @@ export function renderMarkdownPages(snapshot: Snapshot, diffs: readonly Snapshot
   const repoName = snapshot.meta.repo.name;
   for (const [path, text] of pages) {
     if (path === "skill.md") continue;
-    // Feature HTML routes land in PR 2; until then linking them as canonical would 404.
-    const canonical = channel && path !== "features.md" && !path.startsWith("features/") ? canonicalUrl(options.siteUrl, `${channel}/${path}`) : undefined;
+    const canonical = channel ? canonicalUrl(options.siteUrl, `${channel}/${path}`) : undefined;
     // The home page describes the whole atlas, like its HTML page's meta description.
     const description = path === "index.md" ? `Architecture, flows, and API reference for ${repoName}, compiled from source by Everdoc.` : undefined;
     pages.set(path, withFrontmatter(text, { repoName, ...(canonical ? { canonical } : {}), ...(channel ? { channel } : {}), ...(description ? { description } : {}) }));

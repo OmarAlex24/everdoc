@@ -22,7 +22,7 @@ import {
 } from "../components/ui/command.js";
 import { Kbd, KbdGroup } from "../components/ui/kbd.js";
 import { entityProtocol } from "../lib/protocol.js";
-import { parseQuery, searchItems, SEARCH_PREFIXES, unpackSearchIndex } from "../lib/search-query.js";
+import { groupSearchResults, parseQuery, searchItems, SEARCH_PREFIXES, unpackSearchIndex } from "../lib/search-query.js";
 import type { PackedSearchIndex, SearchIndex, SearchItem } from "../lib/types.js";
 
 export interface CommandPaletteProps {
@@ -33,8 +33,7 @@ export interface CommandPaletteProps {
   switches: Array<{ label: string; href: string; detail?: string }>;
 }
 
-const TYPE_LABELS: Record<SearchItem["t"], string> = { p: "Pages", w: "Workspaces", e: "Reference", f: "Flows", d: "Guides" };
-const TYPE_ORDER: SearchItem["t"][] = ["p", "e", "w", "f", "d"];
+const TYPE_LABELS: Record<SearchItem["t"], string> = { ft: "Features", p: "Pages", w: "Workspaces", e: "Reference", f: "Flows", d: "Guides" };
 const PREFIX_HINTS = ["rpc", "http", "ipc", "mcp", "cli", "env", "schema", "flow", "doc"];
 
 interface Row {
@@ -52,6 +51,7 @@ interface Group {
 }
 
 function badge(item: SearchItem) {
+  if (item.t === "ft") return <KindBadge label="FEATURE" />;
   if (item.t === "e") return <KindBadge kind={item.k} />;
   if (item.t === "f") {
     const protocol = entityProtocol(item.k);
@@ -116,15 +116,8 @@ export default function CommandPalette({ indexUrl, channelLabel, switches }: Com
     const jumps = parsed.prefix ? [] : switches.filter((item) => needle === "" || item.label.toLowerCase().includes(needle) || "channel switch compare".includes(needle));
     if (jumps.length > 0) out.push({ value: "Switch channel", items: jumps.map((item, position) => ({ key: `switch:${item.href}`, label: item.label, href: item.href, ...(item.detail ? { detail: item.detail } : {}), ...(position === 0 ? { shortcut: "C" } : {}) })) });
     if (!index) return out;
-    const byType = new Map<SearchItem["t"], Row[]>();
-    for (const item of searchItems(index.items, query, 60)) {
-      const list = byType.get(item.t) ?? [];
-      list.push({ key: `${item.t}:${item.h}:${item.n}`, label: item.n, href: item.h, item, ...(item.d ? { detail: item.d } : {}) });
-      byType.set(item.t, list);
-    }
-    for (const type of TYPE_ORDER) {
-      const rows = byType.get(type);
-      if (rows) out.push({ value: TYPE_LABELS[type], items: rows });
+    for (const group of groupSearchResults(searchItems(index.items, query, 60))) {
+      out.push({ value: TYPE_LABELS[group.t], items: group.items.map((item) => ({ key: `${item.t}:${item.h}:${item.n}`, label: item.n, href: item.h, item, ...(item.d ? { detail: item.d } : {}) })) });
     }
     return out;
   }, [index, query, parsed.prefix, parsed.text, switches]);
