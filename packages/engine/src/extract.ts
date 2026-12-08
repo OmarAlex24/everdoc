@@ -580,7 +580,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   }
   time("insights-history");
 
-  const featureInputFlows = [...flows, ...extraFlows];
+  const allFlows = [...flows, ...extraFlows];
   const featureBuild = buildFeatures({
     config,
     workspaces,
@@ -588,13 +588,18 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
     links: resolvedLinks,
     imports: fileImports,
     graph,
-    flows: featureInputFlows,
+    flows: allFlows,
     stateMachines,
     docs,
     files: trackedPaths,
     workspaceOf: workspaceOfPath,
   });
-  if (history) buildFeatureChangelog({ history, features: featureBuild.features, files: featureBuild.files, changeLog });
+  let featureList = featureBuild.features;
+  if (history) {
+    const assembled = buildFeatureChangelog({ history, features: featureList, files: featureBuild.files, changeLog });
+    featureList = assembled.features;
+    history = { ...history, commits: assembled.commits, changelog: assembled.changelog };
+  }
   time("features");
 
   // 12c. Visual walkthroughs (static images and `everdoc capture` screenshots).
@@ -658,7 +663,6 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   // 15. Assemble the snapshot.
   const allNodes = [...nodesById.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const allEdges = [...edgesById.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const allFlows = [...flows, ...extraFlows];
   const snapshot: Snapshot = {
     schemaVersion: SCHEMA_VERSION,
     contentHash: "",
@@ -677,7 +681,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
     flows: allFlows,
     entities: sortedEntities,
     ...(stateMachines.length > 0 ? { stateMachines } : {}),
-    ...(featureBuild.features.length > 0 ? { features: featureBuild.features } : {}),
+    ...(featureList.length > 0 ? { features: featureList } : {}),
     docs,
     ...(history ? { history } : {}),
     ...(visualFlows.length > 0 ? { visualFlows } : {}),

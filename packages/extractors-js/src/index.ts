@@ -28,7 +28,6 @@ export {
   extractImplicitStateMachines,
   extractJsStateMachines,
   extractStateMachines,
-  renderStateMachineMermaid,
   type Finding,
   type FindingEvidence,
   type ImplicitStateMachine,

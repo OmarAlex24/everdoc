@@ -428,9 +428,11 @@ Private code gets the same atlas without publishing anything you do not choose t
 
 ## MCP
 
-Tools: `search`, `get_entity`, `list_entities`, `find_usages`, `get_flow`, `diff_channels`, `get_architecture`,
-`get_doc`, `get_hotspots` (hotspots, co-change pairs, orphans), `get_rules` (JSON, `agents-md`, `skill-md`, or
-`cursor-mdc`), and `get_impact` (blast radius); resources: `docs://{channel}/{path}` for every Markdown page.
+Tools: `search`, `get_entity`, `list_entities`, `find_usages`, `get_flow`, `list_features`, `get_feature`,
+`get_changelog` (vertical feature clusters and feature-grouped release/window history), `diff_channels`,
+`get_architecture`, `get_doc`, `get_hotspots` (hotspots, co-change pairs, orphans), `get_rules` (JSON,
+`agents-md`, `skill-md`, or `cursor-mdc`), `get_findings`, and `get_impact` (blast radius); resources:
+`docs://{channel}/{path}` for every Markdown page.
 
 Every site deployed to Cloudflare Pages is itself a remote MCP server (Streamable HTTP, stateless, no install):
 `https://t3code.everdoc.dev/mcp` for the default channel, `https://t3code.everdoc.dev/nightly/mcp` to pin one.

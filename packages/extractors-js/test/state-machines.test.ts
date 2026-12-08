@@ -1,7 +1,8 @@
 import type { FindingCandidate, StateMachine } from "@everdoc/ir";
 import { createMemoryFactStore, resolveConfig } from "@everdoc/sdk";
 import { describe, expect, it } from "vitest";
-import { auditStateMachines, extractImplicitStateMachines, renderStateMachineMermaid, stateMachinesExtractor, type ImplicitStateMachine } from "../src/index.js";
+import { renderStateMachineDiagram } from "@everdoc/ir";
+import { auditStateMachines, extractImplicitStateMachines, stateMachinesExtractor, type ImplicitStateMachine } from "../src/index.js";
 
 function machine(machines: readonly ImplicitStateMachine[], name: string): ImplicitStateMachine {
   const found = machines.find((item) => item.name === name);
@@ -337,8 +338,8 @@ describe("JavaScript/TypeScript implicit state machines", () => {
       }),
       "RenderStatus",
     );
-    const first = renderStateMachineMermaid(item);
-    const second = renderStateMachineMermaid(item);
+    const first = renderStateMachineDiagram(item);
+    const second = renderStateMachineDiagram(item);
     expect(first).toBe(second);
     expect(first).toMatchInlineSnapshot(`
       "stateDiagram-v2

@@ -66,7 +66,8 @@ export function renderMarkdownPages(snapshot: Snapshot, diffs: readonly Snapshot
   const repoName = snapshot.meta.repo.name;
   for (const [path, text] of pages) {
     if (path === "skill.md") continue;
-    const canonical = channel ? canonicalUrl(options.siteUrl, `${channel}/${path}`) : undefined;
+    // Feature HTML routes land in PR 2; until then linking them as canonical would 404.
+    const canonical = channel && path !== "features.md" && !path.startsWith("features/") ? canonicalUrl(options.siteUrl, `${channel}/${path}`) : undefined;
     // The home page describes the whole atlas, like its HTML page's meta description.
     const description = path === "index.md" ? `Architecture, flows, and API reference for ${repoName}, compiled from source by Everdoc.` : undefined;
     pages.set(path, withFrontmatter(text, { repoName, ...(canonical ? { canonical } : {}), ...(channel ? { channel } : {}), ...(description ? { description } : {}) }));
@@ -446,13 +447,18 @@ function changesPage(ctx: Ctx): string {
   }
   const repo = repoWebUrl(snapshot.meta);
   const commitLink = (sha: string) => (repo ? `[\`${sha.slice(0, 7)}\`](${repo}/commit/${sha})` : code(sha.slice(0, 7)));
+  if (history.releases.length > 0) lines.push("## Releases", "", table(["Tag", "Channel", "Date", "Commit"], history.releases.map((release) => [release.url ? `[${release.tag}](${release.url})` : release.tag, release.channel, release.date.slice(0, 10), code(shortSha(release.commit))])));
   const changelog = history.changelog ?? [];
   if (changelog.length > 0) {
     lines.push("## Feature changelog", "");
+    const itemLines = (items: readonly import("@everdoc/ir").ChangelogItem[]) => {
+      const rendered = items.slice(0, 20).map((commit) => `- ${commit.subject}${commit.breaking ? " **(breaking)**" : ""} (${commitLink(commit.sha)})`);
+      if (items.length > 20) rendered.push(`- … and ${items.length - 20} more`);
+      return rendered;
+    };
     for (const bucket of changelog) {
-      lines.push(`### ${bucket.label} (${bucket.counts.commits} commits)`, "");
-      lines.push(`${bucket.kind === "release" ? "Release" : "Window"} · ${bucket.date.slice(0, 10)} · ${bucket.counts.breaking} breaking, ${bucket.counts.features} features, ${bucket.counts.fixes} fixes.`, "");
-      const itemLines = (items: readonly import("@everdoc/ir").ChangelogItem[]) => items.slice(0, 20).map((commit) => `- ${commit.subject}${commit.breaking ? " **(breaking)**" : ""} (${commitLink(commit.sha)})`);
+      lines.push(`### ${bucket.label} (${bucket.counts.commits} commit${bucket.counts.commits === 1 ? "" : "s"})`, "");
+      lines.push(`${bucket.kind === "release" ? "Release" : "Window"} · ${bucket.date.slice(0, 10)} · ${bucket.counts.breaking} breaking, ${bucket.counts.features} feature${bucket.counts.features === 1 ? "" : "s"}, ${bucket.counts.fixes} fix${bucket.counts.fixes === 1 ? "" : "es"}.`, "");
       for (const group of bucket.groups) {
         const featureSlug = group.featureId ? ctx.plan.features.get(group.featureId) : undefined;
         const title = featureSlug ? `[${group.title}](features/${featureSlug}.md)` : group.title;
@@ -463,7 +469,6 @@ function changesPage(ctx: Ctx): string {
       if (bucket.platform?.length) lines.push("#### Platform / cross-cutting", "", ...itemLines(bucket.platform), "");
     }
   } else {
-    lines.push("## Releases", "", table(["Tag", "Channel", "Date", "Commit"], history.releases.map((release) => [release.url ? `[${release.tag}](${release.url})` : release.tag, release.channel, release.date.slice(0, 10), code(shortSha(release.commit))])));
     lines.push(`## Commits since the previous release (${history.commits.length})`, "");
     const groups: Array<[string, (type: string | undefined) => boolean]> = [
       ["Features", (type) => type === "feat"],
@@ -475,7 +480,8 @@ function changesPage(ctx: Ctx): string {
       const list = history.commits.filter((commit) => match(commit.type));
       if (list.length === 0) continue;
       lines.push(`### ${title} (${list.length})`, "");
-      for (const commit of list) lines.push(`- ${commit.subject}${commit.breaking ? " **(breaking)**" : ""} (${commitLink(commit.sha)})`);
+      for (const commit of list.slice(0, 20)) lines.push(`- ${commit.subject}${commit.breaking ? " **(breaking)**" : ""} (${commitLink(commit.sha)})`);
+      if (list.length > 20) lines.push(`- … and ${list.length - 20} more`);
       lines.push("");
     }
   }
@@ -499,10 +505,17 @@ function featurePage(ctx: Ctx, feature: Feature): string {
   lines.push("## Structure", "");
   lines.push(table(["Dimension", "Count"], [["Workspaces", feature.workspaces.length], ["Modules", feature.modules.length], ["Entities", feature.entities.length], ["Flows", feature.flows.length], ["Database tables", feature.tables?.length ?? 0], ["State machines", feature.stateMachines?.length ?? 0], ["Docs", feature.docs?.length ?? 0]]));
   lines.push("## Seeds", "", table(["Kind", "Value"], feature.seeds.map((seed) => [seed.kind, code(seed.value)])));
-  const protocols = feature.entities.map((id) => entities.get(id)).filter((entity): entity is NonNullable<typeof entity> => entity !== undefined && entity.kind !== "schema");
+  const featureEntities = feature.entities.map((id) => entities.get(id)).filter((entity): entity is NonNullable<typeof entity> => entity !== undefined);
+  const protocols = featureEntities.filter((entity) => entity.kind !== "schema" && entity.kind !== "env-var" && entity.kind !== "config-file");
   if (protocols.length > 0) {
     lines.push("## API surface", "");
     for (const entity of protocols.sort((a, b) => cmp(a.kind, b.kind) || cmp(a.name, b.name))) lines.push(`- ${capitalize(kindTitle(entity.kind))}: ${entityLink(ctx, path, entity.id)}`);
+    lines.push("");
+  }
+  const configuration = featureEntities.filter((entity) => entity.kind === "env-var" || entity.kind === "config-file");
+  if (configuration.length > 0) {
+    lines.push("## Configuration", "");
+    for (const entity of configuration.sort((a, b) => cmp(a.kind, b.kind) || cmp(a.name, b.name))) lines.push(`- ${capitalize(kindTitle(entity.kind))}: ${entityLink(ctx, path, entity.id)}`);
     lines.push("");
   }
   if (feature.tables?.length) lines.push("## Database tables", "", ...feature.tables.map((id) => `- ${entityLink(ctx, path, id)}`), "");

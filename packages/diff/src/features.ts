@@ -1,5 +1,5 @@
 import type { CommitEvidence, Feature, FeatureDiff, FeatureDiffStatus, Id, Snapshot } from "@everdoc/ir";
-import type { EvidenceCommit, EvidenceIndex } from "./evidence.js";
+import { newestFirst, type EvidenceCommit, type EvidenceIndex } from "./evidence.js";
 
 function cmp(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -16,19 +16,28 @@ function overlap(a: readonly string[], b: readonly string[]): { score: number; c
   return { score: count / Math.max(1, Math.min(aa.size, bb.size)), count };
 }
 
-function newestFirst(a: EvidenceCommit, b: EvidenceCommit): number {
-  return cmp(b.date, a.date) || cmp(a.sha, b.sha);
-}
-
-function evidenceFor(feature: Feature | undefined, other: Feature | undefined, ids: Id[], commits: readonly EvidenceCommit[], index: EvidenceIndex, max: number): CommitEvidence[] {
+/**
+ * Commits evidencing a feature change. Git-range commits carry touched `files` (never
+ * `features`), so they are matched against the feature's entity files through the evidence
+ * index. History commits match by their `features` attribution but only when they postdate
+ * the base snapshot — anything older cannot evidence a change inside the `base..head` range.
+ */
+function evidenceFor(feature: Feature | undefined, other: Feature | undefined, ids: Id[], files: string[], commits: readonly EvidenceCommit[], index: EvidenceIndex, max: number, baseCommittedAt: string | undefined): CommitEvidence[] {
   const featureIds = new Set([feature?.id, other?.id].filter((id): id is Id => id !== undefined));
+  const baseInstant = baseCommittedAt !== undefined ? Date.parse(baseCommittedAt) : Number.NaN;
+  const inRange = (commit: EvidenceCommit): boolean => {
+    if (commit.files !== undefined) return true;
+    if (!Number.isFinite(baseInstant)) return true;
+    const time = Date.parse(commit.date);
+    return !Number.isFinite(time) || time > baseInstant;
+  };
   const direct = commits
-    .filter((commit) => commit.features?.some((id) => featureIds.has(id)))
+    .filter((commit) => inRange(commit) && commit.features?.some((id) => featureIds.has(id)))
     .sort(newestFirst)
     .slice(0, max)
     .map((commit) => ({ sha: commit.sha, subject: commit.subject, match: "history" as const, ...(commit.pr !== undefined ? { pr: commit.pr } : {}) }));
   if (direct.length > 0) return direct;
-  return index.find({ ids, paths: [], files: [] }, max);
+  return index.find({ ids, paths: [], files }, max);
 }
 
 function plural(count: number, singular: string, pluralText = `${singular}s`): string {
@@ -64,13 +73,6 @@ export function diffFeatures(base: Snapshot, head: Snapshot, index: EvidenceInde
     pairs.push({ base: feature, head: exact });
     unmatchedBase.delete(feature.id);
     unmatchedHead.delete(exact.id);
-  }
-  for (const feature of headFeatures.filter((candidate) => unmatchedHead.has(candidate.id))) {
-    const exact = bySlugBase.get(feature.slug);
-    if (!exact || !unmatchedBase.has(exact.id)) continue;
-    pairs.push({ base: exact, head: feature });
-    unmatchedBase.delete(exact.id);
-    unmatchedHead.delete(feature.id);
   }
 
   // Renamed-slug fallback: choose the strongest deterministic entity overlap at or above 35%.
@@ -116,6 +118,12 @@ export function diffFeatures(base: Snapshot, head: Snapshot, index: EvidenceInde
     else if (removedEntities.length > 0 || pair.base.title !== pair.head.title || pair.base.summary !== pair.head.summary || cmp(pair.base.modules.join("\0"), pair.head.modules.join("\0")) !== 0) status = "modified";
     else continue;
     const ids = sorted([...(pair.base?.entities ?? []), ...(pair.head?.entities ?? [])]);
+    const idSet = new Set(ids);
+    const files = sorted(
+      [...base.entities, ...head.entities]
+        .filter((entity) => idSet.has(entity.id))
+        .flatMap((entity) => [entity.source.path, ...(entity.usages ?? []).map((usage) => usage.path)]),
+    );
     out.push({
       id: feature.id,
       slug: feature.slug,
@@ -127,7 +135,7 @@ export function diffFeatures(base: Snapshot, head: Snapshot, index: EvidenceInde
       addedTables,
       addedStateMachines,
       headline: headline(status, addedEntities, removedEntities, addedFlows, addedTables, addedStateMachines),
-      evidence: evidenceFor(pair.head, pair.base, ids, commits, index, maxEvidence),
+      evidence: evidenceFor(pair.head, pair.base, ids, files, commits, index, maxEvidence, base.meta.committedAt),
     });
   }
   const rank: Record<FeatureDiffStatus, number> = { added: 0, expanded: 1, modified: 2, removed: 3 };

@@ -27,7 +27,7 @@ function pair() {
   base.features = [feature(base, "threads", [rpc, http]), feature(base, "retired", [schema])];
   head.features = [feature(head, "threads", [rpc, http, route]), feature(head, "search", [schema])];
   for (const snapshot of [base, head]) {
-    snapshot.history!.commits = [{ sha: "a".repeat(40), subject: "feat: expand threads", date: "2026-01-02T00:00:00Z", type: "feat", features: ["feature:threads"] }];
+    snapshot.history!.commits = [{ sha: "a".repeat(40), subject: "feat: expand threads", date: "2026-12-02T00:00:00Z", type: "feat", features: ["feature:threads"] }];
     snapshot.contentHash = computeSnapshotContentHash(snapshot);
   }
   return { base, head };
@@ -54,5 +54,27 @@ describe("diffFeatures", () => {
     const threading = diff.features?.find((feature) => feature.slug === "threading");
     expect(threading?.status).toBe("expanded");
     expect(threading?.addedEntities).toHaveLength(1);
+  });
+
+  it("populates evidence on the git-range path by matching entity files", () => {
+    const { base, head } = pair();
+    const fileCommit = { sha: "c".repeat(40), subject: "feat: expand threads in range", date: "2026-01-03T00:00:00Z", type: "feat" as const, files: ["packages/contracts/src/rpc.ts"] };
+    const diff = diffSnapshots(base, head, { commits: [fileCommit] });
+    const threads = diff.features?.find((feature) => feature.slug === "threads");
+    expect(threads?.evidence.length).toBeGreaterThan(0);
+    expect(threads?.evidence[0]?.sha).toBe("c".repeat(40));
+  });
+
+  it("never cites commits that predate the base snapshot on the history path", () => {
+    const { base, head } = pair();
+    base.meta = { ...base.meta, committedAt: "2026-01-05T00:00:00Z" };
+    const oldCommit = { sha: "d".repeat(40), subject: "feat: old pre-base work", date: "2026-01-01T00:00:00Z", type: "feat" as const, features: ["feature:threads"] };
+    const newCommit = { sha: "e".repeat(40), subject: "feat: in-range work", date: "2026-01-06T00:00:00Z", type: "feat" as const, features: ["feature:threads"] };
+    head.history!.commits = [oldCommit, newCommit];
+    const diff = diffSnapshots(base, head);
+    const threads = diff.features?.find((feature) => feature.slug === "threads");
+    const shas = (threads?.evidence ?? []).map((entry) => entry.sha);
+    expect(shas).not.toContain("d".repeat(40));
+    expect(shas).toContain("e".repeat(40));
   });
 });

@@ -301,4 +301,65 @@ describe("vertical feature markdown", () => {
     expect(renderDiffMarkdown(withFeatures)).toContain("## New & updated features");
     expect(renderDiffMarkdown(withFeatures)).toContain("**Threads** · expanded: +1 entity");
   });
+
+  it("separates removed features from new & updated in compare markdown", () => {
+    const mixed: SnapshotDiff = { ...diff, features: [
+      { id: "feature:threads", slug: "threads", title: "Threads", status: "expanded", addedEntities: [], removedEntities: [], addedFlows: [], addedTables: [], addedStateMachines: [], headline: "+1 entity", evidence: [] },
+      { id: "feature:legacy", slug: "legacy", title: "Legacy", status: "removed", addedEntities: [], removedEntities: ["rpc:legacy.run"], addedFlows: [], addedTables: [], addedStateMachines: [], headline: "removed", evidence: [] },
+    ] };
+    const md = renderDiffMarkdown(mixed);
+    expect(md).toContain("## New & updated features");
+    expect(md).toContain("## Removed features");
+    const updated = md.indexOf("## New & updated features");
+    const removed = md.indexOf("## Removed features");
+    expect(md.indexOf("**Legacy**")).toBeGreaterThan(removed);
+    expect(md.indexOf("**Threads**")).toBeGreaterThan(updated);
+    expect(md.indexOf("**Threads**")).toBeLessThan(removed);
+  });
+
+  it("marks truncated changelog lists so counts never disagree silently", () => {
+    const snapshot = featuredSnapshot();
+    const items = Array.from({ length: 25 }, (_, index) => ({ sha: String(index).padStart(40, "0"), subject: `feat: item ${index}`, date: "2026-11-01T12:00:00Z", type: "feat" as const }));
+    snapshot.history!.changelog = [{
+      id: "release:v1.0.0",
+      kind: "release",
+      label: "v1.0.0",
+      date: "2026-11-01",
+      tag: "v1.0.0",
+      groups: [{ featureId: "feature:threads", slug: "threads", title: "Threads", breaking: [], features: items, fixes: [], other: [] }],
+      counts: { commits: 25, breaking: 0, features: 25, fixes: 0 },
+    }];
+    const pages = renderMarkdownPages(snapshot);
+    expect(pages["changes.md"]).toContain("… and 5 more");
+  });
+
+  it("keeps the releases table in changes.md even when changelog buckets exist", () => {
+    const snapshot = featuredSnapshot();
+    snapshot.history!.releases = [{ tag: "v1.0.0", channel: "stable", date: "2026-11-01T12:00:00Z", commit: "0".repeat(40) }];
+    const pages = renderMarkdownPages(snapshot);
+    expect(pages["changes.md"]).toContain("## Releases");
+    expect(pages["changes.md"]).toContain("## Feature changelog");
+  });
+
+  it("omits canonical links for feature pages until HTML routes exist", () => {
+    const snapshot = featuredSnapshot();
+    const pages = renderMarkdownPages(snapshot, [], { siteUrl: "https://docs.example.com" });
+    expect(pages["features/threads.md"]).not.toContain("canonical:");
+    expect(pages["features.md"]).not.toContain("canonical:");
+    expect(pages["index.md"]).toContain("canonical:");
+  });
+
+  it("renders env vars and config files under Configuration, not the API surface", () => {
+    const snapshot = featuredSnapshot();
+    const envEntity = snapshot.entities.find((entity) => entity.kind === "config-file") ?? snapshot.entities.find((entity) => entity.kind === "env-var");
+    if (!envEntity) throw new Error("fixture needs a config-file or env-var entity");
+    snapshot.features = [{ ...snapshot.features![0]!, entities: [...snapshot.features![0]!.entities, envEntity.id] }];
+    const pages = renderMarkdownPages(snapshot);
+    const page = pages["features/threads.md"]!;
+    expect(page).toContain("## Configuration");
+    const apiSurface = page.indexOf("## API surface");
+    const config = page.indexOf("## Configuration");
+    const mention = page.indexOf(envEntity.name);
+    expect(mention).toBeGreaterThan(config);
+  });
 });

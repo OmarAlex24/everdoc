@@ -158,7 +158,7 @@ describe("validateSnapshot", () => {
         modules: [s.graph.nodes[0].id, s.graph.nodes[1].id],
         entities: [s.entities[2].id, s.entities[3].id],
         flows: [s.flows[0].id],
-        tables: [s.entities[9].id],
+        tables: ["schema:threads_table"],
         stateMachines: [machine.id],
         docs: [s.docs[0].id],
         recentCommits: [s.history.commits[0]],
@@ -166,6 +166,7 @@ describe("validateSnapshot", () => {
         score: 42,
       };
       const item = { sha: "0123456", subject: "feat(server): add threads", date: "2026-11-01T12:00:00Z", pr: 42, type: "feat", entities: [s.entities[2].id] };
+      s.entities.push({ id: "schema:threads_table" as never, kind: "schema", name: "threads_table", source: { path: "apps/server/src/db.ts", line: 1 }, shape: { kind: "object", fields: [] }, shapeHash: "0".repeat(32), tags: ["db-table"] } as never);
       s.stateMachines = [machine];
       s.features = [feature];
       s.history.commits[0].features = [feature.id];
@@ -222,5 +223,100 @@ describe("validateSnapshot", () => {
       expect((error as SnapshotValidationError).errors.length).toBeGreaterThan(0);
       expect((error as Error).message).toMatch(/^Invalid snapshot \(\d+ errors\)/);
     }
+  });
+});
+
+describe("feature, state-machine, and changelog validation", () => {
+  const clone = () => {
+    const snapshot = buildSnapshot();
+    return snapshot;
+  };
+  const errorsOf = (snapshot: Snapshot): string[] => validateSnapshot(snapshot).errors.map((error) => `${error.path}: ${error.message}`);
+
+  const validFeature = () => ({
+    id: "feature:workflow",
+    slug: "workflow",
+    title: "Workflow",
+    seeds: [],
+    workspaces: [],
+    modules: [],
+    entities: [],
+    flows: [],
+  });
+
+  it("rejects duplicate feature slugs and mismatched feature ids", () => {
+    const snapshot = clone();
+    snapshot.features = [validFeature(), { ...validFeature(), id: "feature:other" }];
+    snapshot.contentHash = computeSnapshotContentHash(snapshot);
+    const errors = errorsOf(snapshot);
+    expect(errors.some((line) => line.includes("duplicate feature slug"))).toBe(true);
+    expect(errors.some((line) => line.includes("feature id must be feature:workflow"))).toBe(true);
+  });
+
+  it("rejects non-table entities in feature.tables and dangling table refs", () => {
+    const snapshot = clone();
+    const rpcEntity = snapshot.entities.find((entity) => entity.kind === "rpc");
+    const feature = { ...validFeature(), tables: [rpcEntity!.id, "schema:missing-table"] };
+    snapshot.features = [feature as Snapshot["features"] extends readonly (infer T)[] | undefined ? T : never];
+    snapshot.contentHash = computeSnapshotContentHash(snapshot);
+    const errors = errorsOf(snapshot);
+    expect(errors.some((line) => line.includes("not a database-table schema entity"))).toBe(true);
+    expect(errors.some((line) => line.includes("tables[1]"))).toBe(true);
+  });
+
+  it("rejects dangling refs in recentCommits entities and features", () => {
+    const snapshot = clone();
+    const feature = { ...validFeature(), recentCommits: [{ sha: "z".repeat(40), subject: "x", date: "2026-01-01T00:00:00Z", entities: ["schema:nope"], features: ["feature:nope"] }] };
+    snapshot.features = [feature as never];
+    snapshot.contentHash = computeSnapshotContentHash(snapshot);
+    const errors = errorsOf(snapshot);
+    expect(errors.some((line) => line.includes("recentCommits[0].entities[0]"))).toBe(true);
+    expect(errors.some((line) => line.includes("recentCommits[0].features[0]"))).toBe(true);
+  });
+
+  it("rejects state-machine transitions referencing undeclared states", () => {
+    const snapshot = clone();
+    snapshot.stateMachines = [{
+      id: "sm:1",
+      name: "Machine",
+      states: ["idle", "running"],
+      initialStates: ["idle", "ghost"],
+      transitions: [{ from: "idle", to: "missing", event: "go", source: { path: "a.ts", line: 1 } }],
+      source: { path: "a.ts", line: 1 },
+    } as never];
+    snapshot.contentHash = computeSnapshotContentHash(snapshot);
+    const errors = errorsOf(snapshot);
+    expect(errors.some((line) => line.includes('undeclared state "missing"'))).toBe(true);
+    expect(errors.some((line) => line.includes('undeclared initial state "ghost"'))).toBe(true);
+  });
+
+  it("rejects changelog bucket counts that disagree with bucket items", () => {
+    const snapshot = clone();
+    const feature = validFeature();
+    snapshot.features = [feature as never];
+    snapshot.history = {
+      commits: [],
+      releases: [],
+      changelog: [{
+        id: "window:2026-W01",
+        kind: "window",
+        label: "2026-W01",
+        date: "2026-01-05T00:00:00Z",
+        groups: [{ featureId: feature.id, slug: "workflow", title: "Workflow", breaking: [], features: [{ sha: "a".repeat(40), subject: "feat", date: "2026-01-05T00:00:00Z", type: "feat" }], fixes: [], other: [] }],
+        counts: { commits: 5, breaking: 0, features: 1, fixes: 0 },
+      }],
+    } as never;
+    snapshot.contentHash = computeSnapshotContentHash(snapshot);
+    const errors = errorsOf(snapshot);
+    expect(errors.some((line) => line.includes("counts.commits"))).toBe(true);
+  });
+
+  it("accepts a consistent feature/changelog/state-machine snapshot", () => {
+    const snapshot = clone();
+    snapshot.entities.push({ id: "schema:valid_table" as never, kind: "schema", name: "valid_table", source: { path: "apps/server/src/db.ts", line: 1 }, shape: { kind: "object", fields: [] }, shapeHash: "0".repeat(32), tags: ["db-table"] } as never);
+    const feature = { ...validFeature(), tables: ["schema:valid_table"] };
+    snapshot.features = [feature as never];
+    snapshot.contentHash = computeSnapshotContentHash(snapshot);
+    expect(errorsOf(snapshot)).toEqual([]);
   });
 });

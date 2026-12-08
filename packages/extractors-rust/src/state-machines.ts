@@ -1,4 +1,6 @@
-import { makeEntityId, type Id, type SourceRef } from "@everdoc/ir";
+import { makeEntityId, type Id, type SourceRef, type StateMachineTransition } from "@everdoc/ir";
+
+export type { StateMachineTransition } from "@everdoc/ir";
 import { defineExtractor } from "@everdoc/sdk";
 import type { Token } from "./lexer.js";
 import { armArrow, armBody, enclosingFn, inSkipped, parseRust, readPath, type EnumItem, type RustFile } from "./parse.js";
@@ -17,13 +19,6 @@ export interface RustStateMachineSourceFile {
 }
 
 export type RustStateMachineSourceFiles = readonly RustStateMachineSourceFile[] | Record<string, string>;
-
-export interface StateMachineTransition {
-  from: string;
-  to: string;
-  event?: string;
-  source: SourceRef;
-}
 
 export interface NonExhaustiveSwitch {
   source: SourceRef;

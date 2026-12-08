@@ -449,8 +449,7 @@ export function rulesOf(snapshot: Snapshot, category?: RuleCategory) {
   return snapshot.rules.filter((rule) => !category || rule.category === category);
 }
 
-/** Resolves a workspace (ID, package name, short name, or path) or an entity (ID or exact name). */
-
+/** Feature index ranked by structural score, with counts and docs links. */
 export function featuresOf(snapshot: Snapshot, channel: string, options: { limit?: number; offset?: number } = {}) {
   const plan = planPages(snapshot);
   const all = [...(snapshot.features ?? [])].sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || cmp(a.slug, b.slug));
@@ -478,11 +477,18 @@ export function featuresOf(snapshot: Snapshot, channel: string, options: { limit
   };
 }
 
+/** Finds a feature by exact id/slug/title, or by a unique partial match; ambiguous queries throw with candidates. */
 export function findFeature(snapshot: Snapshot, query: string) {
   const q = query.toLowerCase();
-  return (snapshot.features ?? []).find((feature) => feature.id === query || feature.slug === query || feature.title.toLowerCase() === q) ?? (snapshot.features ?? []).find((feature) => feature.slug.includes(q) || feature.title.toLowerCase().includes(q));
+  const exact = (snapshot.features ?? []).find((feature) => feature.id === query || feature.slug === query || feature.title.toLowerCase() === q);
+  if (exact) return exact;
+  const partial = (snapshot.features ?? []).filter((feature) => feature.slug.includes(q) || feature.title.toLowerCase().includes(q));
+  if (partial.length === 1) return partial[0];
+  if (partial.length > 1) throw new Error(`Ambiguous feature "${query}": ${partial.slice(0, 10).map((feature) => feature.slug).join(", ")}${partial.length > 10 ? ", …" : ""}. Use an exact slug.`);
+  return undefined;
 }
 
+/** Vertical detail of one feature: workspaces, entities, flows, tables, and state machines. */
 export function featureDetails(snapshot: Snapshot, channel: string, query: string) {
   const feature = findFeature(snapshot, query);
   if (!feature) throw new Error(`No feature "${query}". Use \`list_features\` to inspect available features.`);
@@ -507,22 +513,36 @@ export function featureDetails(snapshot: Snapshot, channel: string, query: strin
   };
 }
 
+/** Feature-grouped changelog buckets, optionally filtered to one bucket or one feature. */
 export function changelogOf(snapshot: Snapshot, channel: string, options: { bucket?: string; feature?: string; limit?: number } = {}) {
   const buckets = snapshot.history?.changelog ?? [];
   const feature = options.feature ? findFeature(snapshot, options.feature) : undefined;
   if (options.feature && !feature) throw new Error(`No feature "${options.feature}".`);
   const filtered = buckets.filter((bucket) => !options.bucket || bucket.id === options.bucket || bucket.label === options.bucket || bucket.tag === options.bucket);
   const limit = options.limit ?? 10;
+  const shaped = filtered.map((bucket) => {
+    if (!feature) {
+      return { ...bucket, groups: bucket.groups.map((group) => ({ ...group, docs: group.featureId ? `docs://${channel}/features/${planPages(snapshot).features.get(group.featureId) ?? group.slug}.md` : undefined })) };
+    }
+    // Feature-filtered output excludes unrelated platform commits, drops empty buckets, and
+    // recomputes counts strictly over the matched feature group(s).
+    const groups = bucket.groups.filter((group) => group.featureId === feature.id).map((group) => ({ ...group, docs: group.featureId ? `docs://${channel}/features/${planPages(snapshot).features.get(group.featureId) ?? group.slug}.md` : undefined }));
+    if (groups.length === 0) return undefined;
+    const items = groups.flatMap((group) => [...group.breaking, ...group.features, ...group.fixes, ...group.other]);
+    const seen = new Set<string>();
+    const unique = items.filter((entry) => !seen.has(entry.sha) && (seen.add(entry.sha), true));
+    const { platform: _platform, ...rest } = bucket;
+    return { ...rest, groups, counts: { commits: unique.length, breaking: unique.filter((entry) => entry.breaking).length, features: unique.filter((entry) => entry.type === "feat").length, fixes: unique.filter((entry) => entry.type === "fix").length } };
+  });
+  const present = shaped.filter((bucket): bucket is NonNullable<typeof bucket> => bucket !== undefined);
   return {
     channel,
-    total: filtered.length,
-    buckets: filtered.slice(0, limit).map((bucket) => ({
-      ...bucket,
-      groups: bucket.groups.filter((group) => !feature || group.featureId === feature.id).map((group) => ({ ...group, docs: group.featureId ? `docs://${channel}/features/${planPages(snapshot).features.get(group.featureId) ?? group.slug}.md` : undefined })),
-    })),
+    total: present.length,
+    buckets: present.slice(0, limit),
   };
 }
 
+/** Resolves a workspace (ID, package name, short name, or path) or an entity (ID or exact name). */
 export function findImpactTarget(snapshot: Snapshot, query: string): { id: string; kind: "workspace" | "entity"; name: string } | undefined {
   const workspace = snapshot.workspaces.find((item) => item.id === query || item.name === query || item.path === query || item.name.replace(/^@[^/]+\//, "") === query);
   if (workspace) return { id: workspace.id, kind: "workspace", name: workspace.name };

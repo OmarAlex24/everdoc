@@ -1,7 +1,7 @@
-import { computeShapeHash, makeEntityId, type Feature, type Flow, type History, type Id, type RefEntity, type StateMachine, type Workspace } from "@everdoc/ir";
+import { computeShapeHash, makeEntityId, type CommitInfo, type Feature, type Flow, type History, type Id, type RefEntity, type StateMachine, type Workspace } from "@everdoc/ir";
 import { resolveConfig } from "@everdoc/sdk";
 import { describe, expect, it } from "vitest";
-import { buildFeatureChangelog, isSemverTag } from "../src/changelog.js";
+import { buildFeatureChangelog, isoWeek, isSemverTag } from "../src/changelog.js";
 import { buildFeatures } from "../src/features.js";
 import type { BuiltGraph, ResolvedLink } from "../src/graph.js";
 
@@ -193,10 +193,97 @@ describe("buildFeatures", () => {
     ]);
     const feature = result.features.find((candidate) => candidate.entities.includes(fixture.rpcEntity.id))!;
     const history: History = { releases: [], commits: [{ sha: "c".repeat(40), subject: "fix: workflow service edge case", date: "2026-01-05T00:00:00Z", type: "fix" as const }] };
-    buildFeatureChangelog({ history, features: [feature], files: result.files, changeLog: [{ sha: "c".repeat(40), subject: "fix: workflow service edge case", date: "2026-01-05T00:00:00Z", files: [implementationFile], changes: {} }] });
-    expect(history.commits[0]?.features).toEqual([feature.id]);
-    expect(history.changelog?.[0]?.groups[0]?.slug).toBe("workflow");
-    expect(history.changelog?.[0]?.platform ?? []).toEqual([]);
+    const assembled = buildFeatureChangelog({ history, features: [feature], files: result.files, changeLog: [{ sha: "c".repeat(40), subject: "fix: workflow service edge case", date: "2026-01-05T00:00:00Z", body: "", files: [implementationFile] }] });
+    expect(assembled.commits[0]?.features).toEqual([feature.id]);
+    expect(assembled.changelog[0]?.groups[0]?.slug).toBe("workflow");
+    expect(assembled.changelog[0]?.platform ?? []).toEqual([]);
+  });
+
+  it("never seeds features from action verbs and extracts snake_case domain stems", () => {
+    const mcp = (name: string, file: string): RefEntity => ({ id: makeEntityId("mcp-tool", name), kind: "mcp-tool", name, source: src(file, 2), input: shape, output: shape });
+    const entities = [
+      mcp("get_feature", "packages/contracts/src/mcp.ts"),
+      mcp("list_features", "packages/contracts/src/mcp.ts"),
+      mcp("get_changelog", "packages/contracts/src/mcp.ts"),
+      mcp("orders_create_draft", "apps/server/src/mcp/orders.ts"),
+      mcp("orders_cancel_draft", "apps/server/src/mcp/orders.ts"),
+      mcp("orders_list_open", "apps/server/src/mcp/orders.ts"),
+    ];
+    const links = entities.flatMap((entity) => [link(entity.id, "define", entity.source.path), link(entity.id, "handle", entity.kind === "mcp-tool" && entity.name.startsWith("orders_") ? "apps/server/src/mcp/orders.ts" : entity.source.path)]);
+    const result = harness(entities, links, [], []);
+    const slugs = result.features.map((feature) => feature.slug);
+    expect(slugs).not.toContain("get");
+    expect(slugs).not.toContain("list");
+    const orderEntities = entities.filter((entity) => entity.name.startsWith("orders_")).map((entity) => entity.id);
+    const ordersFeature = result.features.find((feature) => orderEntities.some((id) => feature.entities.includes(id)));
+    expect(ordersFeature).toBeDefined();
+    expect(ordersFeature?.entities).toEqual(expect.arrayContaining(orderEntities));
+  });
+
+  it("keeps homonym feature ids stable when unrelated routes are added", () => {
+    const fixture = productFixture();
+    const foreignRpc = rpc("workflows.list", "packages/vcs/src/workflows/api.ts", ws.vcs);
+    const foreignHttp = http("GET", "/vcs/workflows", "packages/vcs/src/workflows/http.ts", ws.vcs);
+    const baseEntities = [...fixture.entities, foreignRpc, foreignHttp];
+    const baseLinks = [...fixture.links, link(foreignRpc.id, "define", "packages/vcs/src/workflows/api.ts"), link(foreignHttp.id, "handle", "packages/vcs/src/workflows/http.ts")];
+    const buildWith = (extraRoutes: RefEntity[]) => harness([...baseEntities, ...extraRoutes], baseLinks, [fixture.machine], [fixture.flow], fixture.docs).features;
+    const routeA: RefEntity = { id: makeEntityId("route", "/alpha"), kind: "route", name: "/alpha", path: "/alpha", source: src("apps/web/src/routes/alpha.tsx", 1), workspace: ws.web };
+    const routeB: RefEntity = { id: makeEntityId("route", "/beta"), kind: "route", name: "/beta", path: "/beta", source: src("apps/web/src/routes/beta.tsx", 1), workspace: ws.web };
+    const before = buildWith([]);
+    const after = buildWith([routeA, routeB]);
+    const idOf = (features: typeof before, entity: string) => features.find((feature) => feature.entities.includes(entity))?.id;
+    expect(idOf(before, fixture.rpcEntity.id)).toBeDefined();
+    expect(idOf(before, fixture.rpcEntity.id)).toBe(idOf(after, fixture.rpcEntity.id));
+    expect(idOf(before, foreignRpc.id)).toBe(idOf(after, foreignRpc.id));
+    expect(idOf(after, fixture.rpcEntity.id)).not.toBe(idOf(after, foreignRpc.id));
+  });
+
+  it("does not leak entrypoint env vars onto unrelated features", () => {
+    const fixture = productFixture();
+    const envVar = (name: string): RefEntity => ({ id: makeEntityId("env-var", name), kind: "env-var", name, source: src("apps/server/src/env.ts", 1), workspace: ws.server });
+    const port = envVar("PORT");
+    const logLevel = envVar("LOG_LEVEL");
+    const billingRpc = rpc("billing.charge", "packages/contracts/src/billing.ts");
+    const entities = [...fixture.entities, port, logLevel, billingRpc];
+    const links = [
+      ...fixture.links,
+      link(billingRpc.id, "define", "packages/contracts/src/billing.ts"),
+      link(billingRpc.id, "handle", "apps/server/src/billing/handlers.ts"),
+      link(port.id, "read", "apps/server/src/main.ts"),
+      link(logLevel.id, "read", "apps/server/src/main.ts"),
+    ];
+    const result = harness(entities, links, [fixture.machine], [fixture.flow], fixture.docs);
+    for (const feature of result.features) {
+      expect(feature.entities).not.toContain(port.id);
+      expect(feature.entities).not.toContain(logLevel.id);
+    }
+  });
+
+  it("matches features.exclude against both stem and disambiguated slug", () => {
+    const fixture = productFixture();
+    const foreignRpc = rpc("workflows.list", "packages/vcs/src/workflows/api.ts", ws.vcs);
+    const foreignHttp = http("GET", "/vcs/workflows", "packages/vcs/src/workflows/http.ts", ws.vcs);
+    const entities = [...fixture.entities, foreignRpc, foreignHttp];
+    const links = [...fixture.links, link(foreignRpc.id, "define", "packages/vcs/src/workflows/api.ts"), link(foreignHttp.id, "handle", "packages/vcs/src/workflows/http.ts")];
+    const baseConfig = config;
+    const all = harness(entities, links, [fixture.machine], [fixture.flow], fixture.docs);
+    const foreign = all.features.find((feature) => feature.entities.includes(foreignRpc.id));
+    expect(foreign).toBeDefined();
+    const excluded = resolveConfig({ repo: { url: "https://github.com/acme/widgets" }, features: { exclude: [foreign!.slug] } });
+    void baseConfig;
+    const moduleIds = new Map<string, Id>();
+    for (const path of new Set([...entities.map((entity) => entity.source.path), ...links.map((entry) => entry.source.path)])) moduleIds.set(path, `module:${path}` as Id);
+    const graph = {
+      nodes: [...moduleIds].map(([path, id]) => ({ id, kind: "module" as const, label: path, source: src(path) })),
+      nodes_: new Map([...moduleIds].map(([path, id]) => [id, { id, kind: "module" as const, label: path, source: src(path) }])),
+      edges: [],
+      views: [],
+      moduleNodeOf: (path: string) => moduleIds.get(path),
+    } as unknown as BuiltGraph;
+    const workspaceOf = (path: string) => workspaces.find((workspace) => path === workspace.path || path.startsWith(`${workspace.path}/`));
+    const filtered = buildFeatures({ config: excluded, workspaces, entities, links, imports: [], graph, flows: [fixture.flow], stateMachines: [fixture.machine], docs: fixture.docs, workspaceOf });
+    expect(filtered.features.some((feature) => feature.slug === foreign!.slug)).toBe(false);
+    expect(filtered.features.some((feature) => feature.entities.includes(fixture.rpcEntity.id))).toBe(true);
   });
 
   it("is deterministic for repeated canonical construction", () => {
@@ -219,11 +306,11 @@ describe("buildFeatureChangelog", () => {
       ["apps/server/src/workflows/handlers.ts", new Map([[feature.id, 10]])],
       ["packages/ui/components/button.tsx", new Map([[feature.id, 10]])],
     ]);
-    buildFeatureChangelog({ history, features: [feature], files, changeLog: [{ sha: "a".repeat(40), subject: "feat: improve workflows", date: "2026-01-03T00:00:00Z", files: ["apps/server/src/workflows/handlers.ts", "packages/ui/components/ui/button.tsx"], changes: {} }] });
-    expect(history.commits[0]?.features).toEqual([feature.id]);
-    expect(feature.recentCommits?.[0]?.sha).toBe("a".repeat(40));
-    expect(feature.lastChangedAt).toBe("2026-01-03T00:00:00Z");
-    expect(history.changelog?.[0]?.groups[0]?.features).toHaveLength(1);
+    const assembled = buildFeatureChangelog({ history, features: [feature], files, changeLog: [{ sha: "a".repeat(40), subject: "feat: improve workflows", date: "2026-01-03T00:00:00Z", body: "", files: ["apps/server/src/workflows/handlers.ts", "packages/ui/components/ui/button.tsx"] }] });
+    expect(assembled.commits[0]?.features).toEqual([feature.id]);
+    expect(assembled.features[0]?.recentCommits?.[0]?.sha).toBe("a".repeat(40));
+    expect(assembled.features[0]?.lastChangedAt).toBe("2026-01-03T00:00:00Z");
+    expect(assembled.changelog[0]?.groups[0]?.features).toHaveLength(1);
   });
 
   it("rolls high-entropy commits up to platform instead of duplicating them into every feature", () => {
@@ -232,10 +319,88 @@ describe("buildFeatureChangelog", () => {
     const touched = Array.from({ length: 21 }, (_, index) => `packages/p${index % 4}/src/file${index}.ts`);
     for (const file of touched) if (!files.has(file)) files.set(file, new Map([[features[Number(file.match(/p(\d)/)?.[1] ?? 0)]!.id, 10]]));
     const history: History = { releases: [], commits: [{ sha: "b".repeat(40), subject: "chore: repository-wide cleanup", date: "2026-01-04T00:00:00Z", type: "chore" as const }] };
-    buildFeatureChangelog({ history, features, files, changeLog: [{ sha: "b".repeat(40), subject: "chore: repository-wide cleanup", date: "2026-01-04T00:00:00Z", files: touched, changes: {} }] });
-    expect(history.commits[0]?.features).toBeUndefined();
-    expect(history.changelog?.[0]?.platform?.[0]?.sha).toBe("b".repeat(40));
-    expect(history.changelog?.[0]?.groups).toEqual([]);
+    const assembled = buildFeatureChangelog({ history, features, files, changeLog: [{ sha: "b".repeat(40), subject: "chore: repository-wide cleanup", date: "2026-01-04T00:00:00Z", body: "", files: touched }] });
+    expect(assembled.commits[0]?.features).toBeUndefined();
+    expect(assembled.changelog[0]?.platform?.[0]?.sha).toBe("b".repeat(40));
+    expect(assembled.changelog[0]?.groups).toEqual([]);
+  });
+
+  it("assigns every commit to the first release whose ancestry contains it", () => {
+    const mk = (n: number, sha: string): CommitInfo => ({ sha: sha.repeat(40).slice(0, 40), subject: `commit ${n}`, date: `2026-01-${String(n).padStart(2, "0")}T12:00:00Z`, breaking: false });
+    // Newest-first: indices 0..11. v2.0.0 tags commit at index 5, v1.0.0 tags index 10.
+    const commits = Array.from({ length: 12 }, (_, index) => mk(20 - index, String.fromCharCode(97 + index)));
+    const feature = bareFeature("products");
+    const file = "apps/server/src/products/handlers.ts";
+    const files = new Map([[file, new Map([[feature.id, 10]])]]);
+    const history: History = {
+      commits,
+      releases: [
+        { tag: "v1.0.0", channel: "main", date: "2026-01-10T12:00:00Z", commit: commits[10]!.sha },
+        { tag: "v2.0.0", channel: "main", date: "2026-01-15T12:00:00Z", commit: commits[5]!.sha, previousTag: "v1.0.0" },
+      ],
+    };
+    const changeLog = commits.map((commit) => ({ ...commit, body: "", files: [file] }));
+    const out = buildFeatureChangelog({ history, features: [feature], files, changeLog });
+    const v1 = out.changelog.find((bucket) => bucket.tag === "v1.0.0");
+    const v2 = out.changelog.find((bucket) => bucket.tag === "v2.0.0");
+    expect(v1).toBeDefined();
+    expect(v2).toBeDefined();
+    expect(v2?.previousTag).toBe("v1.0.0");
+    // v2 contains indices 5..9 (its tag down to just after v1's tag); v1 contains 10..11.
+    const shasIn = (bucket: typeof v1) => new Set((bucket?.groups ?? []).flatMap((group) => [...group.features, ...group.fixes, ...group.other, ...group.breaking].map((entry) => entry.sha)));
+    const v2shas = shasIn(v2);
+    const v1shas = shasIn(v1);
+    for (let index = 0; index < 12; index++) {
+      const sha = commits[index]!.sha;
+      if (index >= 5 && index < 10) expect(v2shas.has(sha), `commit ${index} in v2`).toBe(true);
+      else expect(v2shas.has(sha), `commit ${index} not in v2`).toBe(false);
+      if (index >= 10) expect(v1shas.has(sha), `commit ${index} in v1`).toBe(true);
+      else expect(v1shas.has(sha), `commit ${index} not in v1`).toBe(false);
+    }
+    // Commits newer than v2's tag fall into rolling windows, not the release.
+    expect(out.changelog.some((bucket) => bucket.kind === "window")).toBe(true);
+  });
+
+  it("assigns commits for merge-commit tags by the release instant boundary", () => {
+    const commits: CommitInfo[] = [
+      { sha: "a".repeat(40), subject: "newest", date: "2026-01-15T12:00:00Z", breaking: false },
+      { sha: "b".repeat(40), subject: "shipped in rc", date: "2026-01-10T12:00:00Z", breaking: false },
+      { sha: "c".repeat(40), subject: "before rc", date: "2026-01-05T12:00:00Z", breaking: false },
+    ];
+    const feature = bareFeature("products");
+    const file = "apps/server/src/products/handlers.ts";
+    const files = new Map([[file, new Map([[feature.id, 10]])]]);
+    // v1.0.0-rc.1 is tagged on a merge commit that never appears in this non-merge list.
+    const history: History = {
+      commits,
+      releases: [{ tag: "v1.0.0-rc.1", channel: "main", date: "2026-01-08T12:00:00Z", commit: "f".repeat(40) }],
+    };
+    const changeLog = commits.map((commit) => ({ ...commit, body: "", files: [file] }));
+    const out = buildFeatureChangelog({ history, features: [feature], files, changeLog });
+    const rc = out.changelog.find((bucket) => bucket.tag === "v1.0.0-rc.1");
+    expect(rc).toBeDefined();
+    const rcShas = new Set((rc?.groups ?? []).flatMap((group) => [...group.features, ...group.fixes, ...group.other, ...group.breaking].map((entry) => entry.sha)));
+    expect(rcShas.has("c".repeat(40))).toBe(true);
+    expect(rcShas.has("b".repeat(40))).toBe(false);
+    expect(rcShas.has("a".repeat(40))).toBe(false);
+  });
+
+  it("computes identical ISO weeks and ordering for identical instants across offsets", () => {
+    expect(isoWeek("2026-01-05T09:00:00+09:00")).toBe(isoWeek("2026-01-05T00:00:00Z"));
+    expect(isoWeek("2026-01-04T23:30:00-02:00")).toBe(isoWeek("2026-01-05T01:30:00Z"));
+    const feature = bareFeature("products");
+    const file = "apps/server/src/products/handlers.ts";
+    const files = new Map([[file, new Map([[feature.id, 10]])]]);
+    const commits: CommitInfo[] = [
+      { sha: "a".repeat(40), subject: "same instant, zulu", date: "2026-01-05T00:00:00Z", breaking: false },
+      { sha: "b".repeat(40), subject: "same instant, +09:00", date: "2026-01-05T09:00:00+09:00", breaking: false },
+    ];
+    const history: History = { commits, releases: [] };
+    const changeLog = commits.map((commit) => ({ ...commit, body: "", files: [file] }));
+    const out = buildFeatureChangelog({ history, features: [feature], files, changeLog });
+    const windows = out.changelog.filter((bucket) => bucket.kind === "window");
+    expect(windows).toHaveLength(1);
+    expect(windows[0]?.counts.commits).toBe(2);
   });
 
   it("filters non-semver CI/build artifact tags", () => {

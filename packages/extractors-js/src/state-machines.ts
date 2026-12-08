@@ -1,4 +1,4 @@
-import { makeEntityId, renderStateMachineDiagram, type Id, type Severity, type SourceRef } from "@everdoc/ir";
+import { makeEntityId, type Id, type Severity, type SourceRef, type StateMachineTransition } from "@everdoc/ir";
 import { defineExtractor } from "@everdoc/sdk";
 import { parseSync } from "oxc-parser";
 
@@ -16,14 +16,9 @@ export interface StateMachineSourceFile {
   workspace?: Id;
 }
 
-export type StateMachineSourceFiles = readonly StateMachineSourceFile[] | Record<string, string>;
+export type { StateMachineTransition } from "@everdoc/ir";
 
-export interface StateMachineTransition {
-  from: string;
-  to: string;
-  event?: string;
-  source: SourceRef;
-}
+export type StateMachineSourceFiles = readonly StateMachineSourceFile[] | Record<string, string>;
 
 export interface NonExhaustiveSwitch {
   source: SourceRef;
@@ -1374,14 +1369,6 @@ function editDistance(a: string, b: string): number {
     row = next;
   }
   return row[b.length] as number;
-}
-
-/**
- * Renders a deterministic Mermaid `stateDiagram-v2`. Kept as the historical
- * extractor API; the canonical implementation lives in `@everdoc/ir`.
- */
-export function renderStateMachineMermaid(machine: ImplicitStateMachine): string {
-  return renderStateMachineDiagram(machine);
 }
 
 const JS_TS_SOURCE = /\.[cm]?[jt]sx?$/;

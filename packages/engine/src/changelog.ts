@@ -1,5 +1,6 @@
-import type { ChangelogBucket, ChangelogFeatureGroup, ChangelogItem, CommitInfo, Feature, History, Id, ReleaseInfo } from "@everdoc/ir";
-import type { GitRangeCommit } from "@everdoc/ir";
+import type { ChangelogBucket, ChangelogFeatureGroup, ChangelogItem, CommitInfo, Feature, History, Id } from "@everdoc/ir";
+import { compareVersions } from "./resolve.js";
+import type { ChangeRecord } from "./history.js";
 
 function cmp(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -7,6 +8,17 @@ function cmp(a: string, b: string): number {
 
 function sorted(values: Iterable<string>): string[] {
   return [...new Set(values)].sort(cmp);
+}
+
+/** Milliseconds of an ISO-8601 instant; NaN-safe fallback keeps ordering deterministic. */
+function instant(iso: string): number {
+  const time = Date.parse(iso);
+  return Number.isFinite(time) ? time : 0;
+}
+
+/** Newest first by UTC instant, never by lexicographic text (offsets differ). */
+function newestFirst(a: { date: string; sha: string }, b: { date: string; sha: string }): number {
+  return instant(b.date) - instant(a.date) || cmp(a.sha, b.sha);
 }
 
 const SHARED_PATH = /(?:^|\/)(?:components\/ui|ui\/components|i18n|locales?|translations?|lockfiles?)(?:\/|$)|(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock)$/i;
@@ -17,23 +29,33 @@ export function isSemverTag(tag: string): boolean {
   return /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(tag);
 }
 
-function isoWeek(date: string): string {
-  const d = new Date(`${date.slice(0, 10)}T00:00:00Z`);
-  if (Number.isNaN(d.getTime())) return date.slice(0, 10);
+/** ISO-8601 week key (`YYYY-Www`) of an instant, computed strictly in UTC. */
+export function isoWeek(iso: string): string {
+  const time = Date.parse(iso);
+  if (!Number.isFinite(time)) return iso.slice(0, 10);
+  const d = new Date(time);
   const day = (d.getUTCDay() + 6) % 7;
-  d.setUTCDate(d.getUTCDate() - day + 3);
-  const firstThursday = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
+  const thursday = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - day + 3));
+  const firstThursday = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 4));
   const firstDay = (firstThursday.getUTCDay() + 6) % 7;
   firstThursday.setUTCDate(firstThursday.getUTCDate() - firstDay + 3);
-  const week = 1 + Math.round((d.getTime() - firstThursday.getTime()) / (7 * 24 * 3600 * 1000));
-  return `${d.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+  const week = 1 + Math.round((thursday.getTime() - firstThursday.getTime()) / (7 * 24 * 3600 * 1000));
+  return `${thursday.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
 }
 
 export interface ChangelogInput {
   history: History;
-  features: Feature[];
+  features: readonly Feature[];
   files: ReadonlyMap<string, ReadonlyMap<Id, number>>;
-  changeLog: GitRangeCommit[] | undefined;
+  changeLog: readonly ChangeRecord[] | undefined;
+}
+
+export interface ChangelogResult {
+  /** Commits with feature attribution applied (new array; inputs are never mutated). */
+  commits: CommitInfo[];
+  /** Features with `recentCommits`/`lastChangedAt` applied (new array). */
+  features: Feature[];
+  changelog: ChangelogBucket[];
 }
 
 function item(commit: CommitInfo): ChangelogItem {
@@ -49,18 +71,18 @@ function item(commit: CommitInfo): ChangelogItem {
 }
 
 function emptyGroup(feature: Feature): ChangelogFeatureGroup {
-  return { ...(feature.id ? { featureId: feature.id } : {}), slug: feature.slug, title: feature.title, ...(feature.summary ? { summary: feature.summary } : {}), breaking: [], features: [], fixes: [], other: [] };
+  return { featureId: feature.id, slug: feature.slug, title: feature.title, ...(feature.summary ? { summary: feature.summary } : {}), breaking: [], features: [], fixes: [], other: [] };
 }
 
 function pushItem(group: ChangelogFeatureGroup, entry: ChangelogItem): void {
   if (entry.breaking) group.breaking.push(entry);
   else if (entry.type === "feat") group.features.push(entry);
-  else if (entry.type === "fix" || entry.type === "perf") group.fixes.push(entry);
+  else if (entry.type === "fix") group.fixes.push(entry);
   else group.other.push(entry);
 }
 
 function sortGroup(group: ChangelogFeatureGroup): void {
-  const sortItems = (items: ChangelogItem[]) => items.sort((a, b) => cmp(b.date, a.date) || cmp(a.sha, b.sha));
+  const sortItems = (items: ChangelogItem[]) => items.sort(newestFirst);
   sortItems(group.breaking);
   sortItems(group.features);
   sortItems(group.fixes);
@@ -74,7 +96,7 @@ function impact(group: ChangelogFeatureGroup): number {
 function finalizeBucket(bucket: ChangelogBucket): ChangelogBucket {
   for (const group of bucket.groups) sortGroup(group);
   bucket.groups.sort((a, b) => impact(b) - impact(a) || cmp(a.slug, b.slug));
-  bucket.platform?.sort((a, b) => cmp(b.date, a.date) || cmp(a.sha, b.sha));
+  bucket.platform?.sort(newestFirst);
   const all = [...bucket.groups.flatMap((group) => [...group.breaking, ...group.features, ...group.fixes, ...group.other]), ...(bucket.platform ?? [])];
   const seen = new Set<string>();
   const unique = all.filter((entry) => !seen.has(entry.sha) && (seen.add(entry.sha), true));
@@ -82,23 +104,53 @@ function finalizeBucket(bucket: ChangelogBucket): ChangelogBucket {
     commits: unique.length,
     breaking: unique.filter((entry) => entry.breaking).length,
     features: unique.filter((entry) => entry.type === "feat").length,
-    fixes: unique.filter((entry) => entry.type === "fix" || entry.type === "perf").length,
+    fixes: unique.filter((entry) => entry.type === "fix").length,
   };
   return bucket;
 }
 
+interface ReleaseBoundary {
+  tag: string;
+  date: string;
+  /** Index in the newest-first commit list at which this release's ancestry starts. */
+  position: number;
+  previousTag?: string;
+  url?: string;
+}
+
 /**
- * Attributes commits to features with inverse-document-frequency down-weighting and
- * constructs feature-grouped release/window buckets. Mutates only the in-memory history
- * and feature objects being assembled for this snapshot.
+ * Orders semver releases oldest-first and computes, for each, where its ancestry begins in
+ * the newest-first commit list. Tags naming a non-merge commit use its exact position; tags
+ * on merge commits (absent from the `--no-merges` list) fall back to the first commit whose
+ * UTC instant is at or before the tag instant.
  */
-export function buildFeatureChangelog(input: ChangelogInput): void {
+function releaseBoundaries(history: History): ReleaseBoundary[] {
+  const releases = history.releases
+    .filter((release) => isSemverTag(release.tag))
+    .sort((a, b) => compareVersions(a.tag.replace(/^v/, ""), b.tag.replace(/^v/, "")) || instant(a.date) - instant(b.date) || cmp(a.tag, b.tag));
+  const positionBySha = new Map(history.commits.map((commit, index) => [commit.sha, index]));
+  return releases.map((release) => {
+    const exact = positionBySha.get(release.commit);
+    let position = exact;
+    if (position === undefined) {
+      const tagInstant = instant(release.date);
+      position = history.commits.findIndex((commit) => instant(commit.date) <= tagInstant);
+      if (position === -1) position = history.commits.length;
+    }
+    return { tag: release.tag, date: release.date, position, ...(release.previousTag ? { previousTag: release.previousTag } : {}), ...(release.url ? { url: release.url } : {}) };
+  });
+}
+
+/**
+ * Attributes commits to features with inverse-document-frequency down-weighting and constructs
+ * feature-grouped release/window buckets. Pure: returns new structures, never mutates inputs.
+ */
+export function buildFeatureChangelog(input: ChangelogInput): ChangelogResult {
   const featureById = new Map(input.features.map((feature) => [feature.id, feature]));
   const rangeBySha = new Map((input.changeLog ?? []).map((commit) => [commit.sha, commit]));
   const commitFeatures = new Map<string, Set<Id>>();
-  const commitScores = new Map<string, Map<Id, number>>();
 
-  for (const commit of input.history.commits) {
+  const commits: CommitInfo[] = input.history.commits.map((commit) => {
     const range = rangeBySha.get(commit.sha);
     const scores = new Map<Id, number>();
     const files = range?.files ?? [];
@@ -136,41 +188,44 @@ export function buildFeatureChangelog(input: ChangelogInput): void {
       }
     }
     commitFeatures.set(commit.sha, attributed);
-    commitScores.set(commit.sha, scores);
-    if (attributed.size > 0) commit.features = sorted(attributed);
-    else delete commit.features;
-  }
+    const next: CommitInfo = { ...commit };
+    if (attributed.size > 0) next.features = sorted(attributed);
+    else delete next.features;
+    return next;
+  });
 
-  for (const feature of input.features) {
-    const recent = input.history.commits.filter((commit) => commitFeatures.get(commit.sha)?.has(feature.id)).slice(0, 5).map((commit) => ({ ...commit }));
+  const features: Feature[] = input.features.map((feature) => {
+    const recent = commits.filter((commit) => commitFeatures.get(commit.sha)?.has(feature.id)).slice(0, 5).map((commit) => ({ ...commit }));
+    const next: Feature = { ...feature };
     if (recent.length > 0) {
-      feature.recentCommits = recent;
-      feature.lastChangedAt = recent[0]!.date;
+      next.recentCommits = recent;
+      next.lastChangedAt = recent[0]!.date;
     } else {
-      delete feature.recentCommits;
-      delete feature.lastChangedAt;
+      delete next.recentCommits;
+      delete next.lastChangedAt;
     }
-  }
+    return next;
+  });
 
+  const boundaries = releaseBoundaries(input.history);
   const buckets = new Map<string, ChangelogBucket>();
-  const semverReleases = input.history.releases.filter((release) => isSemverTag(release.tag));
-  const releaseBySha = new Map(semverReleases.map((release) => [release.commit, release]));
-  const newestRelease = input.history.commits.map((commit) => releaseBySha.get(commit.sha)).find((release): release is ReleaseInfo => release !== undefined);
-  for (const commit of input.history.commits) {
-    const release = releaseBySha.get(commit.sha) ?? (newestRelease && commit.date <= newestRelease.date ? newestRelease : undefined);
-    const key = release ? `release:${release.tag}` : `window:${isoWeek(commit.date)}`;
+  for (const [index, commit] of input.history.commits.entries()) {
+    // The first (oldest) release whose ancestry contains this commit. Positions are indexes
+    // into the newest-first list: a commit at or beyond a boundary position is inside it.
+    const boundary = boundaries.find((candidate) => index >= candidate.position);
+    const key = boundary ? `release:${boundary.tag}` : `window:${isoWeek(commit.date)}`;
     let bucket = buckets.get(key);
     if (!bucket) {
-      if (release) {
-        bucket = { id: key, kind: "release", label: release.tag, date: release.date, ...(release.tag ? { tag: release.tag } : {}), ...(release.url ? { url: release.url } : {}), groups: [], counts: { commits: 0, breaking: 0, features: 0, fixes: 0 } };
+      if (boundary) {
+        bucket = { id: key, kind: "release", label: boundary.tag, date: boundary.date, tag: boundary.tag, ...(boundary.previousTag ? { previousTag: boundary.previousTag } : {}), ...(boundary.url ? { url: boundary.url } : {}), groups: [], counts: { commits: 0, breaking: 0, features: 0, fixes: 0 } };
       } else {
         const week = isoWeek(commit.date);
-        bucket = { id: key, kind: "window", label: week, date: commit.date, from: commit.date, to: commit.date, groups: [], counts: { commits: 0, breaking: 0, features: 0, fixes: 0 } };
+        bucket = { id: key, kind: "window", label: week, date: commit.date, groups: [], counts: { commits: 0, breaking: 0, features: 0, fixes: 0 } };
       }
       buckets.set(key, bucket);
     }
-    if (commit.date < (bucket.from ?? commit.date)) bucket.from = commit.date;
-    if (commit.date > (bucket.to ?? commit.date)) bucket.to = commit.date;
+    if (!bucket.from || instant(commit.date) < instant(bucket.from)) bucket.from = commit.date;
+    if (!bucket.to || instant(commit.date) > instant(bucket.to)) bucket.to = commit.date;
     const assigned = [...(commitFeatures.get(commit.sha) ?? [])].sort(cmp).filter((id) => featureById.has(id));
     if (assigned.length === 0) {
       (bucket.platform ??= []).push(item(commit));
@@ -187,7 +242,19 @@ export function buildFeatureChangelog(input: ChangelogInput): void {
     }
   }
 
-  input.history.changelog = [...buckets.values()]
+  const changelog = [...buckets.values()]
     .map(finalizeBucket)
-    .sort((a, b) => cmp(b.date, a.date) || cmp(a.id, b.id));
+    .sort((a, b) => instant(b.date) - instant(a.date) || cmp(a.id, b.id));
+
+  // Group status: a feature is "new" in the chronologically first bucket where it appears.
+  const seenFeatures = new Set<Id>();
+  for (const bucket of [...changelog].reverse()) {
+    for (const group of bucket.groups) {
+      if (!group.featureId) continue;
+      group.status = seenFeatures.has(group.featureId) ? "updated" : "new";
+      seenFeatures.add(group.featureId);
+    }
+  }
+
+  return { commits, features, changelog };
 }
