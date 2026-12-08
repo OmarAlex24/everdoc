@@ -182,6 +182,28 @@ export interface DiffSide {
 
 export type EntityOpCounts = Record<EntityChangeOp, number>;
 
+
+export const FEATURE_DIFF_STATUSES = ["added", "expanded", "modified", "removed"] as const;
+export type FeatureDiffStatus = (typeof FEATURE_DIFF_STATUSES)[number];
+
+/** Structural change of one vertical feature between two snapshots. */
+export interface FeatureDiff {
+  /** Head-side feature ID (base-side for `removed`). */
+  id: Id;
+  slug: string;
+  title: string;
+  status: FeatureDiffStatus;
+  addedEntities: Id[];
+  removedEntities: Id[];
+  addedFlows: Id[];
+  addedTables: Id[];
+  addedStateMachines: Id[];
+  /** Human-readable structural summary, e.g. `+2 RPCs · +1 table · 1 new flow`. */
+  headline: string;
+  /** Commits/PRs backing the feature change, newest first. */
+  evidence: CommitEvidence[];
+}
+
 export interface FindingsDiff {
   introduced: Finding[];
   resolved: Finding[];
@@ -225,6 +247,8 @@ export interface SnapshotDiff {
   flows: IdSetDiff;
   docs: DocsDiff;
   findings?: FindingsDiff;
+  /** Vertical features added, expanded, modified, or removed (absent in diffs of older snapshots). */
+  features?: FeatureDiff[];
   commits: DiffCommitRange;
   /** Sorted by impact (breaking, then item count), then subsystem name. */
   notes: SubsystemReleaseNotes[];

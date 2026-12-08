@@ -18,6 +18,7 @@ import {
   type SnapshotDiff,
 } from "@everdoc/ir";
 import { compareEntities, entityTier, roleLookup, signatureHash, type Tier } from "./entities.js";
+import { diffFeatures } from "./features.js";
 import { EvidenceIndex, type EvidenceCommit } from "./evidence.js";
 import { buildReleaseNotes, countChange, countCommit, emptyCounts, formatHeadline } from "./notes.js";
 import { capSeverity, maxSeverity, SEVERITY_RANK, ShapeComparer } from "./shape.js";
@@ -119,6 +120,7 @@ export function diffSnapshots(base: Snapshot, head: Snapshot, options: DiffOptio
   const flows = diffFlows(base, head);
   const docs = diffDocs(base, head);
   const findings = diffFindings(base, head);
+  const features = diffFeatures(base, head, index, commits, options.maxEvidence ?? 5);
   const notes = buildReleaseNotes({ changes, commits });
   const counts = emptyCounts();
   for (const change of changes) countChange(counts, change);
@@ -137,6 +139,7 @@ export function diffSnapshots(base: Snapshot, head: Snapshot, options: DiffOptio
     flows,
     docs,
     findings,
+    ...(features.length > 0 ? { features } : {}),
     commits: { source, base: base.meta.commit, head: head.meta.commit, total: commits.length, cited: cited.size },
     notes,
   };

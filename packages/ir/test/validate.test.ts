@@ -135,6 +135,76 @@ describe("validateSnapshot", () => {
     ]);
   });
 
+
+  it("accepts and validates state machines, features, commit attribution, and changelog", () => {
+    const result = validateMutated((s) => {
+      const machine = {
+        id: "state-machine:thread:packages%2Fcontracts%2Fsrc%2Fmachine.ts",
+        name: "thread",
+        source: { path: "packages/contracts/src/machine.ts", line: 2 },
+        workspace: s.workspaces[1].id,
+        states: ["draft", "open"],
+        initialStates: ["draft"],
+        transitions: [{ from: "draft", to: "open", event: "publish", source: { path: "packages/contracts/src/machine.ts", line: 4 } }],
+        unreachableStates: [],
+      };
+      const feature = {
+        id: "feature:threads",
+        slug: "threads",
+        title: "Threads",
+        summary: "2 workspaces · 3 entities",
+        seeds: [{ kind: "rpc-namespace", value: "thread", source: { path: "packages/contracts/src/rpc.ts", line: 20 } }],
+        workspaces: [s.workspaces[0].id, s.workspaces[1].id],
+        modules: [s.graph.nodes[0].id, s.graph.nodes[1].id],
+        entities: [s.entities[2].id, s.entities[3].id],
+        flows: [s.flows[0].id],
+        tables: [s.entities[9].id],
+        stateMachines: [machine.id],
+        docs: [s.docs[0].id],
+        recentCommits: [s.history.commits[0]],
+        lastChangedAt: "2026-11-01T12:00:00Z",
+        score: 42,
+      };
+      const item = { sha: "0123456", subject: "feat(server): add threads", date: "2026-11-01T12:00:00Z", pr: 42, type: "feat", entities: [s.entities[2].id] };
+      s.stateMachines = [machine];
+      s.features = [feature];
+      s.history.commits[0].features = [feature.id];
+      s.history.changelog = [{
+        id: "release:v1.0.0",
+        kind: "release",
+        label: "v1.0.0",
+        date: "2026-11-01",
+        tag: "v1.0.0",
+        previousTag: "v0.9.0",
+        url: "https://github.com/acme/acme/releases/tag/v1.0.0",
+        groups: [{ featureId: feature.id, slug: feature.slug, title: feature.title, breaking: [], features: [item], fixes: [], other: [] }],
+        platform: [],
+        counts: { commits: 1, breaking: 0, features: 1, fixes: 0 },
+      }];
+    });
+    expect(errorsOf(result)).toEqual([]);
+  });
+
+  it("detects dangling feature, state-machine, and changelog references", () => {
+    const result = validateMutated((s) => {
+      s.stateMachines = [{ id: "state-machine:x", name: "x", source: { path: "a.ts" }, workspace: "workspace:ghost", states: ["a"], initialStates: ["a"], transitions: [] }];
+      s.features = [{ id: "feature:x", slug: "x", title: "X", seeds: [], workspaces: ["workspace:ghost"], modules: ["module:ghost"], entities: ["rpc:ghost"], flows: ["flow:ghost"], stateMachines: ["state-machine:ghost"], docs: ["doc:ghost"] }];
+      s.history.commits[0].features = ["feature:ghost"];
+      s.history.changelog = [{ id: "window:x", kind: "window", label: "x", date: "2026-11-01", groups: [{ featureId: "feature:ghost", slug: "x", title: "X", breaking: [], features: [], fixes: [], other: [] }], counts: { commits: 0, breaking: 0, features: 0, fixes: 0 } }];
+    });
+    expect(errorsOf(result)).toEqual(expect.arrayContaining([
+      "dangling-reference $.stateMachines[0].workspace",
+      "dangling-reference $.features[0].workspaces[0]",
+      "dangling-reference $.features[0].modules[0]",
+      "dangling-reference $.features[0].entities[0]",
+      "dangling-reference $.features[0].flows[0]",
+      "dangling-reference $.features[0].stateMachines[0]",
+      "dangling-reference $.features[0].docs[0]",
+      "dangling-reference $.history.commits[0].features[0]",
+      "dangling-reference $.history.changelog[0].groups[0].featureId",
+    ]));
+  });
+
   it("verifies the content hash unless disabled", () => {
     const snapshot = buildSnapshot();
     snapshot.workspaces[0]!.description = "edited after hashing";

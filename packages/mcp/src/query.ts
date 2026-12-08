@@ -450,6 +450,79 @@ export function rulesOf(snapshot: Snapshot, category?: RuleCategory) {
 }
 
 /** Resolves a workspace (ID, package name, short name, or path) or an entity (ID or exact name). */
+
+export function featuresOf(snapshot: Snapshot, channel: string, options: { limit?: number; offset?: number } = {}) {
+  const plan = planPages(snapshot);
+  const all = [...(snapshot.features ?? [])].sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || cmp(a.slug, b.slug));
+  const start = options.offset ?? 0;
+  const limit = options.limit ?? 50;
+  return {
+    channel,
+    total: all.length,
+    offset: start,
+    limit,
+    features: all.slice(start, start + limit).map((feature) => ({
+      id: feature.id,
+      slug: feature.slug,
+      title: feature.title,
+      summary: feature.summary,
+      score: feature.score,
+      workspaces: feature.workspaces.length,
+      entities: feature.entities.length,
+      tables: feature.tables?.length ?? 0,
+      stateMachines: feature.stateMachines?.length ?? 0,
+      flows: feature.flows.length,
+      lastChangedAt: feature.lastChangedAt,
+      docs: `docs://${channel}/features/${plan.features.get(feature.id) ?? feature.slug}.md`,
+    })),
+  };
+}
+
+export function findFeature(snapshot: Snapshot, query: string) {
+  const q = query.toLowerCase();
+  return (snapshot.features ?? []).find((feature) => feature.id === query || feature.slug === query || feature.title.toLowerCase() === q) ?? (snapshot.features ?? []).find((feature) => feature.slug.includes(q) || feature.title.toLowerCase().includes(q));
+}
+
+export function featureDetails(snapshot: Snapshot, channel: string, query: string) {
+  const feature = findFeature(snapshot, query);
+  if (!feature) throw new Error(`No feature "${query}". Use \`list_features\` to inspect available features.`);
+  const plan = planPages(snapshot);
+  const entities = new Map(snapshot.entities.map((entity) => [entity.id, entity]));
+  const machines = new Map((snapshot.stateMachines ?? []).map((machine) => [machine.id, machine]));
+  const workspaces = new Map(snapshot.workspaces.map((workspace) => [workspace.id, workspace]));
+  return {
+    channel,
+    ...feature,
+    workspaces: feature.workspaces.map((id) => ({ id, name: workspaces.get(id)?.name ?? id, path: workspaces.get(id)?.path ?? "" })),
+    entities: feature.entities.map((id) => {
+      const entity = entities.get(id);
+      return { id, ...(entity ? { kind: entity.kind, name: entity.name, source: entity.source } : {}) };
+    }),
+    flows: feature.flows.map((id) => {
+      const flow = snapshot.flows.find((candidate) => candidate.id === id);
+      return { id, title: flow?.title ?? id, completeness: flow?.completeness, docs: `docs://${channel}/${flowDocPath(plan, id)}` };
+    }),
+    stateMachines: (feature.stateMachines ?? []).map((id) => machines.get(id) ?? { id }),
+    docsPage: `docs://${channel}/features/${plan.features.get(feature.id) ?? feature.slug}.md`,
+  };
+}
+
+export function changelogOf(snapshot: Snapshot, channel: string, options: { bucket?: string; feature?: string; limit?: number } = {}) {
+  const buckets = snapshot.history?.changelog ?? [];
+  const feature = options.feature ? findFeature(snapshot, options.feature) : undefined;
+  if (options.feature && !feature) throw new Error(`No feature "${options.feature}".`);
+  const filtered = buckets.filter((bucket) => !options.bucket || bucket.id === options.bucket || bucket.label === options.bucket || bucket.tag === options.bucket);
+  const limit = options.limit ?? 10;
+  return {
+    channel,
+    total: filtered.length,
+    buckets: filtered.slice(0, limit).map((bucket) => ({
+      ...bucket,
+      groups: bucket.groups.filter((group) => !feature || group.featureId === feature.id).map((group) => ({ ...group, docs: group.featureId ? `docs://${channel}/features/${planPages(snapshot).features.get(group.featureId) ?? group.slug}.md` : undefined })),
+    })),
+  };
+}
+
 export function findImpactTarget(snapshot: Snapshot, query: string): { id: string; kind: "workspace" | "entity"; name: string } | undefined {
   const workspace = snapshot.workspaces.find((item) => item.id === query || item.name === query || item.path === query || item.name.replace(/^@[^/]+\//, "") === query);
   if (workspace) return { id: workspace.id, kind: "workspace", name: workspace.name };

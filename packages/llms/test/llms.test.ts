@@ -231,3 +231,74 @@ describe("page plan limits", () => {
     expect(rankFlows(flows).map((item) => item.title)).toEqual(["pinned", "hot", "plain"]);
   });
 });
+
+describe("vertical feature markdown", () => {
+  function featuredSnapshot(): Snapshot {
+    const snapshot = buildSnapshot();
+    const rpc = snapshot.entities.find((entity) => entity.kind === "rpc")!;
+    const machine = {
+      id: makeEntityId("state-machine", "thread", "packages/contracts/src/machine.ts"),
+      name: "thread",
+      source: { path: "packages/contracts/src/machine.ts", line: 2 },
+      states: ["draft", "open"],
+      initialStates: ["draft"],
+      transitions: [{ from: "draft", to: "open", event: "publish", source: { path: "packages/contracts/src/machine.ts", line: 4 } }],
+    };
+    const feature = {
+      id: makeEntityId("feature", "threads"),
+      slug: "threads",
+      title: "Threads",
+      summary: "2 workspaces · 2 entities · 1 state machine",
+      seeds: [{ kind: "rpc-namespace" as const, value: "thread" }],
+      workspaces: snapshot.workspaces.map((workspace) => workspace.id),
+      modules: snapshot.graph.nodes.map((node) => node.id),
+      entities: [rpc.id],
+      flows: [snapshot.flows[0]!.id],
+      stateMachines: [machine.id],
+      docs: [snapshot.docs[0]!.id],
+      score: 30,
+    };
+    snapshot.stateMachines = [machine];
+    snapshot.features = [feature];
+    snapshot.history!.commits[0]!.features = [feature.id];
+    snapshot.history!.changelog = [{
+      id: "release:v1.0.0",
+      kind: "release",
+      label: "v1.0.0",
+      date: "2026-11-01",
+      tag: "v1.0.0",
+      groups: [{ featureId: feature.id, slug: feature.slug, title: feature.title, breaking: [], features: [{ sha: "0123456", subject: "feat(server): add threads", date: "2026-11-01T12:00:00Z", type: "feat" }], fixes: [], other: [] }],
+      counts: { commits: 1, breaking: 0, features: 1, fixes: 0 },
+    }];
+    return snapshot;
+  }
+
+  it("plans and renders features.md plus vertical feature pages with Mermaid state machines", () => {
+    const snapshot = featuredSnapshot();
+    const plan = planPages(snapshot);
+    expect(plan.features.get("feature:threads")).toBe("threads");
+    const pages = renderMarkdownPages(snapshot);
+    expect(pages["features.md"]).toContain("| [Threads](features/threads.md) |");
+    expect(pages["features/threads.md"]).toContain("## API surface");
+    expect(pages["features/threads.md"]).toContain("```mermaid");
+    expect(pages["features/threads.md"]).toContain("stateDiagram-v2");
+  });
+
+  it("uses feature-grouped changelog buckets in changes.md and feature sections in llms outputs", () => {
+    const snapshot = featuredSnapshot();
+    const pages = renderMarkdownPages(snapshot);
+    expect(pages["changes.md"]).toContain("## Feature changelog");
+    expect(pages["changes.md"]).toContain("[Threads](features/threads.md)");
+    expect(pages["changes.md"]).not.toContain("## Commits since the previous release");
+    const txt = renderLlmsTxt({ title: "Acme", channels: [{ name: "stable", snapshot }] });
+    expect(txt).toContain("## Features");
+    expect(txt).toContain("- [Threads](/stable/features/threads.md)");
+    expect(renderLlmsFullTxt(snapshot)).toContain("## Features (1)");
+  });
+
+  it("renders New & updated features in compare markdown", () => {
+    const withFeatures: SnapshotDiff = { ...diff, features: [{ id: "feature:threads", slug: "threads", title: "Threads", status: "expanded", addedEntities: ["rpc:thread.archive"], removedEntities: [], addedFlows: [], addedTables: [], addedStateMachines: [], headline: "+1 entity", evidence: [{ sha: "c".repeat(40), subject: "feat: expand", match: "history" }] }] };
+    expect(renderDiffMarkdown(withFeatures)).toContain("## New & updated features");
+    expect(renderDiffMarkdown(withFeatures)).toContain("**Threads** · expanded: +1 entity");
+  });
+});

@@ -1,4 +1,4 @@
-import { formatPermalink, isKeyFlow, rankFlows, refEntityKindLabel, repoWebUrl, type Id, type RefEntity, type RefEntityKind, type Snapshot, type SourceRef, type Workspace } from "@everdoc/ir";
+import { formatPermalink, isKeyFlow, rankFlows, refEntityKindLabel, repoWebUrl, type Feature, type Id, type RefEntity, type RefEntityKind, type Snapshot, type SourceRef, type Workspace } from "@everdoc/ir";
 
 /** URL-safe slug: lowercase ASCII letters, digits, `_`, and `-`. */
 export function slug(text: string): string {
@@ -30,6 +30,8 @@ export interface PagePlan {
   /** Flows that get a standalone `flows/<slug>.md` page: key flows first, then by score (see {@link MAX_FLOW_PAGES}). */
   flowPages: Set<Id>;
   entities: Map<Id, EntityPage>;
+  /** Feature ID → Markdown slug (`features/<slug>.md`). */
+  features: Map<Id, string>;
   rpcNamespaces: Map<string, RefEntity[]>;
   httpGroups: Map<string, RefEntity[]>;
   /** Schema page key → schemas, grouped by owning workspace (split by directory past {@link MAX_SCHEMAS_PER_PAGE}). */
@@ -107,7 +109,12 @@ export function planPages(snapshot: Snapshot): PagePlan {
     if (path) entities.set(entity.id, { path, anchor: slug(entity.id) });
   }
   const flowPages = new Set(rankFlows(snapshot.flows).slice(0, MAX_FLOW_PAGES).map((flow) => flow.id));
-  const plan: PagePlan = { workspaces, flows, flowPages, entities, rpcNamespaces, httpGroups, schemaModules, schemaLabels };
+  const features = uniqueSlugs(
+    [...(snapshot.features ?? [])].sort((a, b) => cmp(a.id, b.id)),
+    (feature) => feature.id,
+    (feature) => slug(feature.slug),
+  );
+  const plan: PagePlan = { workspaces, flows, flowPages, entities, features, rpcNamespaces, httpGroups, schemaModules, schemaLabels };
   plans.set(snapshot, plan);
   return plan;
 }

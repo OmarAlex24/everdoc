@@ -7,7 +7,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { DataSource } from "./data-source.js";
-import { architecture, docDetails, entityDetails, findEntity, findFlow, flowDetails, FINDING_QUERY_TIERS, HOTSPOT_QUERY_SCOPES, findingsOf, hotspotsOf, impactOf, rulesOf, search, SEARCH_TYPES, usagesOf, type HotspotQueryScope } from "./query.js";
+import { architecture, docDetails, entityDetails, findEntity, findFlow, flowDetails, FINDING_QUERY_TIERS, HOTSPOT_QUERY_SCOPES, findingsOf, hotspotsOf, impactOf, rulesOf, changelogOf, featureDetails, featuresOf, search, SEARCH_TYPES, usagesOf, type HotspotQueryScope } from "./query.js";
 
 export const MCP_SERVER_NAME = "everdoc";
 export const MCP_SERVER_VERSION = "0.1.0";
@@ -20,7 +20,7 @@ export interface EverdocMcpOptions {
 }
 
 const INSTRUCTIONS = `Everdoc exposes a repository's architecture, compiled from source by static analysis (no LLM): workspaces, protocol edges, reference entities (CLI commands, env vars, RPC methods, HTTP routes, IPC channels, MCP tools, UI routes, schemas), execution flows, documentation drift, and structural diffs between release channels.
-Start with \`search\` to find IDs, then \`get_entity\` / \`find_usages\` / \`get_flow\`. Use \`get_architecture\` for the big picture and \`diff_channels\` for what changed between channels (breaking changes come with commit/PR evidence). Before editing, call \`get_impact\` for the blast radius of a workspace or entity, \`get_hotspots\` for files that keep absorbing fixes and files that change together, and \`get_rules\` for the repository's evidence-backed engineering rules. Call \`get_findings\` for deterministic defects, risks, and hygiene findings. Every tool accepts an optional \`channel\`. Rendered Markdown pages are available as \`docs://{channel}/{path}\` resources.`;
+Start with \`search\` to find IDs, then \`get_entity\` / \`find_usages\` / \`get_flow\`. Use \`list_features\` / \`get_feature\` / \`get_changelog\` for vertical feature slices and feature-grouped history. Use \`get_architecture\` for the big picture and \`diff_channels\` for what changed between channels (breaking changes come with commit/PR evidence). Before editing, call \`get_impact\` for the blast radius of a workspace or entity, \`get_hotspots\` for files that keep absorbing fixes and files that change together, and \`get_rules\` for the repository's evidence-backed engineering rules. Call \`get_findings\` for deterministic defects, risks, and hygiene findings. Every tool accepts an optional \`channel\`. Rendered Markdown pages are available as \`docs://{channel}/{path}\` resources.`;
 
 const pageCache = new WeakMap<Snapshot, Record<string, string>>();
 const diffCache = new WeakMap<Snapshot, WeakMap<Snapshot, SnapshotDiff>>();
@@ -173,6 +173,48 @@ export function createEverdocMcpServer(dataSource: DataSource, options: EverdocM
   );
 
   server.registerTool(
+    "list_features",
+    {
+      title: "List vertical features",
+      description: "Ranked deterministic vertical feature clusters assembled across workspaces from protocol, graph, database, state-machine, flow, and documentation evidence.",
+      inputSchema: { channel: channelArg, limit: z.number().int().min(1).max(200).optional(), offset: z.number().int().min(0).optional() },
+      annotations: readOnly,
+    },
+    tool(async ({ channel, limit, offset }: { channel?: string; limit?: number; offset?: number }) => {
+      const loaded = await load(channel);
+      return featuresOf(loaded.snapshot, loaded.channel, { ...(limit ? { limit } : {}), ...(offset ? { offset } : {}) });
+    }),
+  );
+
+  server.registerTool(
+    "get_feature",
+    {
+      title: "Get a vertical feature",
+      description: "Vertical breakdown of one feature: factual summary, workspaces and modules, API surface entities, database tables, state machines, flows, docs, and recent attributed commits.",
+      inputSchema: { id: z.string().min(1).describe("Feature ID, slug, title, or unique partial slug."), channel: channelArg },
+      annotations: readOnly,
+    },
+    tool(async ({ id, channel }: { id: string; channel?: string }) => {
+      const loaded = await load(channel);
+      return featureDetails(loaded.snapshot, loaded.channel, id);
+    }),
+  );
+
+  server.registerTool(
+    "get_changelog",
+    {
+      title: "Get feature-grouped changelog",
+      description: "Release or rolling-window changelog buckets grouped by vertical feature, with platform/cross-cutting commits separated by entropy heuristics.",
+      inputSchema: { channel: channelArg, bucket: z.string().optional().describe("Bucket ID, label, or tag."), feature: z.string().optional().describe("Feature ID, slug, or title."), limit: z.number().int().min(1).max(100).optional() },
+      annotations: readOnly,
+    },
+    tool(async ({ channel, bucket, feature, limit }: { channel?: string; bucket?: string; feature?: string; limit?: number }) => {
+      const loaded = await load(channel);
+      return changelogOf(loaded.snapshot, loaded.channel, { ...(bucket ? { bucket } : {}), ...(feature ? { feature } : {}), ...(limit ? { limit } : {}) });
+    }),
+  );
+
+  server.registerTool(
     "diff_channels",
     {
       title: "Diff two channels",
@@ -216,6 +258,7 @@ export function createEverdocMcpServer(dataSource: DataSource, options: EverdocM
         commits: diff.commits,
         matched: changes.length,
         changes: changes.slice(0, max).map((change) => ({ ...change, fieldChanges: change.fieldChanges.slice(0, 10) })),
+        features: (diff.features ?? []).slice(0, max),
         // Without a subsystem filter, notes are an index (headline + section sizes); pass `subsystem` for items.
         notes: subsystem
           ? diff.notes

@@ -57,6 +57,12 @@ export function renderLlmsTxt(ctx: LlmsTxtContext): string {
     const workspaces = [...snapshot.workspaces].filter((workspace) => workspace.role !== "tooling" && workspace.role !== "test" && workspace.role !== "docs").sort((a, b) => (a.name < b.name ? -1 : 1));
     for (const workspace of workspaces) lines.push(`- [${workspace.name}](${url(`${name}/architecture/${plan.workspaces.get(workspace.id)}.md`)}): ${workspace.role}${workspace.runtimes.length ? ` (${workspace.runtimes.join(", ")})` : ""}${workspace.description ? `, ${oneLine(workspace.description, 100)}` : ""}`);
     lines.push("");
+    if ((snapshot.features ?? []).length > 0) {
+      lines.push("## Features", "");
+      lines.push(`- [All features](${url(`${name}/features.md`)}): ${(snapshot.features ?? []).length} deterministic vertical feature clusters`);
+      for (const feature of [...(snapshot.features ?? [])].sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, 12)) lines.push(`- [${feature.title}](${url(`${name}/features/${plan.features.get(feature.id) ?? feature.slug}.md`)}): ${feature.summary ?? `${feature.entities.length} entities`}`);
+      lines.push("");
+    }
     lines.push("## Flows", "");
     lines.push(`- [All flows](${url(`${name}/flows.md`)}): ${snapshot.flows.length} step-by-step execution paths with source permalinks`);
     for (const flow of rankFlows(snapshot.flows).filter(isKeyFlow).slice(0, 12)) lines.push(`- [${flow.title}](${url(`${name}/${flowDocPath(plan, flow.id)}`)}): ${flow.steps.length} steps, ${flow.completeness ?? "unknown"}`);
@@ -92,7 +98,7 @@ export function renderLlmsTxt(ctx: LlmsTxtContext): string {
   const mcp = ctx.mcpPath ?? "/mcp";
   lines.push("## MCP", "");
   lines.push(
-    `- [MCP endpoint](${url(mcp)}): Streamable HTTP (stateless, JSON responses). Tools: search, get_entity, list_entities, find_usages, get_flow, diff_channels, get_architecture, get_doc, get_hotspots, get_rules, get_findings, get_impact. Resources: \`docs://{channel}/{path}\` serves every Markdown page.`,
+    `- [MCP endpoint](${url(mcp)}): Streamable HTTP (stateless, JSON responses). Tools: search, get_entity, list_entities, find_usages, get_flow, list_features, get_feature, get_changelog, diff_channels, get_architecture, get_doc, get_hotspots, get_rules, get_findings, get_impact. Resources: \`docs://{channel}/{path}\` serves every Markdown page.`,
   );
   for (const channel of ctx.channels) lines.push(`- [MCP for ${channel.name}](${url(`${channel.name}/mcp`)}): same tools, defaulting to the \`${channel.name}\` channel`);
   lines.push("");

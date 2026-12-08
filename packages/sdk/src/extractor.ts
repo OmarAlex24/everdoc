@@ -1,4 +1,4 @@
-import type { Diagnostic, FindingCandidate, Flow, GraphEdge, GraphNode, Id, RefEntity, RefEntityKind, SourceRef, Workspace } from "@everdoc/ir";
+import type { Diagnostic, FindingCandidate, Flow, GraphEdge, GraphNode, Id, RefEntity, RefEntityKind, SourceRef, StateMachine, Workspace } from "@everdoc/ir";
 import type { ResolvedConfig } from "./config.js";
 import type { FactInput, ReadonlyFactStore } from "./facts.js";
 import type { ProgramView, StaticValue } from "./program.js";
@@ -203,6 +203,8 @@ export interface LinkCtx {
   addFlow(flow: Flow): void;
   /** Records a deterministic finding candidate to be filtered through the snapshot's hard gates. */
   addFinding?(finding: FindingCandidate): void;
+  /** Records a statically evidenced state machine for the snapshot IR. */
+  addStateMachine?(machine: StateMachine): void;
   /**
    * Records an import between two analyzed files, for languages the engine does not parse itself
    * (e.g. Rust `use` paths). Imports become workspace and module edges exactly like JS/TS imports.

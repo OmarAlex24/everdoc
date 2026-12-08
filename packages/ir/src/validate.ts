@@ -36,6 +36,7 @@ import type {
 } from "./graph.js";
 import { computeSnapshotContentHash } from "./hash.js";
 import type { CommitInfo, History, ReleaseInfo } from "./history.js";
+import type { ChangelogBucket, ChangelogFeatureGroup, ChangelogItem, Feature, FeatureSeed, StateMachine, StateMachineTransition } from "./features.js";
 import { CO_CHANGE_SCOPES, ORPHAN_REASONS, READING_STEP_KINDS } from "./insights.js";
 import type { CoChange, CommitRef, Hotspot, Insights, InsightsWindow, LayerEdgeViolation, OrphanContract, ReadingStep } from "./insights.js";
 import { FINDING_BASES, FINDING_TIERS, findingSeverity } from "./findings.js";
@@ -609,6 +610,99 @@ const docPageV = object<DocPage>({
   updatedAt: opt(isoDate),
 });
 
+const stateMachineTransitionV = object<StateMachineTransition>({
+  from: nonEmpty,
+  to: nonEmpty,
+  event: opt(nonEmpty),
+  source: sourceRefV,
+});
+
+const stateMachineV = object<StateMachine>({
+  id: nonEmpty,
+  name: nonEmpty,
+  source: sourceRefV,
+  workspace: opt(nonEmpty),
+  states: array(nonEmpty),
+  initialStates: array(nonEmpty),
+  transitions: array(stateMachineTransitionV),
+  unreachableStates: opt(array(nonEmpty)),
+});
+
+const featureSeedV = object<FeatureSeed>({
+  kind: oneOf(["rpc-namespace", "http-prefix", "ipc-prefix", "mcp-prefix", "route-prefix", "directory", "db-prefix", "config"]),
+  value: nonEmpty,
+  source: opt(sourceRefV),
+});
+
+const commitInfoV = object<CommitInfo>({
+  sha: nonEmpty,
+  subject: str,
+  date: isoDate,
+  author: opt(str),
+  type: opt(nonEmpty),
+  scope: opt(nonEmpty),
+  breaking: opt(bool),
+  pr: opt(int(1)),
+  subsystem: opt(nonEmpty),
+  entities: opt(array(nonEmpty)),
+  features: opt(array(nonEmpty)),
+});
+
+const featureV = object<Feature>({
+  id: nonEmpty,
+  slug: nonEmpty,
+  title: nonEmpty,
+  summary: opt(str),
+  seeds: array(featureSeedV),
+  workspaces: array(nonEmpty),
+  modules: array(nonEmpty),
+  entities: array(nonEmpty),
+  flows: array(nonEmpty),
+  tables: opt(array(nonEmpty)),
+  stateMachines: opt(array(nonEmpty)),
+  docs: opt(array(nonEmpty)),
+  recentCommits: opt(array(commitInfoV)),
+  lastChangedAt: opt(isoDate),
+  score: opt(num),
+});
+
+const changelogItemV = object<ChangelogItem>({
+  sha: nonEmpty,
+  subject: str,
+  date: isoDate,
+  pr: opt(int(1)),
+  type: opt(nonEmpty),
+  breaking: opt(bool),
+  entities: opt(array(nonEmpty)),
+});
+
+const changelogGroupV = object<ChangelogFeatureGroup>({
+  featureId: opt(nonEmpty),
+  slug: nonEmpty,
+  title: nonEmpty,
+  status: opt(oneOf(["new", "updated"])),
+  summary: opt(str),
+  breaking: array(changelogItemV),
+  features: array(changelogItemV),
+  fixes: array(changelogItemV),
+  other: array(changelogItemV),
+});
+
+const changelogBucketV = object<ChangelogBucket>({
+  id: nonEmpty,
+  kind: oneOf(["release", "window"]),
+  label: nonEmpty,
+  date: isoDate,
+  from: opt(isoDate),
+  to: opt(isoDate),
+  tag: opt(nonEmpty),
+  previousTag: opt(nonEmpty),
+  url: opt(nonEmpty),
+  groups: array(changelogGroupV),
+  platform: opt(array(changelogItemV)),
+  counts: object<ChangelogBucket["counts"]>({ commits: int(0), breaking: int(0), features: int(0), fixes: int(0) }),
+});
+
 const historyV = object<History>({
   releases: array(
     object<ReleaseInfo>({
@@ -621,20 +715,8 @@ const historyV = object<History>({
       url: opt(nonEmpty),
     }),
   ),
-  commits: array(
-    object<CommitInfo>({
-      sha: nonEmpty,
-      subject: str,
-      date: isoDate,
-      author: opt(str),
-      type: opt(nonEmpty),
-      scope: opt(nonEmpty),
-      breaking: opt(bool),
-      pr: opt(int(1)),
-      subsystem: opt(nonEmpty),
-      entities: opt(array(nonEmpty)),
-    }),
-  ),
+  commits: array(commitInfoV),
+  changelog: opt(array(changelogBucketV)),
 });
 
 const commitRefV = object<CommitRef>({ sha: nonEmpty, subject: str, date: isoDate, pr: opt(int(1)) });
@@ -743,6 +825,8 @@ const snapshotV = object<Snapshot>({
   graph: archGraphV,
   flows: array(flowV),
   entities: array(refEntityV),
+  stateMachines: opt(array(stateMachineV)),
+  features: opt(array(featureV)),
   docs: array(docPageV),
   history: opt(historyV),
   insights: opt(insightsV),
@@ -775,6 +859,8 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
   ids(snapshot.graph.views, "$.graph.views");
   const flows = ids(snapshot.flows, "$.flows");
   const entities = ids(snapshot.entities, "$.entities");
+  const stateMachines = ids(snapshot.stateMachines ?? [], "$.stateMachines");
+  const features = ids(snapshot.features ?? [], "$.features");
   ids(snapshot.docs, "$.docs");
 
   snapshot.workspaces.forEach((workspace, i) =>
@@ -824,9 +910,33 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
     ref(workspaces, "workspace", entity.workspace, `$.entities[${i}].workspace`),
   );
 
-  snapshot.history?.commits.forEach((commit, i) =>
-    commit.entities?.forEach((id, j) => ref(entities, "entity", id, `$.history.commits[${i}].entities[${j}]`)),
-  );
+  snapshot.stateMachines?.forEach((machine, i) => {
+    ref(workspaces, "workspace", machine.workspace, `$.stateMachines[${i}].workspace`);
+  });
+
+  snapshot.features?.forEach((feature, i) => {
+    feature.workspaces.forEach((id, j) => ref(workspaces, "workspace", id, `$.features[${i}].workspaces[${j}]`));
+    feature.modules.forEach((id, j) => ref(nodes, "node", id, `$.features[${i}].modules[${j}]`));
+    feature.entities.forEach((id, j) => ref(entities, "entity", id, `$.features[${i}].entities[${j}]`));
+    feature.flows.forEach((id, j) => ref(flows, "flow", id, `$.features[${i}].flows[${j}]`));
+    feature.tables?.forEach((id, j) => ref(entities, "entity", id, `$.features[${i}].tables[${j}]`));
+    feature.stateMachines?.forEach((id, j) => ref(stateMachines, "state machine", id, `$.features[${i}].stateMachines[${j}]`));
+    feature.docs?.forEach((id, j) => ref(new Set(snapshot.docs.map((doc) => doc.id)), "doc", id, `$.features[${i}].docs[${j}]`));
+  });
+
+  snapshot.history?.commits.forEach((commit, i) => {
+    commit.entities?.forEach((id, j) => ref(entities, "entity", id, `$.history.commits[${i}].entities[${j}]`));
+    commit.features?.forEach((id, j) => ref(features, "feature", id, `$.history.commits[${i}].features[${j}]`));
+  });
+  snapshot.history?.changelog?.forEach((bucket, i) => {
+    bucket.groups.forEach((group, j) => ref(features, "feature", group.featureId, `$.history.changelog[${i}].groups[${j}].featureId`));
+    for (const group of bucket.groups) {
+      for (const [section, items] of [["breaking", group.breaking], ["features", group.features], ["fixes", group.fixes], ["other", group.other]] as const) {
+        items.forEach((item, k) => item.entities?.forEach((id, l) => ref(entities, "entity", id, `$.history.changelog[${i}].groups[${bucket.groups.indexOf(group)}].${section}[${k}].entities[${l}]`)));
+      }
+    }
+    bucket.platform?.forEach((item, j) => item.entities?.forEach((id, k) => ref(entities, "entity", id, `$.history.changelog[${i}].platform[${j}].entities[${k}]`)));
+  });
 
   const insights = snapshot.insights;
   if (insights) {

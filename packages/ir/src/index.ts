@@ -9,6 +9,7 @@ export * from "./entities.js";
 export * from "./graph.js";
 export * from "./docs.js";
 export * from "./history.js";
+export * from "./features.js";
 export * from "./diff.js";
 export * from "./snapshot.js";
 export * from "./summaries.js";

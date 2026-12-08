@@ -56,6 +56,12 @@ export function renderDiffMarkdown(diff: SnapshotDiff, options: DiffMarkdownOpti
   const { severity, graph, flows, docs } = diff.summary;
   lines.push(`Severity: **${severity.breaking} breaking**, ${severity.notable} notable, ${severity.patch} patch. Graph: +${graph.nodesAdded}/-${graph.nodesRemoved} nodes, +${graph.edgesAdded}/-${graph.edgesRemoved} edges, ${graph.layerViolationsIntroduced} new layer violations. Flows: +${flows.added}/-${flows.removed}, ${flows.modified} changed. Docs: ${docs.becameStale} became stale, ${docs.fixed} fixed.`, "");
 
+  if ((diff.features ?? []).length > 0) {
+    lines.push("## New & updated features", "");
+    for (const feature of diff.features ?? []) lines.push(`- **${feature.title}** · ${feature.status}: ${feature.headline}${evidence(feature.evidence)}`);
+    lines.push("");
+  }
+
   const changeLine = (change: EntityChange) => {
     const label = `${capitalize(refEntityKindLabel(change.kind))} ${code(change.name)}`;
     const reasons = change.reasons.slice(0, 3).join("; ") + (change.reasons.length > 3 ? `; +${change.reasons.length - 3} more` : "");

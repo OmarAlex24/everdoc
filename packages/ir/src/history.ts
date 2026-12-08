@@ -1,4 +1,5 @@
 import type { Id } from "./core.js";
+import type { ChangelogBucket } from "./features.js";
 
 /** A commit summarized from git history. */
 export interface CommitInfo {
@@ -18,6 +19,8 @@ export interface CommitInfo {
   subsystem?: string;
   /** Entities defined in files the commit touched. */
   entities?: Id[];
+  /** Vertical features attributed to the commit. */
+  features?: Id[];
 }
 
 /** A release (tag) on a channel. */
@@ -38,6 +41,8 @@ export interface History {
   releases: ReleaseInfo[];
   /** Commits since the previous release on this channel, newest first. */
   commits: CommitInfo[];
+  /** Feature-grouped release/window changelog (absent in snapshots built by older versions). */
+  changelog?: ChangelogBucket[];
 }
 
 /**

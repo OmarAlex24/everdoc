@@ -11,3 +11,4 @@ export { ROLE_LAYERS, layerViolations } from "@everdoc/ir";
 export { diffGraph, diffDocs, diffFlows } from "./structure.js";
 export { EvidenceIndex, type EvidenceCommit, type EvidenceTarget } from "./evidence.js";
 export { formatHeadline, describeChange, commitCategory, subsystemTitle, buildReleaseNotes } from "./notes.js";
+export * from "./features.js";

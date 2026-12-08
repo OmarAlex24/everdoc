@@ -6,6 +6,7 @@ import type { History } from "./history.js";
 import type { Insights } from "./insights.js";
 import type { EngineeringRule } from "./rules.js";
 import type { Finding } from "./findings.js";
+import type { Feature, StateMachine } from "./features.js";
 import type { VisualFlow } from "./visual.js";
 
 /**
@@ -68,6 +69,10 @@ export interface Snapshot {
   graph: ArchGraph;
   flows: Flow[];
   entities: RefEntity[];
+  /** State machines evidenced in source (absent in snapshots built by older versions). */
+  stateMachines?: StateMachine[];
+  /** Graph-grounded vertical feature clusters (absent in snapshots built by older versions). */
+  features?: Feature[];
   docs: DocPage[];
   history?: History;
   /** Hotspots, co-change pairs, orphan contracts, layer violations, and the reading order. */

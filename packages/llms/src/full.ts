@@ -58,6 +58,15 @@ export function renderLlmsFullTxt(snapshot: Snapshot, diff?: SnapshotDiff): stri
   }
   out.push("");
 
+  if ((snapshot.features ?? []).length > 0) {
+    out.push(`## Features (${(snapshot.features ?? []).length})`, "");
+    for (const feature of [...(snapshot.features ?? [])].sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || cmp(a.slug, b.slug))) {
+      out.push(`### ${feature.title}`, "");
+      out.push(`${feature.summary ?? ""}`.trim(), "");
+      out.push(`Slug: \`${feature.slug}\`; workspaces ${feature.workspaces.length}; entities ${feature.entities.length}; tables ${feature.tables?.length ?? 0}; state machines ${feature.stateMachines?.length ?? 0}; flows ${feature.flows.length}.`, "");
+    }
+  }
+
   const cli = of("cli-command");
   if (cli.length > 0) {
     out.push(`## CLI commands (${cli.length})`, "");
