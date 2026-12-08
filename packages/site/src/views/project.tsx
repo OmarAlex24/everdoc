@@ -81,7 +81,7 @@ export function FeatureChangelog({ ctx }: { ctx: ChannelContext }) {
       <SectionHeader id="changelog" title="Feature changelog" description="Newest first. Each release or week groups its commits by the feature they changed; cross-cutting work is folded away at the end." />
       <ol className="cl-list">
         {shown.map((bucket) => (
-          <li key={bucket.id} className="cl-bucket" data-kind={bucket.kind}>
+          <li key={bucket.id} id={bucket.id} className="cl-bucket" data-kind={bucket.kind}>
             <div className="cl-head">
               {bucket.url ? (
                 <a className="cl-label hover:underline hover:underline-offset-4" href={bucket.url} target="_blank" rel="noopener">
@@ -97,10 +97,10 @@ export function FeatureChangelog({ ctx }: { ctx: ChannelContext }) {
               </span>
               <span className="cl-counts">
                 {bucket.counts.breaking > 0 ? <Badge variant="error">{bucket.counts.breaking} breaking</Badge> : null}
-                <Badge variant={bucket.counts.features > 0 ? "success" : "secondary"}>
-                  {bucket.counts.features} {bucket.counts.features === 1 ? "feature" : "features"}
+                <Badge variant={bucket.counts.features > 0 ? "success" : "secondary"} title="Commits of type feat">
+                  {bucket.counts.features} new
                 </Badge>
-                <Badge variant={bucket.counts.fixes > 0 ? "info" : "secondary"}>
+                <Badge variant={bucket.counts.fixes > 0 ? "info" : "secondary"} title="Commits of type fix">
                   {bucket.counts.fixes} {bucket.counts.fixes === 1 ? "fix" : "fixes"}
                 </Badge>
                 <Badge variant="outline">
@@ -112,7 +112,7 @@ export function FeatureChangelog({ ctx }: { ctx: ChannelContext }) {
               const href = ctx.featureHref(group.featureId ?? group.slug);
               const sections: Array<[string, string, readonly ChangelogItem[]]> = [
                 ["breaking", "Breaking", group.breaking],
-                ["features", "Features", group.features],
+                ["features", "New", group.features],
                 ["fixes", "Fixes", group.fixes],
                 ["other", "Other", group.other],
               ];

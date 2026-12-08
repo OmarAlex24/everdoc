@@ -1,4 +1,4 @@
-import { formatTypeShape, makeEntityId, renderStateMachineDiagram, REF_ENTITY_KINDS, repoWebUrl, type Feature, type Flow, type GraphEdge, type GraphView, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape, type VisualFlow, type Workspace } from "@everdoc/ir";
+import { formatTypeShape, makeEntityId, rankFeatures, renderStateMachineDiagram, REF_ENTITY_KINDS, repoWebUrl, type Feature, type Flow, type GraphEdge, type GraphView, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape, type VisualFlow, type Workspace } from "@everdoc/ir";
 import { comparePagePath } from "./diff-md.js";
 import { canonicalUrl, renderComparePage, withFrontmatter, type MarkdownPageOptions } from "./frontmatter.js";
 import { renderFindingsPage, renderInsightsPage, renderRulesPage, renderSkillMarkdown } from "./guardrails.js";
@@ -490,7 +490,7 @@ function changesPage(ctx: Ctx): string {
 }
 
 function featuresIndexPage(ctx: Ctx): string {
-  const features = [...(ctx.snapshot.features ?? [])].sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || cmp(a.slug, b.slug));
+  const features = rankFeatures(ctx.snapshot.features);
   const lines = header(ctx, "Features");
   lines.push(`${features.length} deterministic vertical feature clusters, ranked by structural evidence.`, "");
   lines.push(table(["Feature", "Workspaces", "Entities", "Tables", "State machines", "Flows", "Score"], features.map((feature) => [`[${feature.title}](features/${ctx.plan.features.get(feature.id) ?? feature.slug}.md)`, feature.workspaces.length, feature.entities.length, feature.tables?.length ?? 0, feature.stateMachines?.length ?? 0, feature.flows.length, feature.score ?? ""])));

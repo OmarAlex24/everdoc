@@ -61,6 +61,9 @@ export function parseQuery(query: string): ParsedQuery {
   return { text: query.trim() };
 }
 
+/** Features listed by the palette before anything is typed (the `feature` prefix lists them all). */
+export const MAX_EMPTY_QUERY_FEATURES = 12;
+
 /** Features outrank every other type at the same match quality: they are the product-level answer to a query. */
 const TYPE_BOOST: Record<SearchItem["t"], number> = { ft: 8, p: 6, w: 5, f: 2, d: 3, e: 4 };
 
@@ -81,7 +84,12 @@ export function searchItems(items: readonly SearchItem[], query: string, limit =
   const filter = prefix ? SEARCH_PREFIXES[prefix] : undefined;
   const pool = filter ? items.filter((item) => (filter.t ? item.t === filter.t : item.t === "e" && (filter.kinds ?? []).includes(item.k))) : items;
   const needle = text.toLowerCase();
-  if (needle === "") return pool.slice(0, limit);
+  if (needle === "") {
+    // The empty palette samples every type: past the first few features, workspaces and flows come first.
+    if (filter?.t === "ft") return pool.slice(0, limit);
+    let features = 0;
+    return pool.filter((item) => item.t !== "ft" || ++features <= MAX_EMPTY_QUERY_FEATURES).slice(0, limit);
+  }
   const queryWords = words(text);
   const scored: Array<{ item: SearchItem; score: number }> = [];
   for (const item of pool) {
@@ -107,9 +115,10 @@ export function searchItems(items: readonly SearchItem[], query: string, limit =
 
 /**
  * Groups ranked results by type for the palette: groups follow their best result (so `flows`
- * opens with the Flows page), except that Features always come before Reference.
+ * opens with the Flows page), and Features come before Reference unless Reference holds an
+ * exact name match for `query` that no feature matches exactly (`PORT` opens with `ENV PORT`).
  */
-export function groupSearchResults(results: readonly SearchItem[]): Array<{ t: SearchItem["t"]; items: SearchItem[] }> {
+export function groupSearchResults(results: readonly SearchItem[], query = ""): Array<{ t: SearchItem["t"]; items: SearchItem[] }> {
   const byType = new Map<SearchItem["t"], SearchItem[]>();
   for (const item of results) {
     const list = byType.get(item.t) ?? [];
@@ -119,7 +128,9 @@ export function groupSearchResults(results: readonly SearchItem[]): Array<{ t: S
   const order = [...byType.keys()];
   const features = order.indexOf("ft");
   const reference = order.indexOf("e");
-  if (features > reference && reference >= 0) {
+  const needle = parseQuery(query).text.toLowerCase();
+  const exact = (t: SearchItem["t"]) => needle !== "" && (byType.get(t) ?? []).some((item) => item.n.toLowerCase() === needle);
+  if (features > reference && reference >= 0 && !(exact("e") && !exact("ft"))) {
     order.splice(features, 1);
     order.splice(reference, 0, "ft");
   }

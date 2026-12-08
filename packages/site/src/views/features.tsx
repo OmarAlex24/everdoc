@@ -12,22 +12,21 @@ import { Badge } from "../components/ui/badge.js";
 import { Frame, FramePanel } from "../components/ui/frame.js";
 import { comparePair, type ChannelContext } from "../lib/context.js";
 import { commitUrl, prUrl } from "../lib/diff.js";
-import { FEATURE_STATUS_GLYPH, FEATURE_STATUS_LABEL, FEATURE_SURFACES, featureAnchors, featureChanges, featureFacts, featureStatusText, rankFeatures, splitFeatureDiffs, type FeatureFacts } from "../lib/features.js";
+import { FEATURE_STATUS_GLYPH, FEATURE_STATUS_LABEL, FEATURE_SURFACES, featureAnchors, featureChanges, featureFacts, featureMetrics, featureStatusText, metricText, rankFeatures, splitFeatureDiffs, type FeatureFacts } from "../lib/features.js";
 import { edgeProtocol, entityProtocol } from "../lib/protocol.js";
 import { drawableStateMachine, layoutStateMachine, STATE_GEOMETRY } from "../lib/state-diagram.js";
+import { byString, plural } from "../lib/utils.js";
 import { Src } from "./findings.js";
 import { CommitLine } from "./project.js";
 
-/** Rows shown inline per list; the Markdown page has every one. */
+/** Rows shown inline per list (routes, API surface, tables, configuration, flows); `features/<slug>.md` lists every one. */
 export const MAX_FEATURE_ROWS = 30;
-/** Non-table schemas shown inline as chips. */
+/** Non-table schemas shown inline as chips (the Markdown page does not list them, so the rest is only counted). */
 export const MAX_FEATURE_SCHEMAS = 18;
-/** Module files shown inline. */
+/** Module directories shown inline (the Markdown page only counts them). */
 export const MAX_FEATURE_MODULES = 40;
 /** Transitions listed per state machine. */
 export const MAX_MACHINE_TRANSITIONS = 40;
-
-const plural = (count: number, one: string, many: string) => `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
 
 function channelLabel(ctx: ChannelContext, channel: string | undefined): string {
   return ctx.data.channels.find((candidate) => candidate.name === channel)?.label ?? channel ?? "";
@@ -56,31 +55,13 @@ export function FeatureStatus({ status, text, href, title }: { status: FeatureDi
 function FeatureMetrics({ facts }: { facts: FeatureFacts }) {
   return (
     <div className="ft-metrics">
-      {facts.surface.map((item) => (
-        <span key={item.key}>
-          <ProtocolDot protocol={item.protocol} />
-          <strong>{item.count.toLocaleString("en-US")}</strong>
-          {item.label}
+      {featureMetrics(facts).map((metric) => (
+        <span key={metric.key}>
+          {metric.protocol ? <ProtocolDot protocol={metric.protocol} /> : null}
+          <strong>{metric.count.toLocaleString("en-US")}</strong>
+          {metric.label}
         </span>
       ))}
-      {facts.tables > 0 ? (
-        <span>
-          <strong>{facts.tables.toLocaleString("en-US")}</strong>
-          {facts.tables === 1 ? "table" : "tables"}
-        </span>
-      ) : null}
-      {facts.machines > 0 ? (
-        <span>
-          <strong>{facts.machines}</strong>
-          {facts.machines === 1 ? "state machine" : "state machines"}
-        </span>
-      ) : null}
-      {facts.flows > 0 ? (
-        <span>
-          <strong>{facts.flows.toLocaleString("en-US")}</strong>
-          {facts.flows === 1 ? "flow" : "flows"}
-        </span>
-      ) : null}
     </div>
   );
 }
@@ -148,6 +129,8 @@ export interface FeatureModel {
   machines: StateMachine[];
   flows: ChannelContext["snapshot"]["flows"];
   added: Set<string>;
+  /** Layers of the "How it works" overview that have something to show, each linked to its section. */
+  layers: Array<{ id: string; label: string; items: string[] }>;
   sections: Array<{ id: string; label: string }>;
 }
 
@@ -155,12 +138,19 @@ export function featureModel(ctx: ChannelContext, feature: Feature): FeatureMode
   const facts = featureFacts(feature, ctx.entities, ctx.snapshot);
   const change = featureChanges(ctx.headDiff).get(feature.id);
   const machineIds = new Set(feature.stateMachines ?? []);
-  const machines = (ctx.snapshot.stateMachines ?? []).filter((machine) => machineIds.has(machine.id)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1));
+  const machines = (ctx.snapshot.stateMachines ?? []).filter((machine) => machineIds.has(machine.id)).sort((a, b) => byString(a.name, b.name) || byString(a.id, b.id));
   const flowIds = new Set(feature.flows);
   const flows = rankFlows(ctx.snapshot.flows.filter((flow) => flowIds.has(flow.id)));
   const docs = (feature.docs ?? []).filter((id) => ctx.docs.has(id));
+  const layers = [
+    { id: "entrypoints", label: "UI routes", items: facts.routes.map((entity) => entity.name) },
+    { id: "api", label: "API surface", items: facts.endpoints.map((entity) => entity.name) },
+    { id: "implementation", label: "Workspaces", items: feature.workspaces.map((id) => ctx.shortName(id) ?? id) },
+    { id: "persistence", label: "Tables", items: facts.tableEntities.map((entity) => entity.name) },
+    { id: "state-machines", label: "State machines", items: machines.map((machine) => machine.name) },
+  ].filter((layer) => layer.items.length > 0);
   const sections = [
-    { id: "slice", label: "Overview", show: true },
+    { id: "slice", label: "How it works", show: layers.length > 0 },
     { id: "entrypoints", label: "Entrypoints and UI routes", show: facts.routes.length > 0 },
     { id: "api", label: "API surface", show: facts.endpoints.length > 0 },
     { id: "implementation", label: "Implementation", show: feature.workspaces.length + feature.modules.length > 0 },
@@ -179,6 +169,7 @@ export function featureModel(ctx: ChannelContext, feature: Feature): FeatureMode
     machines,
     flows,
     added: new Set([...(change?.addedEntities ?? []), ...(change?.addedFlows ?? []), ...(change?.addedTables ?? []), ...(change?.addedStateMachines ?? [])]),
+    layers,
     sections: sections.filter((section) => section.show).map(({ id, label }) => ({ id, label })),
   };
 }
@@ -224,6 +215,7 @@ export function FeatureSummary({ ctx, model }: { ctx: ChannelContext; model: Fea
   );
 }
 
+/** `+N more …`, linking the Markdown page only from sections whose full list that page renders. */
 function More({ shown, total, href, what }: { shown: number; total: number; href?: string | undefined; what: string }) {
   if (total <= shown) return null;
   return (
@@ -284,21 +276,14 @@ function Section({ id, title, description, children }: { id: string; title: stri
   );
 }
 
-function SliceOverview({ ctx, model }: { ctx: ChannelContext; model: FeatureModel }) {
-  const { facts, feature } = model;
-  const layers = [
-    { id: "entrypoints", label: "UI routes", items: facts.routes.map((entity) => entity.name) },
-    { id: "api", label: "API surface", items: facts.endpoints.map((entity) => entity.name) },
-    { id: "implementation", label: "Workspaces", items: feature.workspaces.map((id) => ctx.shortName(id) ?? id) },
-    { id: "persistence", label: "Tables", items: facts.tableEntities.map((entity) => entity.name) },
-    { id: "state-machines", label: "State machines", items: model.machines.map((machine) => machine.name) },
-  ].filter((layer) => layer.items.length > 0);
+function SliceOverview({ model }: { model: FeatureModel }) {
+  const { layers } = model;
   if (layers.length === 0) return null;
   return (
     <Section id="slice" title="How it works" description="The feature from the screens and API calls that reach it down to the code, tables, and state behind them.">
       <ol className="ft-slice">
         {layers.map((layer) => (
-          <li key={layer.id} className="contents">
+          <li key={layer.id}>
             <a className="ft-layer" href={`#${layer.id}`}>
               <span className="ft-layer-h">
                 {layer.label}
@@ -341,8 +326,8 @@ export function StateDiagramSvg({ machine, id }: { machine: StateMachine; id: st
           <path className="sm-start-line" d={start.d} markerEnd={marker} />
         </g>
       ))}
-      {layout.edges.map((edge) => (
-        <path key={`e-${edge.from}-${edge.to}`} className="sm-edge" d={edge.d} markerEnd={marker} />
+      {layout.edges.map((edge, index) => (
+        <path key={`e-${index}-${edge.from}-${edge.to}`} className="sm-edge" d={edge.d} markerEnd={marker} />
       ))}
       {layout.nodes.map((node) => (
         <g key={`n-${node.name}`}>
@@ -353,9 +338,9 @@ export function StateDiagramSvg({ machine, id }: { machine: StateMachine; id: st
           </text>
         </g>
       ))}
-      {layout.edges.map((edge) =>
+      {layout.edges.map((edge, index) =>
         edge.label ? (
-          <text key={`l-${edge.from}-${edge.to}`} className="sm-event" x={edge.lx} y={edge.ly} textAnchor={edge.anchor}>
+          <text key={`l-${index}-${edge.from}-${edge.to}`} className="sm-event" x={edge.lx} y={edge.ly} textAnchor={edge.anchor}>
             {edge.label}
           </text>
         ) : null,
@@ -366,8 +351,8 @@ export function StateDiagramSvg({ machine, id }: { machine: StateMachine; id: st
 
 function StateMachineBlock({ ctx, machine, id, added }: { ctx: ChannelContext; machine: StateMachine; id: string; added: boolean }) {
   const states = new Set([...machine.states, ...machine.transitions.flatMap((transition) => [transition.from, transition.to])]);
-  const transitions = [...machine.transitions].sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : a.to < b.to ? -1 : a.to > b.to ? 1 : (a.event ?? "") < (b.event ?? "") ? -1 : 1));
-  const initial = [...machine.initialStates].sort();
+  const transitions = [...machine.transitions].sort((a, b) => byString(a.from, b.from) || byString(a.to, b.to) || byString(a.event ?? "", b.event ?? "") || byString(a.source.path, b.source.path) || (a.source.line ?? 0) - (b.source.line ?? 0));
+  const initial = [...machine.initialStates].sort(byString);
   const unreachable = machine.unreachableStates ?? [];
   return (
     <article className="flex min-w-0 flex-col gap-3 rounded-xl border bg-background p-4 shadow-xs/5">
@@ -417,6 +402,9 @@ function StateMachineBlock({ ctx, machine, id, added }: { ctx: ChannelContext; m
   );
 }
 
+/** Module buckets the graph synthesizes for files outside any directory module, e.g. `(root)` and `(other)`. */
+export const isSyntheticModule = (label: string): boolean => /^\(.*\)$/.test(label);
+
 const columnsOf = (entity: RefEntity) => (entity.kind === "schema" && entity.shape.kind === "object" ? entity.shape.fields.length : undefined);
 const numberAttribute = (entity: RefEntity, key: string) => (typeof entity.attributes?.[key] === "number" ? (entity.attributes[key] as number) : undefined);
 
@@ -426,19 +414,20 @@ export function FeatureBody({ ctx, model, md }: { ctx: ChannelContext; model: Fe
   const repo = ctx.repoUrl;
   const mdHref = md ? `${ctx.base}${md}` : undefined;
   const surfaces = FEATURE_SURFACES.map((surface) => ({ surface, entities: facts.endpoints.filter((entity) => surface.kinds.includes(entity.kind)) })).filter((group) => group.entities.length > 0);
-  // Module nodes are directories labelled relative to their workspace: show that label, link the repository path.
-  const modulesByWorkspace = new Map<string, Array<{ id: string; label: string; path: string }>>();
+  // Module nodes are directories labelled relative to their workspace: show that label and link the repository
+  // path. Synthetic buckets (`(root)`, `(other)`) are not directories, so they get no link.
+  const modulesByWorkspace = new Map<string, Array<{ id: string; label: string; path?: string }>>();
   for (const id of feature.modules) {
     const node = ctx.nodes.get(id);
     const workspace = node?.workspace ?? "";
     const label = node?.label ?? id.replace(/^module:/, "");
     const root = ctx.workspaces.get(workspace)?.path;
-    const path = node?.source?.path ?? (root && root !== "." ? `${root}/${label}` : label);
+    const path = node?.source?.path ?? (isSyntheticModule(label) ? undefined : root && root !== "." ? `${root}/${label}` : label);
     const list = modulesByWorkspace.get(workspace) ?? [];
-    list.push({ id, label, path });
+    list.push({ id, label, ...(path ? { path } : {}) });
     modulesByWorkspace.set(workspace, list);
   }
-  const workspaceOrder = [...modulesByWorkspace.keys()].sort((a, b) => (modulesByWorkspace.get(b)?.length ?? 0) - (modulesByWorkspace.get(a)?.length ?? 0) || (a < b ? -1 : a > b ? 1 : 0));
+  const workspaceOrder = [...modulesByWorkspace.keys()].sort((a, b) => (modulesByWorkspace.get(b)?.length ?? 0) - (modulesByWorkspace.get(a)?.length ?? 0) || byString(a, b));
   let moduleBudget = MAX_FEATURE_MODULES;
   const docs = (feature.docs ?? []).map((id) => ctx.docs.get(id)).filter((doc): doc is NonNullable<typeof doc> => doc !== undefined);
   const related = [...facts.schemas, ...facts.other];
@@ -446,14 +435,14 @@ export function FeatureBody({ ctx, model, md }: { ctx: ChannelContext; model: Fe
 
   return (
     <div className="flex flex-col gap-12">
-      <SliceOverview ctx={ctx} model={model} />
+      <SliceOverview model={model} />
       {has("entrypoints") ? (
         <Section id="entrypoints" title="Entrypoints and UI routes" description="Screens of the app that belong to this feature.">
           <EntityList ctx={ctx} entities={facts.routes} added={added} md={mdHref} what="routes" />
         </Section>
       ) : null}
       {has("api") ? (
-        <Section id="api" title="API surface" description={facts.surface.filter((item) => item.key !== "route").map((item) => plural(item.count, FEATURE_SURFACES.find((surface) => surface.key === item.key)?.one ?? item.short, item.label)).join(" · ")}>
+        <Section id="api" title="API surface" description={facts.surface.filter((item) => item.key !== "route").map(metricText).join(" · ")}>
           {surfaces.map(({ surface, entities }) => (
             <div key={surface.key} className="flex flex-col gap-2">
               <p className="ft-sub">
@@ -489,26 +478,25 @@ export function FeatureBody({ ctx, model, md }: { ctx: ChannelContext; model: Fe
                     <div key={workspace || "other"} className="flex min-w-0 flex-col gap-1.5">
                       <p className="font-medium font-mono text-[0.8125rem]">{ctx.workspaces.get(workspace)?.name ?? "Outside workspaces"}</p>
                       <ul className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
-                        {shown.map((module) => (
-                          <li key={module.id} className="min-w-0 max-w-full">
-                            {ctx.permalink({ path: module.path }) ? (
-                              <a className="fd-src" href={ctx.permalink({ path: module.path })} target="_blank" rel="noopener" title={module.path}>
-                                {module.label}
-                              </a>
-                            ) : (
-                              <span className="fd-src">{module.label}</span>
-                            )}
-                          </li>
-                        ))}
+                        {shown.map((module) => {
+                          const href = module.path ? ctx.permalink({ path: module.path }) : undefined;
+                          return (
+                            <li key={module.id} className="min-w-0 max-w-full">
+                              {href ? (
+                                <a className="fd-src" href={href} target="_blank" rel="noopener" title={module.path}>
+                                  {module.label}
+                                </a>
+                              ) : (
+                                <span className="fd-src">{module.label}</span>
+                              )}
+                            </li>
+                          );
+                        })}
                       </ul>
                     </div>
                   );
                 })}
-                {feature.modules.length > MAX_FEATURE_MODULES ? (
-                  <p className="text-muted-foreground text-xs">
-                    +{feature.modules.length - MAX_FEATURE_MODULES} more modules{mdHref ? <> in <a className="underline underline-offset-4 hover:text-foreground" href={mdHref}>the Markdown page</a></> : null}
-                  </p>
-                ) : null}
+                {feature.modules.length > MAX_FEATURE_MODULES ? <p className="text-muted-foreground text-xs">+{(feature.modules.length - MAX_FEATURE_MODULES).toLocaleString("en-US")} more modules</p> : null}
               </FramePanel>
             </Frame>
           ) : null}
@@ -593,11 +581,7 @@ export function FeatureBody({ ctx, model, md }: { ctx: ChannelContext; model: Fe
                   {entity.name}
                 </ChipLink>
               ))}
-              {related.length > MAX_FEATURE_SCHEMAS ? (
-                <span className="self-center px-1 text-muted-foreground text-xs">
-                  +{related.length - MAX_FEATURE_SCHEMAS} more{mdHref ? <> in <a className="underline underline-offset-4 hover:text-foreground" href={mdHref}>Markdown</a></> : null}
-                </span>
-              ) : null}
+              {related.length > MAX_FEATURE_SCHEMAS ? <span className="self-center px-1 text-muted-foreground text-xs">+{(related.length - MAX_FEATURE_SCHEMAS).toLocaleString("en-US")} more</span> : null}
             </div>
           ) : null}
           {docs.length > 0 ? (

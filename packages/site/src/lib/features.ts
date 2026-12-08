@@ -4,38 +4,32 @@
  * compact factual descriptions shared by cards, search, and the changelog. Pure functions of the
  * snapshot and diff: nothing here guesses beyond what the extractors recorded.
  */
-import type { Feature, FeatureDiff, FeatureDiffStatus, FeatureSeed, Id, RefEntity, RefEntityKind, Snapshot, SnapshotDiff } from "@everdoc/ir";
+import { rankFeatures, type Feature, type FeatureDiff, type FeatureDiffStatus, type FeatureSeed, type Id, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
 import type { Protocol } from "./protocol.js";
+import { byString as cmp, plural } from "./utils.js";
 
-const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-const plural = (count: number, one: string, many: string) => `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
+export { rankFeatures };
 
 /** True when the snapshot has at least one vertical feature (older and zero-feature snapshots have none). */
 export function hasFeatures(snapshot: Snapshot): boolean {
   return (snapshot.features?.length ?? 0) > 0;
 }
 
-/** Features by score (highest first), ties broken by slug in code-point order. */
-export function rankFeatures(features: readonly Feature[] | undefined): Feature[] {
-  return [...(features ?? [])].sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || cmp(a.slug, b.slug));
-}
-
 /** API surface buckets in the order a request travels: the UI, then each protocol. */
-export const FEATURE_SURFACES: ReadonlyArray<{ key: string; one: string; many: string; short: string; kinds: readonly RefEntityKind[]; protocol: Protocol }> = [
-  { key: "route", one: "UI route", many: "UI routes", short: "UI", kinds: ["route"], protocol: "route" },
-  { key: "rpc", one: "RPC", many: "RPCs", short: "RPC", kinds: ["rpc"], protocol: "rpc" },
-  { key: "http", one: "HTTP route", many: "HTTP routes", short: "HTTP", kinds: ["http-route"], protocol: "http" },
-  { key: "ipc", one: "IPC channel", many: "IPC channels", short: "IPC", kinds: ["ipc-channel"], protocol: "ipc" },
-  { key: "mcp", one: "MCP entry", many: "MCP entries", short: "MCP", kinds: ["mcp-tool", "mcp-resource", "mcp-prompt"], protocol: "mcp" },
-  { key: "cli", one: "CLI command", many: "CLI commands", short: "CLI", kinds: ["cli-command"], protocol: "cli" },
-  { key: "event", one: "event", many: "events", short: "Events", kinds: ["event"], protocol: "event" },
+export const FEATURE_SURFACES: ReadonlyArray<{ key: string; one: string; many: string; kinds: readonly RefEntityKind[]; protocol: Protocol }> = [
+  { key: "route", one: "UI route", many: "UI routes", kinds: ["route"], protocol: "route" },
+  { key: "rpc", one: "RPC", many: "RPCs", kinds: ["rpc"], protocol: "rpc" },
+  { key: "http", one: "HTTP route", many: "HTTP routes", kinds: ["http-route"], protocol: "http" },
+  { key: "ipc", one: "IPC channel", many: "IPC channels", kinds: ["ipc-channel"], protocol: "ipc" },
+  { key: "mcp", one: "MCP entry", many: "MCP entries", kinds: ["mcp-tool", "mcp-resource", "mcp-prompt"], protocol: "mcp" },
+  { key: "cli", one: "CLI command", many: "CLI commands", kinds: ["cli-command"], protocol: "cli" },
+  { key: "event", one: "event", many: "events", kinds: ["event"], protocol: "event" },
 ];
 const SURFACE_OF = new Map(FEATURE_SURFACES.flatMap((surface) => surface.kinds.map((kind) => [kind, surface] as const)));
 
 export interface FeatureSurfaceCount {
   key: string;
   label: string;
-  short: string;
   count: number;
   protocol: Protocol;
 }
@@ -95,7 +89,7 @@ export function featureFacts(feature: Feature, entities: ReadonlyMap<Id, RefEnti
   for (const list of [routes, endpoints, tableEntities, config, schemas, other]) list.sort(byKindThenName);
   const surface = FEATURE_SURFACES.filter((item) => (counts.get(item.key) ?? 0) > 0).map((item) => {
     const count = counts.get(item.key) ?? 0;
-    return { key: item.key, label: count === 1 ? item.one : item.many, short: item.short, count, protocol: item.protocol };
+    return { key: item.key, label: count === 1 ? item.one : item.many, count, protocol: item.protocol };
   });
   const flowIds = snapshot ? new Set(snapshot.flows.map((flow) => flow.id)) : undefined;
   const machineIds = snapshot ? new Set((snapshot.stateMachines ?? []).map((machine) => machine.id)) : undefined;
@@ -118,18 +112,37 @@ export function featureFacts(feature: Feature, entities: ReadonlyMap<Id, RefEnti
   };
 }
 
+/** One non-zero count of a feature: an API surface bucket (with its protocol), tables, state machines, or flows. */
+export interface FeatureMetric {
+  key: string;
+  count: number;
+  /** Noun for `count` (`RPC` or `RPCs`). */
+  label: string;
+  protocol?: Protocol;
+}
+
+/** `10 RPCs`, `1 table`. */
+export const metricText = (metric: Pick<FeatureMetric, "count" | "label">): string => `${metric.count.toLocaleString("en-US")} ${metric.label}`;
+
+/** The non-zero counts of a feature in display order: API surface by protocol, then tables, state machines, flows. */
+export function featureMetrics(facts: FeatureFacts): FeatureMetric[] {
+  const counts: Array<[string, number, string, string]> = [
+    ["tables", facts.tables, "table", "tables"],
+    ["machines", facts.machines, "state machine", "state machines"],
+    ["flows", facts.flows, "flow", "flows"],
+  ];
+  return [
+    ...facts.surface.map((item) => ({ key: item.key, count: item.count, label: item.label, protocol: item.protocol })),
+    ...counts.filter(([, count]) => count > 0).map(([key, count, one, many]) => ({ key, count, label: count === 1 ? one : many })),
+  ];
+}
+
 /**
  * Compact factual detail of a feature, e.g. `3 workspaces · 10 RPCs · 13 tables · 1 state machine`
- * (search results, home highlights). Only non-zero counts appear, workspaces always.
+ * (search results). Only non-zero counts appear, workspaces always.
  */
 export function featureDetail(facts: FeatureFacts): string {
-  return [
-    plural(facts.workspaces, "workspace", "workspaces"),
-    ...facts.surface.map((item) => plural(item.count, FEATURE_SURFACES.find((surface) => surface.key === item.key)?.one ?? item.short, item.label)),
-    ...(facts.tables > 0 ? [plural(facts.tables, "table", "tables")] : []),
-    ...(facts.machines > 0 ? [plural(facts.machines, "state machine", "state machines")] : []),
-    ...(facts.flows > 0 ? [plural(facts.flows, "flow", "flows")] : []),
-  ].join(" · ");
+  return [plural(facts.workspaces, "workspace", "workspaces"), ...featureMetrics(facts).map(metricText)].join(" · ");
 }
 
 const SEED_PRIORITY: Record<FeatureSeed["kind"], number> = { "rpc-namespace": 0, "http-prefix": 1, "ipc-prefix": 2, "mcp-prefix": 3, "route-prefix": 4, "db-prefix": 5, directory: 6, config: 7 };

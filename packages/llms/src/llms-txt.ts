@@ -1,4 +1,4 @@
-import { refEntityKindLabel, repoWebUrl, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
+import { rankFeatures, refEntityKindLabel, repoWebUrl, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
 import { comparePagePath } from "./diff-md.js";
 import { flowDocPath, isKeyFlow, kindCounts, oneLine, planPages, rankFlows, shortSha } from "./plan.js";
 
@@ -60,7 +60,7 @@ export function renderLlmsTxt(ctx: LlmsTxtContext): string {
     if ((snapshot.features ?? []).length > 0) {
       lines.push("## Features", "");
       lines.push(`- [All features](${url(`${name}/features.md`)}): ${(snapshot.features ?? []).length} deterministic vertical feature clusters`);
-      for (const feature of [...(snapshot.features ?? [])].sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0)).slice(0, 12)) lines.push(`- [${feature.title}](${url(`${name}/features/${plan.features.get(feature.id) ?? feature.slug}.md`)}): ${feature.summary ?? `${feature.entities.length} entities`}`);
+      for (const feature of rankFeatures(snapshot.features).slice(0, 12)) lines.push(`- [${feature.title}](${url(`${name}/features/${plan.features.get(feature.id) ?? feature.slug}.md`)}): ${feature.summary ?? `${feature.entities.length} entities`}`);
       lines.push("");
     }
     lines.push("## Flows", "");

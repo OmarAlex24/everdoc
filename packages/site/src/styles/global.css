@@ -486,10 +486,11 @@
     @apply grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-flow-col lg:auto-cols-fr lg:grid-cols-none lg:gap-5;
   }
   .ft-layer {
-    @apply relative flex min-w-0 flex-col gap-1.5 rounded-xl border bg-background p-3 shadow-xs/5 transition-colors hover:bg-accent/40;
+    @apply relative flex h-full min-w-0 flex-col gap-1.5 rounded-xl border bg-background p-3 shadow-xs/5 transition-colors hover:bg-accent/40;
   }
-  .ft-layer:not(:last-child)::after {
-    @apply absolute top-1/2 -right-[0.9rem] hidden size-1.5 -translate-y-1/2 rotate-45 border-t border-r border-muted-foreground/64 content-[''] lg:block;
+  /* A chevron in the gap after every layer but the last, pointing down the stack (desktop row only). */
+  .ft-slice > li:not(:last-child) > .ft-layer::after {
+    @apply absolute top-1/2 -right-[0.82rem] hidden size-1.5 -translate-y-1/2 rotate-45 border-t border-r border-muted-foreground/64 content-[''] lg:block;
   }
   .ft-layer-h {
     @apply flex items-center justify-between gap-2 text-muted-foreground text-xs;

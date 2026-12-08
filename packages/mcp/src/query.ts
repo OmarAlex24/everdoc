@@ -1,4 +1,4 @@
-import { computeBlastRadius, entityShapes, formatTypeShape, makeEntityId, shapeReferences, refEntityKindLabel, FINDING_TIERS, type FindingTier, type Hotspot, type RuleCategory, type Flow, type GraphEdge, type GraphNode, type RefEntity, type Snapshot, type SourceRef, type TypeShape, type Workspace } from "@everdoc/ir";
+import { computeBlastRadius, entityShapes, formatTypeShape, makeEntityId, rankFeatures, shapeReferences, refEntityKindLabel, FINDING_TIERS, type FindingTier, type Hotspot, type RuleCategory, type Flow, type GraphEdge, type GraphNode, type RefEntity, type Snapshot, type SourceRef, type TypeShape, type Workspace } from "@everdoc/ir";
 import { flowDocPath, permalink, planPages } from "@everdoc/llms";
 
 export const SEARCH_TYPES = ["entity", "workspace", "flow", "doc"] as const;
@@ -452,7 +452,7 @@ export function rulesOf(snapshot: Snapshot, category?: RuleCategory) {
 /** Feature index ranked by structural score, with counts and docs links. */
 export function featuresOf(snapshot: Snapshot, channel: string, options: { limit?: number; offset?: number } = {}) {
   const plan = planPages(snapshot);
-  const all = [...(snapshot.features ?? [])].sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || cmp(a.slug, b.slug));
+  const all = rankFeatures(snapshot.features);
   const start = options.offset ?? 0;
   const limit = options.limit ?? 50;
   return {

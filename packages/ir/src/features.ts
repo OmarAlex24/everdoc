@@ -94,6 +94,11 @@ export function renderStateMachineDiagram(machine: StateMachine): string {
   return `${lines.join("\n")}\n`;
 }
 
+/** Features by score (highest first), ties broken by slug in code-point order: the one ranking every surface shows. */
+export function rankFeatures(features: readonly Feature[] | undefined): Feature[] {
+  return [...(features ?? [])].sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || compare(a.slug, b.slug));
+}
+
 /** High-signal evidence used to seed a vertical feature cluster. */
 export type FeatureSeedKind = "rpc-namespace" | "http-prefix" | "ipc-prefix" | "mcp-prefix" | "route-prefix" | "directory" | "db-prefix" | "config";
 

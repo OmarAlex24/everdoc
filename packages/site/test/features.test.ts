@@ -1,4 +1,5 @@
 import { computeShapeHash, makeEntityId, type ChangelogBucket, type Feature, type FeatureDiff, type RefEntity, type Snapshot, type SnapshotDiff, type StateMachine, type TypeShape } from "@everdoc/ir";
+import { renderMarkdownPages } from "@everdoc/llms";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -6,9 +7,10 @@ import { buildSnapshot } from "../../ir/test/fixture.js";
 import { buildSearchIndex, channelContext, groupSearchResults, packSearchIndex, planSite, searchItems, unpackSearchIndex, type SiteData } from "../src/index.js";
 import { featureDetail, featureFacts, rankFeatures } from "../src/lib/features.js";
 import { sidebarGroups } from "../src/lib/sidebar.js";
-import { drawableStateMachine, layoutStateMachine, MAX_DIAGRAM_STATES, mergedEventLabel } from "../src/lib/state-diagram.js";
+import { drawableStateMachine, labelBox, layoutStateMachine, MAX_DIAGRAM_STATES, mergedEventLabel, overlaps, type StateLayout } from "../src/lib/state-diagram.js";
+import { MAX_EMPTY_QUERY_FEATURES } from "../src/lib/search-query.js";
 import { CompareFeatures } from "../src/views/compare.js";
-import { FeatureBody, FeatureSummary, FeaturesIndex, featureModel } from "../src/views/features.js";
+import { FeatureBody, FeatureSummary, FeaturesIndex, featureModel, MAX_FEATURE_MODULES, MAX_FEATURE_ROWS, MAX_FEATURE_SCHEMAS } from "../src/views/features.js";
 import { HomeBody, HomeHero } from "../src/views/home.js";
 import { ChangesView } from "../src/views/project.js";
 
@@ -161,6 +163,65 @@ const twoChannels = () => site([{ name: "stable", label: "Stable", snapshot: bas
 const plain = () => site([{ name: "stable", label: "Stable", snapshot: buildSnapshot() }]);
 const html = (element: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(element);
 
+
+/** Pairs of label boxes that overlap each other, a state box, or a start marker. */
+function labelCollisions(layout: StateLayout): string[] {
+  const out: string[] = [];
+  const labels = layout.edges.filter((edge) => edge.label).map((edge) => ({ name: `${edge.from}→${edge.to}:${edge.label}`, box: labelBox(edge) }));
+  const states = layout.nodes.map((node) => ({ name: node.name, box: { left: node.x, right: node.x + node.w, top: node.y, bottom: node.y + node.h } }));
+  for (let a = 0; a < labels.length; a++) {
+    const label = labels[a] as (typeof labels)[number];
+    for (const other of labels.slice(a + 1)) if (overlaps(label.box, other.box)) out.push(`${label.name} × ${other.name}`);
+    for (const state of states) if (overlaps(label.box, state.box)) out.push(`${label.name} × state ${state.name}`);
+    for (const start of layout.starts) if (overlaps(label.box, { left: start.cx - 5, right: start.cx + 5, top: start.cy - 5, bottom: start.cy + 30 })) out.push(`${label.name} × start`);
+  }
+  return out;
+}
+
+/** Points sampled along an SVG path made of M, L, V, C, and Q commands. */
+function samplePath(d: string): Array<[number, number]> {
+  const points: Array<[number, number]> = [];
+  let x = 0;
+  let y = 0;
+  for (const [, command, args] of d.matchAll(/([MLVCQ])([^MLVCQ]*)/g)) {
+    const n = (args ?? "").trim().split(/[\s,]+/).filter(Boolean).map(Number);
+    const steps = 24;
+    if (command === "M") [x, y] = [n[0] as number, n[1] as number];
+    else if (command === "V" || command === "L") {
+      const [tx, ty] = command === "V" ? [x, n[0] as number] : [n[0] as number, n[1] as number];
+      for (let i = 1; i <= steps; i++) points.push([x + ((tx - x) * i) / steps, y + ((ty - y) * i) / steps]);
+      [x, y] = [tx, ty];
+    } else if (command === "Q") {
+      const [qx, qy, tx, ty] = n as [number, number, number, number];
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        points.push([(1 - t) ** 2 * x + 2 * (1 - t) * t * qx + t * t * tx, (1 - t) ** 2 * y + 2 * (1 - t) * t * qy + t * t * ty]);
+      }
+      [x, y] = [tx, ty];
+    } else if (command === "C") {
+      const [ax, ay, bx, by, tx, ty] = n as [number, number, number, number, number, number];
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        const u = 1 - t;
+        points.push([u ** 3 * x + 3 * u * u * t * ax + 3 * u * t * t * bx + t ** 3 * tx, u ** 3 * y + 3 * u * u * t * ay + 3 * u * t * t * by + t ** 3 * ty]);
+      }
+      [x, y] = [tx, ty];
+    }
+  }
+  return points;
+}
+
+/** Edges that pass through the inside of any state box (endpoints sit on borders, so a 1px inset is clear). */
+function edgeCrossings(layout: StateLayout): string[] {
+  const out: string[] = [];
+  for (const edge of layout.edges) {
+    for (const node of layout.nodes) {
+      if (samplePath(edge.d).some(([x, y]) => x > node.x + 1 && x < node.x + node.w - 1 && y > node.y + 1 && y < node.y + node.h - 1)) out.push(`${edge.from}→${edge.to} crosses ${node.name}`);
+    }
+  }
+  return out;
+}
+
 describe("feature routes and navigation", () => {
   it("plans /features and /features/<slug> with Markdown siblings, ranked by score", () => {
     const plan = planSite(twoChannels());
@@ -246,6 +307,61 @@ describe("feature pages", () => {
   });
 });
 
+describe("feature page honesty", () => {
+  it("links real module directories and leaves synthetic buckets like (root) and (other) unlinked", () => {
+    const base = buildSnapshot();
+    const modules = [makeEntityId("module", "@acme/server", "(root)"), makeEntityId("module", "@acme/server", "src/workflows"), makeEntityId("module", "@acme/web", "(other)")];
+    const nodes = [
+      { id: modules[0] as string, kind: "module" as const, label: "(root)", workspace: ws.server },
+      { id: modules[1] as string, kind: "module" as const, label: "src/workflows", workspace: ws.server },
+      { id: modules[2] as string, kind: "module" as const, label: "(other)", workspace: ws.web },
+    ];
+    const snapshot = featured({ graph: { ...base.graph, nodes: [...base.graph.nodes, ...nodes] }, features: [{ ...workflow, modules }] });
+    const ctx = channelContext(site([{ name: "stable", label: "Stable", snapshot }]), "stable");
+    const markup = html(createElement(FeatureBody, { ctx, model: featureModel(ctx, snapshot.features?.[0] as Feature) }));
+    expect(markup).toContain('<span class="fd-src">(root)</span>');
+    expect(markup).toContain('<span class="fd-src">(other)</span>');
+    expect(markup).not.toMatch(/href="[^"]*\(root\)/);
+    expect(markup).not.toMatch(/href="[^"]*\(other\)/);
+    expect(markup).toContain(`href="https://github.com/acme/acme/blob/${snapshot.meta.commit}/apps/server/src/workflows"`);
+  });
+
+  it("claims the Markdown page only for sections whose full list features/<slug>.md renders", () => {
+    const base = buildSnapshot();
+    const extra = (count: number, make: (index: number) => RefEntity) => Array.from({ length: count }, (_, index) => make(index));
+    const rpcs = extra(MAX_FEATURE_ROWS + 5, (index) => ({ id: makeEntityId("rpc", `jobs.m${String(index).padStart(2, "0")}`), kind: "rpc", name: `jobs.m${String(index).padStart(2, "0")}`, method: `jobs.m${String(index).padStart(2, "0")}`, source: src("apps/server/src/jobs.ts", index + 1), workspace: ws.server }));
+    const schemas = extra(MAX_FEATURE_SCHEMAS + 3, (index) => ({ id: makeEntityId("schema", `JobShape${index}`), kind: "schema", name: `JobShape${index}`, source: src("packages/contracts/src/jobs.ts", index + 1), shape: tableShape, shapeHash: computeShapeHash(tableShape) }));
+    const modules = Array.from({ length: MAX_FEATURE_MODULES + 4 }, (_, index) => makeEntityId("module", "@acme/server", `src/jobs/m${index}`));
+    const nodes = modules.map((id, index) => ({ id, kind: "module" as const, label: `src/jobs/m${index}`, workspace: ws.server }));
+    const jobs: Feature = { id: makeEntityId("feature", "jobs"), slug: "jobs", title: "Jobs", seeds: [{ kind: "rpc-namespace", value: "jobs" }], workspaces: [ws.server], modules, entities: [...rpcs, ...schemas].map((entity) => entity.id), flows: [], score: 10 };
+    const snapshot = buildSnapshot({ entities: [...base.entities, ...rpcs, ...schemas], graph: { ...base.graph, nodes: [...base.graph.nodes, ...nodes] }, features: [jobs] });
+    const ctx = channelContext(site([{ name: "stable", label: "Stable", snapshot }]), "stable");
+    const model = featureModel(ctx, jobs);
+    const markup = html(createElement(FeatureBody, { ctx, model, md: "stable/features/jobs.md" }));
+    const markdown = renderMarkdownPages(snapshot)["features/jobs.md"] as string;
+    // Each "+N more … in the Markdown page" belongs to a section; that section's every entry is in the Markdown page.
+    const claims = [...markup.matchAll(/the Markdown page<\/a>/g)].map((match) => [...markup.slice(0, match.index).matchAll(/<h2 id="([^"]+)"/g)].at(-1)?.[1]);
+    expect(claims).toEqual(["api"]);
+    const listed: Record<string, string[]> = { entrypoints: model.facts.routes.map((entity) => entity.name), api: model.facts.endpoints.map((entity) => entity.name), persistence: model.facts.tableEntities.map((entity) => entity.name), configuration: model.facts.config.map((entity) => entity.name), flows: model.flows.map((flow) => flow.title) };
+    for (const section of claims) for (const name of listed[section as string] ?? ["(unlisted section)"]) expect(markdown, `${section}: ${name}`).toContain(name);
+    // Modules and non-table schemas are only counted in the Markdown page, so their rest is a plain count.
+    expect(markup).toContain(">+4 more modules</p>");
+    expect(markup).toContain(">+3 more</span>");
+    expect(markdown).not.toContain("src/jobs/m43");
+    expect(markdown).not.toContain("JobShape20");
+  });
+
+  it("leaves the How it works overview, and its outline entry, out of an empty feature", () => {
+    const empty: Feature = { id: makeEntityId("feature", "empty"), slug: "empty", title: "Empty", seeds: [], workspaces: [], modules: [], entities: [], flows: [] };
+    const snapshot = featured({ features: [empty, workflow] });
+    const ctx = channelContext(site([{ name: "stable", label: "Stable", snapshot }]), "stable");
+    const model = featureModel(ctx, empty);
+    expect(model.sections).toEqual([]);
+    expect(html(createElement(FeatureBody, { ctx, model }))).not.toContain('id="slice"');
+    expect(featureModel(ctx, workflow).sections[0]).toEqual({ id: "slice", label: "How it works" });
+  });
+});
+
 describe("state diagram layout", () => {
   const layout = layoutStateMachine(machine);
 
@@ -283,17 +399,31 @@ describe("state diagram layout", () => {
   it("merges events between the same states, loops self-transitions, and never overlaps labels", () => {
     expect(mergedEventLabel(["b", "a", "a", "c"])).toBe("a, b +1");
     expect(layout.edges.find((edge) => edge.kind === "self")?.from).toBe("running");
-    const labels = layout.edges.filter((edge) => edge.label).map((edge) => {
-      const width = (edge.label as string).length * 6.3 + 6;
-      const left = edge.anchor === "start" ? edge.lx : edge.anchor === "end" ? edge.lx - width : edge.lx - width / 2;
-      return { left, right: left + width, top: edge.ly - 14, bottom: edge.ly };
-    });
-    for (let a = 0; a < labels.length; a++) {
-      for (let b = a + 1; b < labels.length; b++) {
-        const x = labels[a] as (typeof labels)[number];
-        const y = labels[b] as (typeof labels)[number];
-        expect(x.left < y.right && x.right > y.left && x.top < y.bottom && x.bottom > y.top, `labels ${a} and ${b} overlap`).toBe(false);
-      }
+    expect(labelCollisions(layout)).toEqual([]);
+    expect(edgeCrossings(layout)).toEqual([]);
+  });
+
+  it("places sibling labels (fail, finish, abort) without overlapping each other or any state", () => {
+    // 6 states, 9 transitions: three forward edges leave `running` into one row, whose labels used to collide.
+    const t = (from: string, to: string, event: string, line: number) => ({ from, to, event, source: src("apps/server/src/jobs/machine.ts", line) });
+    const jobs: StateMachine = {
+      id: makeEntityId("state-machine", "JobStatus", "apps/server/src/jobs/machine.ts"),
+      name: "JobStatus",
+      source: src("apps/server/src/jobs/machine.ts"),
+      states: ["cancelled", "done", "failed", "idle", "queued", "running"],
+      initialStates: ["idle"],
+      transitions: [t("idle", "queued", "enqueue", 3), t("queued", "running", "start", 4), t("queued", "cancelled", "cancel", 5), t("running", "failed", "fail", 6), t("running", "done", "finish", 7), t("running", "cancelled", "abort", 8), t("failed", "queued", "retry", 9), t("done", "idle", "reset", 10), t("cancelled", "idle", "reset", 11)],
+    };
+    const drawn = layoutStateMachine(jobs);
+    expect(drawn.nodes).toHaveLength(6);
+    expect(drawn.edges).toHaveLength(9);
+    expect(drawn.edges.filter((edge) => edge.label).map((edge) => edge.label).sort()).toEqual(["abort", "cancel", "enqueue", "fail", "finish", "reset", "reset", "retry", "start"]);
+    expect(labelCollisions(drawn)).toEqual([]);
+    expect(edgeCrossings(drawn)).toEqual([]);
+    // Every label stays inside the drawing.
+    for (const edge of drawn.edges) {
+      const box = labelBox(edge);
+      expect(box.left >= drawn.x && box.right <= drawn.x + drawn.width && box.top >= drawn.y && box.bottom <= drawn.y + drawn.height, edge.label).toBe(true);
     }
   });
 
@@ -350,6 +480,30 @@ describe("search", () => {
     expect(groups[0]).toBe("ft");
     expect(groups.indexOf("ft")).toBeLessThan(groups.indexOf("e"));
     expect(searchItems(items, "feature ").every((item) => item.t === "ft")).toBe(true);
+  });
+
+  it("never demotes an exact name match below a partial feature match", () => {
+    const items = [
+      { t: "ft" as const, k: "feature", n: "Port Forward List", h: "features/port-forward-list" },
+      { t: "e" as const, k: "env-var", n: "PORT", h: "reference/env#env-var-port" },
+      { t: "e" as const, k: "rpc", n: "ports.list", h: "reference/rpc/ports" },
+    ];
+    const results = searchItems(items, "PORT");
+    expect(results[0]).toMatchObject({ t: "e", n: "PORT" });
+    const groups = groupSearchResults(results, "PORT");
+    expect(groups[0]?.t).toBe("e");
+    expect(groups[0]?.items[0]?.n).toBe("PORT");
+    // A partial query keeps Features first.
+    expect(groupSearchResults(searchItems(items, "port"), "por")[0]?.t).toBe("ft");
+  });
+
+  it("samples every type in the empty palette, listing only the first features", () => {
+    const many = Array.from({ length: 50 }, (_, index): Feature => ({ id: makeEntityId("feature", `f${String(index).padStart(2, "0")}`), slug: `f${String(index).padStart(2, "0")}`, title: `Feature ${index}`, seeds: [], workspaces: [], modules: [], entities: [], flows: [], score: 100 - index }));
+    const items = buildSearchIndex(channelContext(site([{ name: "stable", label: "Stable", snapshot: featured({ features: many }) }]), "stable")).items;
+    const empty = searchItems(items, "", 60);
+    expect(empty.filter((item) => item.t === "ft")).toHaveLength(MAX_EMPTY_QUERY_FEATURES);
+    expect(empty.some((item) => item.t === "w")).toBe(true);
+    expect(searchItems(items, "feature ", 60).filter((item) => item.t === "ft")).toHaveLength(50);
   });
 
   it("keeps Features above Reference even when a reference entry matches better, and pages first when they win", () => {

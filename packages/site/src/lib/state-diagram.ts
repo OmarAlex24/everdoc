@@ -9,13 +9,15 @@
  *   with ports spread along the top and bottom of each state; transitions inside a row arc over
  *   (rightward) or under (leftward) it; transitions spanning more rows take orthogonal routes
  *   through the gaps and a side lane outside every state they pass; self-transitions loop on the
- *   right. Labels that would overlap move sideways.
+ *   right. Each label takes the nearest free spot (expanding rings of offsets around its edge's
+ *   midpoint) that touches no state, start marker, or earlier label.
  * - Transitions between the same two states merge, with their events as one label.
  *
  * State names and events render in a monospace font, so widths are estimated from character
  * counts and the drawing never needs to measure text. Pure function of the machine.
  */
 import type { StateMachine } from "@everdoc/ir";
+import { byString } from "./utils.js";
 
 export const STATE_GEOMETRY = {
   nodeH: 34,
@@ -32,7 +34,6 @@ export const STATE_GEOMETRY = {
   pad: 14,
   startGap: 30,
   startR: 5,
-  labelH: 14,
 } as const;
 
 /** Inline diagrams stop here; larger machines keep their Mermaid source and transition table. */
@@ -84,10 +85,36 @@ export interface StateLayout {
   starts: StateStart[];
 }
 
-const byString = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const round = (value: number) => Math.round(value * 10) / 10;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const short = (text: string) => (text.length > MAX_EVENT_CHARS ? `${text.slice(0, MAX_EVENT_CHARS - 1)}…` : text);
+
+/** Axis-aligned box of a drawn label or an obstacle. */
+export interface LabelBox {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/** True when two boxes share any area (touching edges do not count). */
+export const overlaps = (a: LabelBox, b: LabelBox): boolean => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+/** Rendered extent of an edge label (monospace advance, the 10.5px font's ascent and descent, 2px padding). */
+export function labelBox(edge: Pick<StateEdge, "label" | "lx" | "ly" | "anchor">): LabelBox {
+  const width = (edge.label ?? "").length * STATE_GEOMETRY.eventChar + 4;
+  const left = edge.anchor === "start" ? edge.lx - 2 : edge.anchor === "end" ? edge.lx - width + 2 : edge.lx - width / 2;
+  return { left, right: left + width, top: edge.ly - 11, bottom: edge.ly + 3 };
+}
+
+/** Rings of label offsets searched for a free spot, nearest first; ring `r` is `r` steps away. */
+const LABEL_RINGS = 40;
+function ringOffsets(ring: number): Array<[number, number]> {
+  if (ring === 0) return [[0, 0]];
+  const y = ring * 7;
+  const x = ring * 10;
+  return [[0, -y], [0, y], [-x, 0], [x, 0], [-x, -y], [x, -y], [-x, y], [x, y]];
+}
 
 /** One label for several events between the same two states: `start, resume +2`. */
 export function mergedEventLabel(events: readonly string[]): string | undefined {
@@ -290,23 +317,6 @@ export function layoutStateMachine(machine: StateMachine): StateLayout {
     edges.push({ from: pair.from, to: pair.to, kind: "lane", d, ...(label ? { label } : {}), lx: round(side === "right" ? laneX + 5 : laneX - 5), ly: round((gy1 + gy2) / 2 + 4), anchor: side === "right" ? "start" : "end" });
   });
 
-  // Labels never sit on each other: a later label that overlaps an earlier one moves sideways.
-  const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
-  for (const edge of edges) {
-    if (!edge.label) continue;
-    const width = edge.label.length * G.eventChar + 6;
-    const leftOf = (x: number) => (edge.anchor === "start" ? x : edge.anchor === "end" ? x - width : x - width / 2);
-    for (let attempt = 0; attempt < 6; attempt++) {
-      const left = leftOf(edge.lx);
-      const hit = placed.find((other) => left < other.right && left + width > other.left && edge.ly - G.labelH < other.bottom && edge.ly > other.top);
-      if (!hit) break;
-      const centre = left + width / 2;
-      edge.lx = round(centre >= (hit.left + hit.right) / 2 ? edge.lx + (hit.right - left) + 2 : edge.lx - (left + width - hit.left) - 2);
-    }
-    const left = leftOf(edge.lx);
-    placed.push({ left, right: left + width, top: edge.ly - G.labelH, bottom: edge.ly });
-  }
-
   // Self-transitions loop on the right of their state.
   for (const [name, label] of [...selfLabel].sort((a, b) => byString(a[0], b[0]))) {
     const b = box(name);
@@ -321,6 +331,36 @@ export function layoutStateMachine(machine: StateMachine): StateLayout {
     const x = round(cx(b));
     return { cx: x, cy: b.y - G.startGap, d: `M${x} ${b.y - G.startGap + G.startR}V${b.y}` };
   });
+
+  // Labels: nearest free spot in monotonically expanding rings around the preferred point, checked
+  // against every state, start marker, and label placed before. Past the last ring a label drops
+  // below everything drawn, so no two boxes ever overlap.
+  const obstacles: LabelBox[] = [
+    ...[...boxes.values()].map((b) => ({ left: b.x - 2, right: b.x + b.w + 2, top: b.y - 2, bottom: b.y + b.h + 2 })),
+    ...starts.flatMap((start) => [
+      { left: start.cx - G.startR - 2, right: start.cx + G.startR + 2, top: start.cy - G.startR - 2, bottom: start.cy + G.startR + 2 },
+      { left: start.cx - 2, right: start.cx + 2, top: start.cy, bottom: start.cy + G.startGap },
+    ]),
+  ];
+  const free = (box: LabelBox) => !obstacles.some((other) => overlaps(box, other));
+  for (const edge of edges) {
+    if (!edge.label) continue;
+    const { lx, ly } = edge;
+    let spot: { x: number; y: number } | undefined;
+    for (let ring = 0; ring <= LABEL_RINGS && !spot; ring++) {
+      for (const [dx, dy] of ringOffsets(ring)) {
+        if (free(labelBox({ ...edge, lx: lx + dx, ly: ly + dy }))) {
+          spot = { x: lx + dx, y: ly + dy };
+          break;
+        }
+      }
+    }
+    // Nothing is drawn below the lowest obstacle, so that spot is always free.
+    spot ??= { x: lx, y: Math.max(...obstacles.map((other) => other.bottom)) + 14 };
+    edge.lx = round(spot.x);
+    edge.ly = round(spot.y);
+    obstacles.push(labelBox(edge));
+  }
 
   // Bounds: boxes, start markers, lane bulges, arcs, and label extents.
   let minX = Infinity;
@@ -343,10 +383,9 @@ export function layoutStateMachine(machine: StateMachine): StateLayout {
     // Control points bound their curves (conservatively); lane routes are made of their own points.
     for (let index = 0; index + 1 < numbers.length; index += 2) include(numbers[index] as number, numbers[index + 1] as number);
     if (edge.label) {
-      const width = edge.label.length * G.eventChar;
-      const left = edge.anchor === "start" ? edge.lx : edge.anchor === "end" ? edge.lx - width : edge.lx - width / 2;
-      include(left - 2, edge.ly - G.labelH + 2);
-      include(left + width + 2, edge.ly + 4);
+      const box = labelBox(edge);
+      include(box.left, box.top);
+      include(box.right, box.bottom);
     }
   }
   if (!Number.isFinite(minX)) {

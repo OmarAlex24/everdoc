@@ -144,7 +144,7 @@ export function HomeBody({ ctx }: { ctx: ChannelContext }) {
             </CardHeader>
             <CardPanel className="flex flex-col gap-4">
               {headCtx ? (
-                <div className="ft-chips" aria-label="New and expanded features">
+                <div className="ft-chips" role="group" aria-label="New and expanded features">
                   {highlights.map((change) => (
                     <a key={change.id} className="ft-chip" href={headCtx.featureHref(change.id)} title={`${FEATURE_STATUS_LABEL[change.status]}: ${change.headline}`}>
                       <span className="ft-status" data-status={change.status}>

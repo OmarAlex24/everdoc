@@ -147,7 +147,7 @@ export function CompareFeatures({ diff, head, base }: CompareProps) {
       const href = ctx.featureHref(change.id) ?? ctx.featureHref(change.slug);
       return (
         <li key={`${change.status}-${change.id}`} className="ft-row">
-          <FeatureStatus status={change.status} text={change.status} />
+          <FeatureStatus status={change.status} />
           {href ? (
             <a className="min-w-0 truncate font-medium hover:underline hover:underline-offset-4" href={href}>
               {change.title}
