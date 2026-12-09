@@ -274,6 +274,88 @@ describe("generic feature-flag extraction", () => {
     expect(flags.some((flag) => flag.key === "workflowEditorV2")).toBe(false);
   });
 
+  it("never leaks sibling Config.string secrets inside Layer.effect / Effect.gen containers (C2)", () => {
+    const flags = extractFeatureFlags({
+      "apps/server/src/config.ts": `
+        import { Config, Effect, Layer } from "effect";
+        export const ServerConfigLive = Layer.effect(ServerConfig, Effect.gen(function* () {
+          const apiKey = yield* Config.string("ACME_API_KEY").pipe(Config.withDefault("sk-live-SECRET-123"));
+          const tracing = yield* Config.boolean("ACME_TRACING");
+          const beta = yield* Config.boolean("ACME_BETA").pipe(Config.withDefault(true));
+          return { apiKey, tracing, beta };
+        }));
+      `,
+    });
+    expect(flags.map((flag) => [flag.key, flag.defaultValue])).toEqual([
+      ["ACME_BETA", true],
+      ["ACME_TRACING", undefined],
+    ]);
+    expect(JSON.stringify(flags)).not.toContain("sk-live-SECRET-123");
+  });
+
+  it("skips root-level test/tests/fixtures/testdata/mocks directories (C6)", () => {
+    const flags = extractFeatureFlags({
+      "test/helpers.ts": `
+        import posthog from "posthog-js";
+        export const ok = posthog.isFeatureEnabled("test-only-flag");
+      `,
+      "fixtures/app/settings.ts": `
+        import { z } from "zod";
+        export const Settings = z.object({ fixtureOnlyEnabled: z.boolean().default(true) });
+      `,
+      "testdata/flags.ts": `
+        import { z } from "zod";
+        export const Flags = z.object({ testDataEnabled: z.boolean().default(false) });
+      `,
+      "apps/server/src/settings.ts": `
+        import { z } from "zod";
+        export const Settings = z.object({ realEnabled: z.boolean().default(false) });
+      `,
+      "tests/gate.ts": `
+        export function run(settings: any) { if (settings.realEnabled) return 1; }
+      `,
+    });
+    expect(flags.map((flag) => flag.key)).toEqual(["realEnabled"]);
+    expect(flags[0]?.gates).toBeUndefined();
+  });
+
+  it("enforces word-bounded gate receivers, direct useFlags access with block shadowing, nested default-export schemas, and JSDoc tag continuations", () => {
+    const flags = extractFeatureFlags({
+      "packages/contracts/src/settings.ts": `
+        import { z } from "zod";
+        export default z.object({
+          /**
+           * Enables auto-save.
+           * @deprecated use editorV3
+           * because v2 is going away.
+           */
+          autoSaveEnabled: z.boolean().default(false),
+          editor: z.object({
+            nestedEnabled: z.boolean().default(true),
+          }),
+        });
+      `,
+      "apps/web/src/usage.ts": `
+        import { useFlags } from "launchdarkly-react-client-sdk";
+        export function run(resetting: any, prefix: any, webpackConfig: any, settings: any, item: any) {
+          if (resetting.autoSaveEnabled || prefix.autoSaveEnabled || webpackConfig.autoSaveEnabled) return 0;
+          if (settings.autoSaveEnabled) return 1;
+          const flags = useFlags();
+          const a = flags.pricingConfig.limits.max;
+          const b = flags.hasOwnProperty("x");
+          {
+            const flags = item.flags;
+            if (flags.archived) return 2;
+          }
+          return a && b ? 3 : 4;
+        }
+      `,
+    });
+    expect(flags.map((flag) => flag.key)).toEqual(["autoSaveEnabled", "pricingConfig"]);
+    expect(flags[0]?.description).toBe("Enables auto-save.");
+    expect(flags[0]?.gates?.map((g) => g.line)).toEqual([5]);
+  });
+
   it("extractor link phase records flags through LinkCtx", async () => {
     const files = {
       "src/settings.ts": `

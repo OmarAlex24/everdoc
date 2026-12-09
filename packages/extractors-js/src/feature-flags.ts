@@ -51,9 +51,17 @@ interface ExtractionState {
 const JS_TS_SOURCE = /\.[cm]?[jt]sx?$/;
 const JSX_SOURCE = /\.[cm]?[jt]sx$/;
 const ENV_FLAG_NAME = /^(?:ENABLE|FEATURE)_|_ENABLED$/;
-const TEST_OR_FIXTURE = /\.(?:test|spec)\.[cm]?[jt]sx?$|\/(?:__tests__|__fixtures__|tests?|fixtures?|testFixtures|testdata)\//i;
+const TEST_OR_FIXTURE = /\.(?:test|spec|test-d|e2e|fixture|stories)\.[cm]?[jt]sx?$|(?:^|\/)(?:__tests__|__fixtures__|tests?|fixtures?|testFixtures|testdata|e2e|cypress|mocks)\//i;
 const DECLARATION_PREFILTER = /posthog|launchdarkly|statsig|growthbook|openfeature|unleash|useFlags|isFeatureEnabled|checkGate|getBooleanValue|variation\s*\(|isOn\s*\(|isEnabled\s*\(|flag\s*\(|Config\s*\.|process\.env|Schema\s*\.|\bz\s*\./;
-const GATE_OBJECT_NAME = /flag|setting|pref|capabilit|config|feature|beta|labs|toggle/i;
+const GATE_OBJECT_TOKENS = new Set([
+  "flag", "flags", "setting", "settings", "pref", "prefs", "preference", "preferences", "capability", "capabilities", "feature", "features", "beta", "labs", "toggle", "toggles",
+]);
+const NON_FLAG_CONFIG_PREFIXES = new Set([
+  "webpack", "vite", "eslint", "ts", "tsconfig", "jest", "vitest", "babel", "rollup", "astro", "tailwind", "postcss", "prettier", "next", "nuxt", "metro", "playwright", "oxc", "swc",
+]);
+const OBJECT_PROTO_KEYS = new Set([
+  "hasOwnProperty", "toString", "valueOf", "constructor", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString",
+]);
 const GENERIC_KEYS = new Set([
   "enabled", "active", "visible", "open", "disabled", "debug", "verbose", "test", "config", "options", "data", "value", "type", "kind", "name", "id", "mode", "state", "status", "make", "run", "default", "force", "out", "dir",
 ]);
@@ -331,15 +339,20 @@ function jsdocText(raw: string | undefined): { maturity?: FeatureFlagMaturity; d
   if (!raw) return {};
   let maturity: FeatureFlagMaturity | undefined;
   const prose: string[] = [];
+  let inTag = false;
   for (const line of raw.split(/\r?\n/)) {
     const text = line.replace(/^\s*\* ?/, "").trim();
     const maturityTag = /^@(alpha|beta|experimental)\b/i.exec(text);
     if (maturityTag) {
       maturity = maturityTag[1]!.toLowerCase() as FeatureFlagMaturity;
+      inTag = true;
       continue;
     }
-    if (/^@[a-zA-Z]+\b/.test(text)) continue;
-    if (text) prose.push(text);
+    if (/^@[a-zA-Z]+\b/.test(text)) {
+      inTag = true;
+      continue;
+    }
+    if (!inTag && text) prose.push(text);
   }
   let description = cleanText(prose.join(" "));
   const prefix = /^(alpha|beta|experimental)\s*:\s*(.*)$/i.exec(description ?? "");
@@ -498,20 +511,41 @@ function nearestScope(ancestors: readonly Node[]): Set<Node> {
 }
 
 
-function bindingIsShadowed(ancestors: readonly Node[], name: string, bindingScope: Node): boolean {
+function patternDeclaresName(pattern: Node, name: string): boolean {
+  if (!pattern) return false;
+  if (pattern.type === "Identifier") return pattern.name === name;
+  if (pattern.type === "ObjectPattern") {
+    return (pattern.properties ?? []).some((property: Node) =>
+      property?.type === "RestElement" ? patternDeclaresName(property.argument, name) : patternDeclaresName(property?.value ?? property?.key, name),
+    );
+  }
+  if (pattern.type === "ArrayPattern") return (pattern.elements ?? []).some((element: Node) => patternDeclaresName(element, name));
+  if (pattern.type === "AssignmentPattern") return patternDeclaresName(pattern.left, name);
+  return false;
+}
+
+function bindingIsShadowed(ancestors: readonly Node[], name: string, bindingScope: Node, bindingDeclarator?: Node): boolean {
   for (const ancestor of ancestors) {
     if (ancestor === bindingScope) return false;
-    if (ancestor.type !== "FunctionDeclaration" && ancestor.type !== "FunctionExpression" && ancestor.type !== "ArrowFunctionExpression") continue;
-    for (const param of ancestor.params ?? []) {
-      if (param?.type === "Identifier" && param.name === name) return true;
-      if (param?.type === "ObjectPattern" && (param.properties ?? []).some((property: Node) => propertyName(property.key) === name)) return true;
+    if (ancestor.type === "FunctionDeclaration" || ancestor.type === "FunctionExpression" || ancestor.type === "ArrowFunctionExpression") {
+      for (const param of ancestor.params ?? []) if (patternDeclaresName(param, name)) return true;
+    }
+    if (ancestor.type === "BlockStatement" || ancestor.type === "SwitchCase") {
+      const statements = ancestor.type === "BlockStatement" ? ancestor.body ?? [] : ancestor.consequent ?? [];
+      for (const stmt of statements) {
+        if (stmt?.type !== "VariableDeclaration") continue;
+        for (const decl of stmt.declarations ?? []) {
+          if (decl === bindingDeclarator) continue;
+          if (patternDeclaresName(decl?.id, name)) return true;
+        }
+      }
     }
   }
   return false;
 }
 
 function scanSdk(file: FileData, state: ExtractionState): void {
-  const flagVars: Array<{ name: string; scopes: Set<Node> }> = [];
+  const flagVars: Array<{ name: string; scopes: Set<Node>; declarator: Node }> = [];
   const useFlagsIsLaunchDarkly = (node: Node): boolean => {
     const expr = unwrapExpression(node);
     const callee = expr?.type === "CallExpression" ? unwrapExpression(expr.callee) : undefined;
@@ -521,7 +555,7 @@ function scanSdk(file: FileData, state: ExtractionState): void {
   walk(file.program, (node, ancestors) => {
     if (node.type !== "VariableDeclarator" || !useFlagsIsLaunchDarkly(node.init)) return;
     const scopes = nearestScope(ancestors);
-    if (node.id?.type === "Identifier") flagVars.push({ name: node.id.name, scopes });
+    if (node.id?.type === "Identifier") flagVars.push({ name: node.id.name, scopes, declarator: node });
     if (node.id?.type === "ObjectPattern") {
       for (const property of node.id.properties ?? []) {
         const key = cleanText(propertyName(property.key));
@@ -562,11 +596,15 @@ function scanSdk(file: FileData, state: ExtractionState): void {
       }
     }
     if (node.type === "MemberExpression") {
-      const objectRoot = rootIdentifier(node.object);
+      const target = unwrapExpression(node.object);
+      if (target?.type !== "Identifier") return;
+      const parent = ancestors[0];
+      if (parent?.type === "CallExpression" && unwrapExpression(parent.callee) === node) return;
+      const objectRoot = target.name;
       const key = cleanText(propertyName(node.property));
-      if (!key || !objectRoot) return;
+      if (!key || !objectRoot || OBJECT_PROTO_KEYS.has(key)) return;
       const usageScopes = scopeNodes(ancestors);
-      const bound = flagVars.find((item) => item.name === objectRoot && [...item.scopes].some((scope) => usageScopes.has(scope) && !bindingIsShadowed(ancestors, objectRoot, scope)));
+      const bound = flagVars.find((item) => item.name === objectRoot && [...item.scopes].some((scope) => usageScopes.has(scope) && !bindingIsShadowed(ancestors, objectRoot, scope, item.declarator)));
       if (bound) addCandidate(state, candidate(file, key, "sdk", node, {}, key), { explicit: true, file, declarationNames: [bound.name, key] });
     }
   });
@@ -582,28 +620,73 @@ function isConfigAll(file: FileData, node: Node): boolean {
   return expr?.type === "CallExpression" && callee?.type === "MemberExpression" && memberProperty(callee) === "all" && isConfigNamespace(file, callee.object);
 }
 
-function configBooleanInfo(file: FileData, value: Node): { booleanType: boolean; configKey?: string; defaultValue?: string | boolean | number } {
-  if (!isNode(value) || isConfigAll(file, value)) return { booleanType: false };
-  let booleanType = false;
-  let configKey: string | undefined;
-  let defaultValue: string | boolean | number | undefined;
-  walkPruned(value, (node) => node !== value && isConfigAll(file, node), (node) => {
-    if (node.type === "CallExpression") {
-      const callee = unwrapExpression(node.callee);
-      if (callee?.type === "MemberExpression") {
-        const method = memberProperty(callee);
-        if ((method === "boolean" || method === "Boolean") && isConfigNamespace(file, callee.object)) {
-          booleanType = true;
-          configKey ??= cleanText(stringLiteral(node.arguments?.[0]));
-        }
-        if ((method === "withDefault" || method === "withDecodingDefault") && defaultValue === undefined) {
-          defaultValue = directLiteralDefault(node.arguments?.[0]);
-        }
-      }
+function unwrapConfigExpr(node: Node): Node {
+  let current = unwrapExpression(node);
+  while (current && (current.type === "YieldExpression" || current.type === "AwaitExpression")) {
+    current = unwrapExpression(current.argument);
+  }
+  return current;
+}
+
+function configBooleanDefault(file: FileData, arg: Node): boolean | undefined {
+  const expr = unwrapExpression(arg);
+  if (expr?.type !== "CallExpression") return undefined;
+  const callee = unwrapExpression(expr.callee);
+  if (callee?.type !== "MemberExpression") return undefined;
+  const method = memberProperty(callee);
+  if ((method !== "withDefault" && method !== "withDecodingDefault") || !isConfigNamespace(file, callee.object)) return undefined;
+  const scalar = directLiteralDefault(expr.arguments?.[0]);
+  return typeof scalar === "boolean" ? scalar : undefined;
+}
+
+/**
+ * Inspects ONLY a direct `Config.boolean(...)` call or its direct `.pipe(...)` /
+ * `pipe(...)` / `Config.withDefault(...)` chain. Never descends into blocks,
+ * functions, `Effect.gen`, or object containers, so sibling string defaults
+ * (such as API keys) can never attach to a boolean flag.
+ */
+function configBooleanInfo(file: FileData, value: Node): { booleanType: boolean; configKey?: string; defaultValue?: boolean } {
+  const expr = unwrapConfigExpr(value);
+  if (!isNode(expr) || isConfigAll(file, expr)) return { booleanType: false };
+  if (expr.type === "MemberExpression" && (memberProperty(expr) === "boolean" || memberProperty(expr) === "Boolean") && isConfigNamespace(file, expr.object)) {
+    return { booleanType: true };
+  }
+  if (expr.type !== "CallExpression") return { booleanType: false };
+  const callee = unwrapExpression(expr.callee);
+  if (callee?.type === "MemberExpression") {
+    const method = memberProperty(callee);
+    if ((method === "boolean" || method === "Boolean") && isConfigNamespace(file, callee.object)) {
+      const configKey = cleanText(stringLiteral(expr.arguments?.[0]));
+      return { booleanType: true, ...(configKey ? { configKey } : {}) };
     }
-    if (node.type === "MemberExpression" && (memberProperty(node) === "boolean" || memberProperty(node) === "Boolean") && isConfigNamespace(file, node.object)) booleanType = true;
-  });
-  return { booleanType, ...(configKey ? { configKey } : {}), ...(defaultValue !== undefined ? { defaultValue } : {}) };
+    if (method === "pipe") {
+      const base = configBooleanInfo(file, callee.object);
+      if (!base.booleanType) return { booleanType: false };
+      let defaultValue = base.defaultValue;
+      for (const arg of expr.arguments ?? []) {
+        if (defaultValue !== undefined) break;
+        defaultValue = configBooleanDefault(file, arg);
+      }
+      return { ...base, ...(defaultValue !== undefined ? { defaultValue } : {}) };
+    }
+    if ((method === "withDefault" || method === "withDecodingDefault") && isConfigNamespace(file, callee.object) && (expr.arguments?.length ?? 0) >= 2) {
+      const base = configBooleanInfo(file, expr.arguments[0]);
+      if (!base.booleanType) return { booleanType: false };
+      const scalar = directLiteralDefault(expr.arguments[1]);
+      return { ...base, ...(typeof scalar === "boolean" ? { defaultValue: scalar } : {}) };
+    }
+  }
+  if (callee?.type === "Identifier" && callee.name === "pipe" && (expr.arguments?.length ?? 0) >= 2) {
+    const base = configBooleanInfo(file, expr.arguments[0]);
+    if (!base.booleanType) return { booleanType: false };
+    let defaultValue = base.defaultValue;
+    for (const arg of (expr.arguments ?? []).slice(1)) {
+      if (defaultValue !== undefined) break;
+      defaultValue = configBooleanDefault(file, arg);
+    }
+    return { ...base, ...(defaultValue !== undefined ? { defaultValue } : {}) };
+  }
+  return { booleanType: false };
 }
 
 function scanConfig(file: FileData, state: ExtractionState): void {
@@ -737,8 +820,8 @@ function scanSchemas(file: FileData, state: ExtractionState): void {
     if (unwrapExpression(object)?.type !== "ObjectExpression") return;
     const declaratorIndex = ancestors.findIndex((ancestor) => ancestor.type === "VariableDeclarator");
     const declarator = declaratorIndex >= 0 ? ancestors[declaratorIndex] : undefined;
-    // A nested object schema is a field type, not a feature/settings declaration of its own.
-    if (declarator && ancestors.slice(0, declaratorIndex).some((ancestor) => ancestor.type === "Property")) return;
+    // Any nested object schema (even under `export default` or a call argument) is a field type, not a top-level settings/flags declaration.
+    if (ancestors.some((ancestor) => ancestor.type === "CallExpression" && schemaContainer(file, ancestor))) return;
     const declarationName = declarator?.id?.type === "Identifier" ? declarator.id.name : undefined;
     const containerName = declarationName ?? fileName;
     if (!indicatesFlags(containerName) && !indicatesFlags(fileName)) return;
@@ -841,16 +924,25 @@ function inJsxControl(node: Node, ancestors: Node[]): boolean {
   return false;
 }
 
+function indicatesGateObject(text: string): boolean {
+  for (const segment of text.split(".").filter(Boolean)) {
+    const tokens = nameTokens(segment);
+    if (tokens.some((token) => GATE_OBJECT_TOKENS.has(token))) return true;
+    if (tokens.includes("config") && !tokens.some((token) => NON_FLAG_CONFIG_PREFIXES.has(token))) return true;
+  }
+  return false;
+}
+
 function receiverEvidenced(file: FileData, object: Node, key: string, state: ExtractionState): boolean {
   const text = expressionText(object) ?? "";
-  if (GATE_OBJECT_NAME.test(text)) return true;
+  if (indicatesGateObject(text)) return true;
   const root = rootIdentifier(object);
   if (!root) return false;
   const meta = state.meta.get(key);
   if (meta?.declarationNames.has(root)) return true;
   const binding = file.bindings.get(root);
   if (!binding) return false;
-  if (GATE_OBJECT_NAME.test(root) || indicatesFlags(root) || indicatesFlags(binding.imported)) return true;
+  if (indicatesGateObject(root) || indicatesFlags(root) || indicatesFlags(binding.imported)) return true;
   const importedStem = fileStem(binding.module.split("/").pop() ?? binding.module);
   if (meta?.declarationNames.has(binding.imported) || meta?.declarationStems.has(importedStem)) return true;
   return binding.module.split("/").some((segment) => indicatesFlags(fileStem(segment)));

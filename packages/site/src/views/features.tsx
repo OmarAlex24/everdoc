@@ -28,7 +28,7 @@ export const MAX_FEATURE_SCHEMAS = 18;
 export const MAX_FEATURE_MODULES = 40;
 /** Transitions listed per state machine. */
 export const MAX_MACHINE_TRANSITIONS = 40;
-/** Gate sites listed per feature flag (the Markdown page lists only the first three, so the rest is only counted). */
+/** Gate sites listed per feature flag (the Markdown page lists every gate). */
 export const MAX_FLAG_GATES = 6;
 
 function channelLabel(ctx: ChannelContext, channel: string | undefined): string {
