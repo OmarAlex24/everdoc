@@ -111,6 +111,16 @@ import { singularizeDomainStem } from "@everdoc/sdk";
 
 export { singularizeDomainStem };
 
+function isLeadingPredicate(raw: string, alias: Record<string, string>): boolean {
+  let stem = featureSlug(raw).replace(/^-+|-+$/g, "");
+  if (stem.length < 3 || NOISE.has(stem) || VERSIONED.test(stem) || VERBS.has(stem)) return false;
+  stem = alias[stem] ?? stem;
+  stem = singularizeDomainStem(stem);
+  stem = alias[stem] ?? stem;
+  const leading = stem.split("-", 1)[0] ?? "";
+  return LEADING_PREDICATES.has(leading);
+}
+
 function stemOf(raw: string, alias: Record<string, string>): string | undefined {
   let stem = featureSlug(raw).replace(/^-+|-+$/g, "");
   if (stem.length < 3 || NOISE.has(stem) || VERSIONED.test(stem) || VERBS.has(stem)) return undefined;
@@ -165,17 +175,32 @@ function productFacingFlag(flag: FeatureFlag): boolean {
   return flag.maturity !== undefined;
 }
 
-/** Files that declare or gate at least three distinct flags are shared control surfaces, not feature evidence. */
-function flagHubPaths(flags: readonly FeatureFlag[] | undefined): ReadonlySet<string> {
+/**
+ * Files that declare or gate at least three distinct flag families are shared control surfaces,
+ * not single-feature evidence. Flags whose normalized stem extends another stem in the same
+ * file (`feature-flash` under `feature`) belong to one family.
+ */
+function flagHubPaths(flags: readonly FeatureFlag[] | undefined, alias: Record<string, string>): ReadonlySet<string> {
   const uses = new Map<string, Set<string>>();
   for (const flag of flags ?? []) {
+    const family = normalizeFeatureFlagStem(flag.key, alias) ?? featureSlug(flag.key);
     for (const path of [flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)]) {
       let set = uses.get(path);
       if (!set) uses.set(path, (set = new Set()));
-      set.add(flag.id);
+      set.add(family);
     }
   }
-  return new Set([...uses].filter(([, ids]) => ids.size >= 3).map(([path]) => path));
+  const hubs = new Set<string>();
+  for (const [path, stems] of uses) {
+    const ordered = [...stems].sort((a, b) => a.length - b.length || cmp(a, b));
+    const roots: string[] = [];
+    for (const stem of ordered) {
+      if (roots.some((root) => stem === root || stem.startsWith(`${root}-`))) continue;
+      roots.push(stem);
+    }
+    if (roots.length >= 3) hubs.add(path);
+  }
+  return hubs;
 }
 
 /** Tokens of a channel/tool/method name in original case: snake, kebab, dot, colon, slash, and camel boundaries. */
@@ -435,12 +460,17 @@ function collectSeeds(
   alias: Record<string, string>,
   workspaceById: Map<Id, Workspace>,
   workspaceSlug: (workspace: Workspace | undefined) => string | undefined,
-): Seed[] {
+  flagHubs: ReadonlySet<string>,
+): { seeds: Seed[]; predicateRejectedEntityIds: Set<Id> } {
   const seeds: Seed[] = [];
+  const predicateRejectedEntityIds = new Set<Id>();
   const addSeed = (kind: FeatureSeedKind, raw: string | undefined, source: RefEntity["source"] | undefined, entity?: RefEntity, extraPaths: readonly string[] = [], weight = 2): Seed | undefined => {
     if (!raw) return undefined;
     const stem = stemOf(raw, alias);
-    if (!stem) return undefined;
+    if (!stem) {
+      if (entity && isLeadingPredicate(raw, alias)) predicateRejectedEntityIds.add(entity.id);
+      return undefined;
+    }
     const paths = new Set(extraPaths);
     if (entity) {
       if (!index.structuralHub(entity.source.path)) paths.add(entity.source.path);
@@ -462,7 +492,6 @@ function collectSeeds(
   // labeled runtime switch is user-facing evidence even when its implementation is buried in
   // a large shared subsystem. Gate paths carry ownership evidence; the declaration path is a
   // last-resort anchor for declared-but-ungated flags.
-  const flagHubs = flagHubPaths(input.featureFlags);
   for (const flag of [...(input.featureFlags ?? [])].sort((a, b) => cmp(a.id, b.id))) {
     if (!productFacingFlag(flag)) continue;
     const stem = normalizeFeatureFlagStem(flag.key, alias);
@@ -577,7 +606,7 @@ function collectSeeds(
     cmp(a.source?.path ?? "", b.source?.path ?? "") ||
     cmp([...a.paths].sort(cmp).join("\0"), [...b.paths].sort(cmp).join("\0")),
   );
-  return seeds;
+  return { seeds, predicateRejectedEntityIds };
 }
 
 /** Union-find clustering of seeds by stem equality, graph affinity, and guarded prefix aliases. */
@@ -585,7 +614,7 @@ function clusterSeeds(
   seeds: Seed[],
   index: GraphIndex,
   workspaceRelated: (a: Id | undefined, b: Id | undefined) => boolean,
-  featureFlags: readonly FeatureFlag[] | undefined,
+  flagHubs: ReadonlySet<string>,
 ): number[][] {
   const moduleNeutralAffinityKeys = (seed: Seed, cache: WeakMap<Seed, Set<string>>): Set<string> => {
     let keys = cache.get(seed);
@@ -626,8 +655,7 @@ function clusterSeeds(
   const ownershipEvidence = (flagSeed: Seed, target: Seed): FlagOwnership | undefined => {
     const flag = flagSeed.flag;
     if (!flag || target.kind === "feature-flag" || target.kind === "directory" || target.kind === "config") return undefined;
-    const hubs = flagHubPaths(featureFlags);
-    const gates = sorted((flag.gates ?? []).map((gate) => gate.path).filter((path) => !index.structuralHub(path) && !hubs.has(path)));
+    const gates = sorted((flag.gates ?? []).map((gate) => gate.path).filter((path) => !index.structuralHub(path) && !flagHubs.has(path)));
     if (gates.length === 0) return undefined;
     let exact = 0;
     let adjacent = 0;
@@ -891,6 +919,7 @@ function expandClusterEntities(
   seeds: readonly Seed[],
   entitiesById: Map<Id, RefEntity>,
   seededEntityIds: ReadonlySet<Id>,
+  predicateRejectedEntityIds: ReadonlySet<Id>,
   expansion: ExpansionIndex,
 ): Array<Set<Id>> {
   const clusterPathsOf = assemblies.map((assembly) => assembly.clusterPaths);
@@ -924,8 +953,10 @@ function expandClusterEntities(
       const clusteredSeed = assemblies[cluster]!.seedIndexes.some((seedIndex) => seeds[seedIndex]!.entity === entity.id);
       // A foreign protocol/route surface needs co-location with feature evidence (for
       // example a route file calling the feature RPC). Import-only proximity is too weak:
-      // implementation services often import across domain boundaries.
-      const foreignSeed = independentlySeeded && !clusteredSeed;
+      // implementation services often import across domain boundaries. Entities whose own
+      // seed was dropped by the leading-predicate filter keep the same strict co-location
+      // guard so helper channels (e.g. `get-client-settings`) never bleed into neighbors.
+      const foreignSeed = (independentlySeeded || predicateRejectedEntityIds.has(entity.id)) && !clusteredSeed;
       let attached = foreignSeed ? paths.some((path) => clusterPathsOf[cluster]!.has(path)) : paths.some((path) => clusterPathsOf[cluster]!.has(path) || expansion.neighborPathClusters.get(path)?.has(cluster));
       if (isTable(entity) || isEnvOrConfig(entity)) attached = concentratedAccess(entity, links, clusterPathsOf[cluster]!, assemblies[cluster]!.domainDirectories);
       if (attached) attach(entity, cluster);
@@ -1005,6 +1036,7 @@ function attachFlagSeedEntities(
   assemblies: readonly ClusterAssembly[],
   seeds: readonly Seed[],
   entityIdsOf: Array<Set<Id>>,
+  flagHubs: ReadonlySet<string>,
 ): void {
   const rescued = new Map<number, Map<Id, string>>();
   assemblies.forEach((assembly, cluster) => {
@@ -1013,8 +1045,7 @@ function attachFlagSeedEntities(
       const flag = seed.flag as FeatureFlag;
       const stemParts = seed.stem.split("-").filter(Boolean);
       if (stemParts.length < 2) continue;
-      const hubs = flagHubPaths(input.featureFlags);
-      const anchors = new Set([flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)].filter((path) => !hubs.has(path)));
+      const anchors = new Set([flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)].filter((path) => !flagHubs.has(path)));
       const connectedPaths = new Set(anchors);
       let frontier = [...anchors];
       for (let depth = 0; depth < 2 && frontier.length > 0; depth++) {
@@ -1182,8 +1213,11 @@ function classifyFeatureTier(facts: FeatureTierFacts): FeatureTier {
   if (realRoute) return "product";
   if (facts.directVisual) return "product";
   if (!generic && facts.entities.some((entity) => entity.kind === "cli-command")) return "product";
-  const protocolOperations = facts.entities.filter((entity) => entity.kind === "rpc" || entity.kind === "http-route" || entity.kind === "ipc-channel" || entity.kind === "mcp-tool" || entity.kind === "mcp-resource" || entity.kind === "mcp-prompt").length;
-  if (!generic && protocolOperations >= 2) return "product";
+  const nonIpcProtocol = facts.entities.filter((entity) => entity.kind === "rpc" || entity.kind === "http-route" || entity.kind === "mcp-tool" || entity.kind === "mcp-resource" || entity.kind === "mcp-prompt").length;
+  const ipcOperations = facts.entities.filter((entity) => entity.kind === "ipc-channel").length;
+  const leadingToken = facts.stem.split("-", 1)[0] ?? "";
+  if (!generic && nonIpcProtocol >= 2) return "product";
+  if (!generic && nonIpcProtocol + ipcOperations >= 2 && !(nonIpcProtocol === 0 && VERBS.has(leadingToken))) return "product";
   return "internal";
 }
 
@@ -1205,8 +1239,9 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
     return (aa?.dependencies.includes(b) ?? false) || (bb?.dependencies.includes(a) ?? false);
   };
   const index = buildGraphIndex(input, entitiesById, alias);
-  const seeds = collectSeeds(input, index, alias, workspaceById, workspaceSlug);
-  const components = clusterSeeds(seeds, index, workspaceRelated, input.featureFlags);
+  const flagHubs = flagHubPaths(input.featureFlags, alias);
+  const { seeds, predicateRejectedEntityIds } = collectSeeds(input, index, alias, workspaceById, workspaceSlug, flagHubs);
+  const components = clusterSeeds(seeds, index, workspaceRelated, flagHubs);
   const seededEntityIds = new Set(seeds.map((seed) => seed.entity).filter((id): id is Id => id !== undefined));
   const moduleOf = (path: string) => input.graph.moduleNodeOf(path);
 
@@ -1216,7 +1251,6 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
     for (const directory of assembly.domainDirectories) if (path.startsWith(directory)) return true;
     return false;
   };
-  const flagHubs = flagHubPaths(input.featureFlags);
   const concentratedFlagGates = (flag: FeatureFlag, assembly: ClusterAssembly): boolean => {
     const paths = new Set((flag.gates ?? []).map((gate) => gate.path).filter((path) => !flagHubs.has(path)));
     if (paths.size === 0) return false;
@@ -1270,8 +1304,8 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
 
   // --- Pass 2: per-entity expansion driven by the inverted indexes, then the narrow lexical
   // rescue for product-facing flags whose implementation hides inside a shared subsystem.
-  const entityIdsOf = expandClusterEntities(input, index, assemblies, seeds, entitiesById, seededEntityIds, { exactPathClusters, neighborPathClusters });
-  attachFlagSeedEntities(input, index, assemblies, seeds, entityIdsOf);
+  const entityIdsOf = expandClusterEntities(input, index, assemblies, seeds, entitiesById, seededEntityIds, predicateRejectedEntityIds, { exactPathClusters, neighborPathClusters });
+  attachFlagSeedEntities(input, index, assemblies, seeds, entityIdsOf, flagHubs);
   // --- Pass 3: per-cluster rollup of flows, machines, workspaces, score.
   const results: ClusterAssembly[] = [];
   assemblies.forEach((assembly, cluster) => {

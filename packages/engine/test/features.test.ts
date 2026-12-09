@@ -838,6 +838,55 @@ describe("product feature flags, visuals, tiers, and summaries", () => {
     expect(result.features).toEqual([]);
   });
 
+  it("keeps predicate-rejected IPC helpers from bleeding into import-adjacent features", () => {
+    const captureChannel: RefEntity = { id: makeEntityId("ipc-channel", "desktop:capture-frame"), kind: "ipc-channel", name: "desktop:capture-frame", channel: "desktop:capture-frame", direction: "renderer-to-main", source: src("apps/desktop/src/captureFrame.ts", 5), workspace: ws.server };
+    const settingsSchema = schema("ClientThemeConfig", "packages/contracts/src/settings.ts", ws.vcs);
+    const getSettings: RefEntity = { id: makeEntityId("ipc-channel", "desktop:get-client-settings"), kind: "ipc-channel", name: "desktop:get-client-settings", channel: "desktop:get-client-settings", direction: "renderer-to-main", response: { kind: "ref", target: settingsSchema.id, name: "ClientThemeConfig" }, source: src("apps/desktop/src/clientSettings.ts", 5), workspace: ws.server };
+    const setSettings: RefEntity = { id: makeEntityId("ipc-channel", "desktop:set-client-settings"), kind: "ipc-channel", name: "desktop:set-client-settings", channel: "desktop:set-client-settings", direction: "renderer-to-main", source: src("apps/desktop/src/clientSettings.ts", 12), workspace: ws.server };
+    const entities = [captureChannel, getSettings, setSettings, settingsSchema];
+    const links = [
+      link(captureChannel.id, "define", "apps/desktop/src/captureFrame.ts"),
+      link(captureChannel.id, "handle", "apps/desktop/src/captureFrame.ts"),
+      link(getSettings.id, "define", "apps/desktop/src/clientSettings.ts"),
+      link(setSettings.id, "define", "apps/desktop/src/clientSettings.ts"),
+    ];
+    const imports = [{ from: "apps/desktop/src/captureFrame.ts", to: "apps/desktop/src/clientSettings.ts", line: 1 }];
+    const result = harness(entities, links, [], [], [], [], imports);
+    const capture = result.features.find((feature) => feature.slug === "capture-frame");
+    expect(capture).toBeDefined();
+    expect(capture?.entities).not.toContain(getSettings.id);
+    expect(capture?.entities).not.toContain(setSettings.id);
+    expect(capture?.entities).not.toContain(settingsSchema.id);
+  });
+
+  it("treats same-family flags in one file as one family instead of a multi-feature flag hub", () => {
+    const captureChannel: RefEntity = { id: makeEntityId("ipc-channel", "desktop:capture-frame"), kind: "ipc-channel", name: "desktop:capture-frame", channel: "desktop:capture-frame", direction: "renderer-to-main", source: src("apps/desktop/src/captureFrame.ts", 5), workspace: ws.server };
+    const captureState: RefEntity = { id: makeEntityId("ipc-channel", "desktop:get-capture-frame-state"), kind: "ipc-channel", name: "desktop:get-capture-frame-state", channel: "desktop:get-capture-frame-state", direction: "renderer-to-main", source: src("apps/desktop/src/captureFrame.ts", 15), workspace: ws.server };
+    const captureFlags: FeatureFlag[] = [
+      { id: makeEntityId("feature-flag", "captureFrameEnabled"), key: "captureFrameEnabled", label: "Capture frame", kind: "setting", source: src("packages/contracts/src/settings.ts", 1), gates: [src("apps/desktop/src/captureFrame.ts", 20)] },
+      { id: makeEntityId("feature-flag", "captureFrameAnimations"), key: "captureFrameAnimations", kind: "setting", source: src("packages/contracts/src/settings.ts", 2), gates: [src("apps/desktop/src/captureFrame.ts", 25)] },
+      { id: makeEntityId("feature-flag", "captureFrameFlash"), key: "captureFrameFlash", kind: "setting", source: src("packages/contracts/src/settings.ts", 3), gates: [src("apps/desktop/src/captureFrame.ts", 30)] },
+      { id: makeEntityId("feature-flag", "captureFrameAudio"), key: "captureFrameAudio", kind: "setting", source: src("packages/contracts/src/settings.ts", 4), gates: [src("apps/desktop/src/captureFrame.ts", 35)] },
+    ];
+    // Two unrelated settings flags make settings.ts a real 3-family flag hub while captureFrame.ts stays 1 family.
+    const unrelatedFlags: FeatureFlag[] = [
+      { id: makeEntityId("feature-flag", "wordWrap"), key: "wordWrap", kind: "setting", source: src("packages/contracts/src/settings.ts", 10) },
+      { id: makeEntityId("feature-flag", "fontSmoothing"), key: "fontSmoothing", kind: "setting", source: src("packages/contracts/src/settings.ts", 11) },
+    ];
+    const links = [
+      link(captureChannel.id, "define", "apps/desktop/src/captureFrame.ts"),
+      link(captureChannel.id, "handle", "apps/desktop/src/captureFrame.ts"),
+      link(captureState.id, "define", "apps/desktop/src/captureFrame.ts"),
+    ];
+    const result = harness([captureChannel, captureState], links, [], [], [], [], [], [...captureFlags, ...unrelatedFlags]);
+    const capture = result.features.find((feature) => feature.slug === "capture-frame");
+    expect(capture).toBeDefined();
+    expect(capture?.flags).toEqual(expect.arrayContaining(captureFlags.map((flag) => flag.id)));
+    expect(capture?.flags).not.toContain(unrelatedFlags[0]!.id);
+    // Co-located predicate-rejected channel in the feature's own file still attaches.
+    expect(capture?.entities).toContain(captureState.id);
+  });
+
   it("links walkthroughs by routes and exact stems, uses labs only as fallback, and ignores non-matching onboarding screens", () => {
     const route = (path: string): RefEntity => ({ id: makeEntityId("route", path), kind: "route", name: path, path, source: src("apps/web/src/routes.tsx", 1), workspace: ws.web });
     const workflowRoute = route("/workflows/$id");
