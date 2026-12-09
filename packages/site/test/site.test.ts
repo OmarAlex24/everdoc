@@ -141,7 +141,7 @@ describe("data loading", () => {
       model: "claude-haiku-5-5",
       promptVersion: 1,
       channels: {
-        stable: { contentHash: stable.contentHash, overview: text("Acme is a web app and an API."), workspaces: { [makeEntityId("workspace", "@acme/web")]: text("The web client.") }, flows: {} },
+        stable: { contentHash: stable.contentHash, overview: text("Acme is a web app and an API."), workspaces: { [makeEntityId("workspace", "@acme/web")]: text("The web client.") }, flows: {}, features: { [makeEntityId("feature", "workflow")]: text("Workflow chains steps.") } },
         nightly: { contentHash: "stale", overview: text("Old nightly."), workspaces: {}, flows: {} },
       },
       compare: { "stable...nightly": { ...text("One breaking RPC change."), baseHash: diff.base.contentHash, headHash: diff.head.contentHash } },
@@ -152,6 +152,7 @@ describe("data loading", () => {
     expect(loaded.summaries?.compare["stable...nightly"]?.text).toBe("One breaking RPC change.");
     expect(channelContext(loaded, "stable").summaries?.overview?.text).toBe("Acme is a web app and an API.");
     expect(channelContext(loaded, "stable").summaryModel).toBe("anthropic claude-haiku-5-5");
+    expect(channelContext(loaded, "stable").summaries?.features?.[makeEntityId("feature", "workflow")]?.text).toBe("Workflow chains steps.");
     expect(channelContext(loaded, "nightly").summaries).toBeUndefined();
     expect(planSite(loaded).dataFiles).toContain("summaries.json");
     writeFileSync(join(dir, "summaries.json"), "{not json");

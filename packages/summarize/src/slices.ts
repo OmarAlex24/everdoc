@@ -3,10 +3,10 @@
  * hold only names, roles, counts, and relationships (never source code), so prompts stay small
  * and a slice's hash changes only when what it describes changes.
  */
-import { refEntityKindLabel, type Flow, type GraphNode, type Id, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
+import { rankFeatures, refEntityKindLabel, resolveFeatureFlags, type Flow, type GraphNode, type Id, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
 import { isKeyFlow, rankFlows } from "@everdoc/llms";
 
-export type SummarySlot = "overview" | "workspace" | "family" | "flow" | "compare";
+export type SummarySlot = "overview" | "workspace" | "family" | "flow" | "feature" | "compare";
 
 export interface SummaryJob {
   slot: SummarySlot;
@@ -20,10 +20,13 @@ export interface SummaryJob {
 }
 
 /** Bumped whenever prompts or slices change shape, so every cached summary is rewritten once. */
-export const PROMPT_VERSION = 1;
+export const PROMPT_VERSION = 2;
 
 /** Key flows summarized per channel. */
 export const MAX_FLOW_SUMMARIES = 12;
+
+/** Top-ranked vertical features summarized per channel. */
+export const MAX_FEATURE_SUMMARIES = 16;
 
 export const SYSTEM_PROMPT = [
   "You summarize software architecture for a documentation site.",
@@ -37,10 +40,11 @@ export const INSTRUCTIONS: Record<SummarySlot, string> = {
   workspace: "In 1-2 sentences, explain what this workspace does and how it fits into the system: who uses it, and what it depends on or serves.",
   family: "In 1-2 sentences, explain what this family of packages has in common and how it fits into the system.",
   flow: "In 1-2 sentences, narrate what this flow does end to end, from its trigger to where it ends. If it is partial, say where static tracing stops.",
-  compare: "In 2-4 sentences, give an executive TL;DR of what changed from base to head: lead with breaking changes, then notable additions, then the overall scale of the change.",
+  feature: "In 1-2 sentences, explain what this product feature does, which apps or services participate, and how it is activated or gated. Use only the supplied flags, API surface, tables, state machines, and flows.",
+  compare: "In 2-4 sentences, give an executive TL;DR of what changed from base to head: lead with product feature additions, expansions, and removals, then breaking changes, notable additions, and the overall scale of the change.",
 };
 
-const MAX_OUTPUT: Record<SummarySlot, number> = { overview: 220, workspace: 140, family: 140, flow: 160, compare: 320 };
+const MAX_OUTPUT: Record<SummarySlot, number> = { overview: 220, workspace: 140, family: 140, flow: 160, feature: 170, compare: 320 };
 
 const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -178,6 +182,51 @@ export function channelJobs(channel: string, snapshot: Snapshot): SummaryJob[] {
       },
     });
   }
+
+  const machinesById = new Map((snapshot.stateMachines ?? []).map((machine) => [machine.id, machine]));
+  const apiKinds = new Set(["rpc", "http-route", "ipc-channel", "mcp-tool", "mcp-resource", "mcp-prompt", "route"]);
+  for (const feature of rankFeatures(snapshot.features).slice(0, MAX_FEATURE_SUMMARIES)) {
+    const apiSurface = feature.entities
+      .map((id) => entities.get(id))
+      .filter((entity): entity is NonNullable<typeof entity> => entity !== undefined && apiKinds.has(entity.kind))
+      .sort((a, b) => byName(a.kind, b.kind) || byName(a.name, b.name))
+      .slice(0, 12)
+      .map((entity) => ({ kind: entity.kind, name: entity.name }));
+    const tables = (feature.tables ?? [])
+      .map((id) => entities.get(id)?.name)
+      .filter((tableName): tableName is string => tableName !== undefined)
+      .sort(byName)
+      .slice(0, 12);
+    const stateMachines = (feature.stateMachines ?? [])
+      .map((id) => machinesById.get(id))
+      .filter((machine): machine is NonNullable<typeof machine> => machine !== undefined)
+      .sort((a, b) => byName(a.name, b.name) || byName(a.id, b.id))
+      .slice(0, 8)
+      .map((machine) => ({ name: machine.name, states: machine.states, transitionCount: machine.transitions.length }));
+    const flags = resolveFeatureFlags(snapshot, feature)
+      .slice(0, 12)
+      .map((flag) => ({
+        key: flag.key,
+        kind: flag.kind,
+        ...(flag.maturity ? { maturity: flag.maturity } : {}),
+      }));
+    jobs.push({
+      slot: "feature",
+      scope: channel,
+      id: feature.id,
+      maxOutputTokens: MAX_OUTPUT.feature,
+      slice: {
+        repository: repo.name,
+        title: feature.title,
+        workspaces: feature.workspaces.map(name).sort(byName),
+        flags,
+        apiSurface,
+        tables,
+        stateMachines,
+        flows: feature.flows.map((id) => snapshot.flows.find((flow) => flow.id === id)?.title ?? id).slice(0, 8),
+      },
+    });
+  }
   return jobs;
 }
 
@@ -205,6 +254,7 @@ export function compareJob(diff: SnapshotDiff): SummaryJob {
       flows: diff.summary.flows,
       commits: diff.commits.total,
       changes: changes.map((change) => ({ kind: refEntityKindLabel(change.kind), name: change.name, op: change.op, severity: change.severity, ...(change.subsystem ? { subsystem: change.subsystem } : {}), reasons: change.reasons.slice(0, 2) })),
+      features: (diff.features ?? []).filter((feature) => feature.status === "added" || feature.status === "expanded" || feature.status === "removed").slice(0, 12).map((feature) => ({ status: feature.status, title: feature.title, headline: feature.headline })),
       subsystems: diff.notes.slice(0, 12).map((note) => `${note.title}: ${note.headline}`),
     },
   };

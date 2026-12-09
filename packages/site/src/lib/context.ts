@@ -46,7 +46,7 @@ export interface ChannelContext {
   baseDiff?: SnapshotDiff;
   /** Entity changes of {@link headDiff}, by head-side ID. */
   changes: Map<Id, EntityChange>;
-  /** AI summaries of this channel (overview, workspaces and families, key flows), when present and fresh. */
+  /** AI summaries of this channel (overview, workspaces and families, key flows, features), when present and fresh. */
   summaries?: ChannelSummaries;
   /** Model that wrote {@link summaries}, e.g. `anthropic claude-haiku-5-5`. */
   summaryModel?: string;
@@ -57,6 +57,8 @@ export interface ChannelContext {
   entityHref(id: Id | undefined): string | undefined;
   workspaceHref(id: Id | undefined): string | undefined;
   flowHref(id: Id): string;
+  /** `<channel>/features/<slug>` of a vertical feature, by feature ID or slug; undefined when the channel has no such feature. */
+  featureHref(idOrSlug: Id | string | undefined): string | undefined;
   docHref(id: Id): string | undefined;
   permalink(source: SourceRef | undefined): string | undefined;
   /** Browsable repository URL for commit/PR/tree links; undefined when links are stripped or unknown. */
@@ -97,6 +99,7 @@ export function channelContext(data: SiteData, channel: string, base = "/"): Cha
   const url = (sub = "") => `${root}${channel}${sub ? `/${sub.replace(/^\/+/, "")}` : ""}`;
   const pageHref = (mdPath: string, anchor?: string) => `${url(mdPath.replace(/\.md$/, ""))}${anchor ? `#${anchor}` : ""}`;
   let markdown: Record<string, string> | undefined;
+  let featureBySlug: Map<string, Id> | undefined;
   const ctx: ChannelContext = {
     data,
     channel,
@@ -128,6 +131,12 @@ export function channelContext(data: SiteData, channel: string, base = "/"): Cha
     flowHref: (id) => {
       const name = plan.flows.get(id) ?? slug(id);
       return plan.flowPages.has(id) ? url(`flows/${name}`) : `${url("flows")}#${name}`;
+    },
+    featureHref: (idOrSlug) => {
+      if (!idOrSlug) return undefined;
+      featureBySlug ??= new Map((snapshot.features ?? []).map((feature) => [feature.slug, feature.id]));
+      const name = plan.features.get(idOrSlug) ?? plan.features.get(featureBySlug.get(idOrSlug) ?? "");
+      return name ? url(`features/${name}`) : undefined;
     },
     docHref: (id) => {
       const name = docSlugs.get(id);

@@ -36,6 +36,8 @@ import type {
 } from "./graph.js";
 import { computeSnapshotContentHash } from "./hash.js";
 import type { CommitInfo, History, ReleaseInfo } from "./history.js";
+import type { ChangelogBucket, ChangelogFeatureGroup, ChangelogItem, Feature, FeatureFlag, FeatureSeed, StateMachine, StateMachineTransition } from "./features.js";
+import { makeEntityId } from "./ids.js";
 import { CO_CHANGE_SCOPES, ORPHAN_REASONS, READING_STEP_KINDS } from "./insights.js";
 import type { CoChange, CommitRef, Hotspot, Insights, InsightsWindow, LayerEdgeViolation, OrphanContract, ReadingStep } from "./insights.js";
 import { FINDING_BASES, FINDING_TIERS, findingSeverity } from "./findings.js";
@@ -195,6 +197,10 @@ const typeCheck = (expected: string, test: (value: unknown) => boolean): Validat
 const str = typeCheck("string", (value) => typeof value === "string");
 const bool = typeCheck("boolean", (value) => typeof value === "boolean");
 const num = typeCheck("finite number", (value) => typeof value === "number" && Number.isFinite(value));
+const stringBooleanNumber = typeCheck(
+  "string, boolean, or finite number",
+  (value) => typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value)),
+);
 
 const ratio = make((value, path, ctx) => {
   if (typeof value !== "number" || !Number.isFinite(value)) ctx.fail(path, "invalid-type", `expected finite number, received ${describe(value)}`);
@@ -609,6 +615,112 @@ const docPageV = object<DocPage>({
   updatedAt: opt(isoDate),
 });
 
+const stateMachineTransitionV = object<StateMachineTransition>({
+  from: nonEmpty,
+  to: nonEmpty,
+  event: opt(nonEmpty),
+  source: sourceRefV,
+});
+
+const stateMachineV = object<StateMachine>({
+  id: nonEmpty,
+  name: nonEmpty,
+  source: sourceRefV,
+  workspace: opt(nonEmpty),
+  states: array(nonEmpty),
+  initialStates: array(nonEmpty),
+  transitions: array(stateMachineTransitionV),
+  unreachableStates: opt(array(nonEmpty)),
+});
+
+const featureSeedV = object<FeatureSeed>({
+  kind: oneOf(["rpc-namespace", "http-prefix", "ipc-prefix", "mcp-prefix", "route-prefix", "directory", "db-prefix", "config"]),
+  value: nonEmpty,
+  source: opt(sourceRefV),
+});
+
+const commitInfoV = object<CommitInfo>({
+  sha: nonEmpty,
+  subject: str,
+  date: isoDate,
+  author: opt(str),
+  type: opt(nonEmpty),
+  scope: opt(nonEmpty),
+  breaking: opt(bool),
+  pr: opt(int(1)),
+  subsystem: opt(nonEmpty),
+  entities: opt(array(nonEmpty)),
+  features: opt(array(nonEmpty)),
+});
+
+const featureFlagV = object<FeatureFlag>({
+  id: nonEmpty,
+  key: nonEmpty,
+  label: opt(nonEmpty),
+  description: opt(nonEmpty),
+  defaultValue: opt(stringBooleanNumber),
+  maturity: opt(oneOf(["alpha", "beta", "experimental"])),
+  kind: oneOf(["setting", "env", "sdk", "capability"]),
+  source: sourceRefV,
+  workspace: opt(nonEmpty),
+  gates: opt(array(sourceRefV)),
+});
+
+const featureV = object<Feature>({
+  id: nonEmpty,
+  slug: nonEmpty,
+  title: nonEmpty,
+  summary: opt(str),
+  seeds: array(featureSeedV),
+  workspaces: array(nonEmpty),
+  modules: array(nonEmpty),
+  entities: array(nonEmpty),
+  flows: array(nonEmpty),
+  flags: opt(array(nonEmpty)),
+  tables: opt(array(nonEmpty)),
+  stateMachines: opt(array(nonEmpty)),
+  docs: opt(array(nonEmpty)),
+  recentCommits: opt(array(commitInfoV)),
+  lastChangedAt: opt(isoDate),
+  score: opt(num),
+});
+
+const changelogItemV = object<ChangelogItem>({
+  sha: nonEmpty,
+  subject: str,
+  date: isoDate,
+  pr: opt(int(1)),
+  type: opt(nonEmpty),
+  breaking: opt(bool),
+  entities: opt(array(nonEmpty)),
+});
+
+const changelogGroupV = object<ChangelogFeatureGroup>({
+  featureId: opt(nonEmpty),
+  slug: nonEmpty,
+  title: nonEmpty,
+  summary: opt(str),
+  breaking: array(changelogItemV),
+  features: array(changelogItemV),
+  fixes: array(changelogItemV),
+  other: array(changelogItemV),
+});
+
+const changelogBucketV = object<ChangelogBucket>({
+  id: nonEmpty,
+  kind: oneOf(["release", "window"]),
+  label: nonEmpty,
+  date: isoDate,
+  from: opt(isoDate),
+  to: opt(isoDate),
+  tag: opt(nonEmpty),
+  previousTag: opt(nonEmpty),
+  url: opt(nonEmpty),
+  groups: array(changelogGroupV),
+  platform: opt(array(changelogItemV)),
+  counts: object<ChangelogBucket["counts"]>({ commits: int(0), breaking: int(0), features: int(0), fixes: int(0) }),
+});
+
 const historyV = object<History>({
   releases: array(
     object<ReleaseInfo>({
@@ -621,20 +733,8 @@ const historyV = object<History>({
       url: opt(nonEmpty),
     }),
   ),
-  commits: array(
-    object<CommitInfo>({
-      sha: nonEmpty,
-      subject: str,
-      date: isoDate,
-      author: opt(str),
-      type: opt(nonEmpty),
-      scope: opt(nonEmpty),
-      breaking: opt(bool),
-      pr: opt(int(1)),
-      subsystem: opt(nonEmpty),
-      entities: opt(array(nonEmpty)),
-    }),
-  ),
+  commits: array(commitInfoV),
+  changelog: opt(array(changelogBucketV)),
 });
 
 const commitRefV = object<CommitRef>({ sha: nonEmpty, subject: str, date: isoDate, pr: opt(int(1)) });
@@ -743,6 +843,9 @@ const snapshotV = object<Snapshot>({
   graph: archGraphV,
   flows: array(flowV),
   entities: array(refEntityV),
+  stateMachines: opt(array(stateMachineV)),
+  features: opt(array(featureV)),
+  featureFlags: opt(array(featureFlagV)),
   docs: array(docPageV),
   history: opt(historyV),
   insights: opt(insightsV),
@@ -775,7 +878,21 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
   ids(snapshot.graph.views, "$.graph.views");
   const flows = ids(snapshot.flows, "$.flows");
   const entities = ids(snapshot.entities, "$.entities");
+  const stateMachines = ids(snapshot.stateMachines ?? [], "$.stateMachines");
+  const features = ids(snapshot.features ?? [], "$.features");
+  const featureFlags = ids(snapshot.featureFlags ?? [], "$.featureFlags");
   ids(snapshot.docs, "$.docs");
+
+  snapshot.featureFlags?.forEach((flag, i) => {
+    let malformed = true;
+    try {
+      malformed = flag.id !== makeEntityId("feature-flag", flag.key);
+    } catch {
+      malformed = true;
+    }
+    if (malformed) ctx.fail(`$.featureFlags[${i}].id`, "invalid-value", `feature flag id must be canonical for its key (feature-flag:<key>), received "${flag.id}"`);
+    ref(workspaces, "workspace", flag.workspace, `$.featureFlags[${i}].workspace`);
+  });
 
   snapshot.workspaces.forEach((workspace, i) =>
     workspace.dependencies.forEach((dep, j) =>
@@ -824,9 +941,82 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
     ref(workspaces, "workspace", entity.workspace, `$.entities[${i}].workspace`),
   );
 
-  snapshot.history?.commits.forEach((commit, i) =>
-    commit.entities?.forEach((id, j) => ref(entities, "entity", id, `$.history.commits[${i}].entities[${j}]`)),
-  );
+  snapshot.stateMachines?.forEach((machine, i) => {
+    ref(workspaces, "workspace", machine.workspace, `$.stateMachines[${i}].workspace`);
+    const declared = new Set(machine.states);
+    machine.transitions.forEach((transition, j) => {
+      if (!declared.has(transition.from)) ctx.fail(`$.stateMachines[${i}].transitions[${j}].from`, "dangling-reference", `undeclared state "${transition.from}"`);
+      if (!declared.has(transition.to)) ctx.fail(`$.stateMachines[${i}].transitions[${j}].to`, "dangling-reference", `undeclared state "${transition.to}"`);
+    });
+    machine.initialStates.forEach((state, j) => {
+      if (!declared.has(state)) ctx.fail(`$.stateMachines[${i}].initialStates[${j}]`, "dangling-reference", `undeclared initial state "${state}"`);
+    });
+  });
+
+  const docIds = new Set(snapshot.docs.map((doc) => doc.id));
+  const entityById = new Map(snapshot.entities.map((entity) => [entity.id, entity]));
+  const commitShas = new Set((snapshot.history?.commits ?? []).map((commit) => commit.sha));
+  const featureSlugs = new Set<string>();
+  snapshot.features?.forEach((feature, i) => {
+    if (featureSlugs.has(feature.slug)) ctx.fail(`$.features[${i}].slug`, "duplicate-id", `duplicate feature slug "${feature.slug}"`);
+    featureSlugs.add(feature.slug);
+    if (feature.id !== `feature:${feature.slug}`) ctx.fail(`$.features[${i}].id`, "invalid-value", `feature id must be feature:${feature.slug}`);
+    feature.workspaces.forEach((id, j) => ref(workspaces, "workspace", id, `$.features[${i}].workspaces[${j}]`));
+    feature.modules.forEach((id, j) => ref(nodes, "node", id, `$.features[${i}].modules[${j}]`));
+    feature.entities.forEach((id, j) => ref(entities, "entity", id, `$.features[${i}].entities[${j}]`));
+    feature.flows.forEach((id, j) => ref(flows, "flow", id, `$.features[${i}].flows[${j}]`));
+    feature.flags?.forEach((id, j) => ref(featureFlags, "feature flag", id, `$.features[${i}].flags[${j}]`));
+    feature.tables?.forEach((id, j) => {
+      ref(entities, "entity", id, `$.features[${i}].tables[${j}]`);
+      const table = entityById.get(id);
+      if (table && (table.kind !== "schema" || !(table.tags?.includes("db-table") ?? false))) ctx.fail(`$.features[${i}].tables[${j}]`, "invalid-value", `table "${id}" is not a database-table schema entity`);
+    });
+    feature.stateMachines?.forEach((id, j) => ref(stateMachines, "state machine", id, `$.features[${i}].stateMachines[${j}]`));
+    feature.docs?.forEach((id, j) => ref(docIds, "doc", id, `$.features[${i}].docs[${j}]`));
+    feature.recentCommits?.forEach((commit, j) => {
+      commit.entities?.forEach((id, k) => ref(entities, "entity", id, `$.features[${i}].recentCommits[${j}].entities[${k}]`));
+      commit.features?.forEach((id, k) => ref(features, "feature", id, `$.features[${i}].recentCommits[${j}].features[${k}]`));
+      if (commitShas.size > 0 && !commitShas.has(commit.sha)) ctx.fail(`$.features[${i}].recentCommits[${j}].sha`, "dangling-reference", `commit "${commit.sha.slice(0, 12)}" is not in history`);
+    });
+  });
+
+  snapshot.history?.commits.forEach((commit, i) => {
+    commit.entities?.forEach((id, j) => ref(entities, "entity", id, `$.history.commits[${i}].entities[${j}]`));
+    commit.features?.forEach((id, j) => ref(features, "feature", id, `$.history.commits[${i}].features[${j}]`));
+  });
+  const featureBySlug = new Map((snapshot.features ?? []).map((feature) => [feature.id, feature]));
+  const checkItemSha = (sha: string, path: string) => {
+    if (commitShas.size > 0 && !commitShas.has(sha)) ctx.fail(path, "dangling-reference", `changelog item commit "${sha.slice(0, 12)}" is not in history.commits`);
+  };
+  snapshot.history?.changelog?.forEach((bucket, i) => {
+    bucket.groups.forEach((group, j) => {
+      ref(features, "feature", group.featureId, `$.history.changelog[${i}].groups[${j}].featureId`);
+      const owner = group.featureId ? featureBySlug.get(group.featureId) : undefined;
+      if (owner && group.slug !== owner.slug) ctx.fail(`$.history.changelog[${i}].groups[${j}].slug`, "invalid-value", `group slug "${group.slug}" does not match feature slug "${owner.slug}"`);
+      for (const [section, items] of [["breaking", group.breaking], ["features", group.features], ["fixes", group.fixes], ["other", group.other]] as const) {
+        items.forEach((item, k) => {
+          checkItemSha(item.sha, `$.history.changelog[${i}].groups[${j}].${section}[${k}].sha`);
+          item.entities?.forEach((id, l) => ref(entities, "entity", id, `$.history.changelog[${i}].groups[${j}].${section}[${k}].entities[${l}]`));
+        });
+      }
+    });
+    bucket.platform?.forEach((item, j) => {
+      checkItemSha(item.sha, `$.history.changelog[${i}].platform[${j}].sha`);
+      item.entities?.forEach((id, k) => ref(entities, "entity", id, `$.history.changelog[${i}].platform[${j}].entities[${k}]`));
+    });
+    const all = [...bucket.groups.flatMap((group) => [...group.breaking, ...group.features, ...group.fixes, ...group.other]), ...(bucket.platform ?? [])];
+    const seen = new Set<string>();
+    const unique = all.filter((entry) => !seen.has(entry.sha) && (seen.add(entry.sha), true));
+    const expect = {
+      commits: unique.length,
+      breaking: unique.filter((entry) => entry.breaking).length,
+      features: unique.filter((entry) => entry.type === "feat").length,
+      fixes: unique.filter((entry) => entry.type === "fix").length,
+    };
+    for (const key of ["commits", "breaking", "features", "fixes"] as const) {
+      if (bucket.counts[key] !== expect[key]) ctx.fail(`$.history.changelog[${i}].counts.${key}`, "invalid-value", `counts.${key} is ${bucket.counts[key]} but bucket items yield ${expect[key]}`);
+    }
+  });
 
   const insights = snapshot.insights;
   if (insights) {

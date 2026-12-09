@@ -7,14 +7,18 @@ import { Badge } from "../components/ui/badge.js";
 import { buttonVariants } from "../components/ui/button.js";
 import { Card, CardAction, CardDescription, CardHeader, CardPanel, CardTitle } from "../components/ui/card.js";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty.js";
-import { comparePair, type ChannelContext } from "../lib/context.js";
+import { channelContext, comparePair, type ChannelContext } from "../lib/context.js";
 import { changeMark, commitUrl, kindDeltas, prUrl, topChanges } from "../lib/diff.js";
+import { FEATURE_STATUS_GLYPH, FEATURE_STATUS_LABEL, hasFeatures, splitFeatureDiffs } from "../lib/features.js";
 import { storyboardFlow } from "../lib/insights.js";
 import { formatDate } from "../lib/page.js";
 import { edgeProtocol, entityProtocol } from "../lib/protocol.js";
 import { commandLines, usageLines, type CliQuickstart } from "../lib/quickstart.js";
 import { REFERENCE_SECTIONS, sectionCounts } from "../lib/routes.js";
 import { cn } from "../lib/utils.js";
+
+/** Feature highlights at the top of the home page's "Since" card. */
+export const MAX_HOME_FEATURES = 4;
 
 const BLURBS: Record<string, string> = {
   cli: "Commands, flags, and defaults",
@@ -54,6 +58,7 @@ export function HomeHero({ ctx }: { ctx: ChannelContext }) {
   const breaking = ctx.headDiff?.summary.severity.breaking ?? 0;
   const stats: StatItem[] = [
     { label: "Workspaces", value: snapshot.workspaces.length, href: ctx.url("architecture") },
+    ...(hasFeatures(snapshot) ? [{ label: "Features", value: snapshot.features?.length ?? 0, href: ctx.url("features"), added: (ctx.headDiff?.features ?? []).filter((change) => change.status === "added").length, removed: (ctx.headDiff?.features ?? []).filter((change) => change.status === "removed").length }] : []),
     { label: "Flows", value: snapshot.flows.length, href: ctx.url("flows"), added: ctx.headDiff?.summary.flows.added ?? 0, removed: ctx.headDiff?.summary.flows.removed ?? 0 },
     ...REFERENCE_SECTIONS.filter((section) => (counts.get(section.kind) ?? 0) > 0).map((section) => {
       const protocol = entityProtocol(section.kinds[0] as string);
@@ -116,6 +121,9 @@ export function HomeBody({ ctx }: { ctx: ChannelContext }) {
   const diffTitle = ctx.headDiff ? `Since ${otherLabel}` : ctx.baseDiff ? `Coming in ${otherLabel}` : undefined;
   const repo = ctx.repoUrl;
   const top = diff ? topChanges(diff, 8) : [];
+  // New and expanded features lead the card; they link to the head channel, where those features exist.
+  const highlights = splitFeatureDiffs(diff).highlights.slice(0, MAX_HOME_FEATURES);
+  const headCtx = diff && highlights.length > 0 ? (ctx.headDiff ? ctx : channelContext(ctx.data, diff.head.channel as string, ctx.base)) : undefined;
   const keyFlows = rankFlows(snapshot.flows).filter(isKeyFlow).slice(0, 8);
   const flowProtocol = (flowId: string) => {
     const flow = snapshot.flows.find((item) => item.id === flowId);
@@ -135,6 +143,18 @@ export function HomeBody({ ctx }: { ctx: ChannelContext }) {
               </CardAction>
             </CardHeader>
             <CardPanel className="flex flex-col gap-4">
+              {headCtx ? (
+                <div className="ft-chips" role="group" aria-label="New and expanded features">
+                  {highlights.map((change) => (
+                    <a key={change.id} className="ft-chip" href={headCtx.featureHref(change.id)} title={`${FEATURE_STATUS_LABEL[change.status]}: ${change.headline}`}>
+                      <span className="ft-status" data-status={change.status}>
+                        {FEATURE_STATUS_GLYPH[change.status]} {FEATURE_STATUS_LABEL[change.status]}
+                      </span>
+                      <span>{change.title}</span>
+                    </a>
+                  ))}
+                </div>
+              ) : null}
               <div className="flex flex-wrap gap-2">
                 <Badge variant={diff.summary.severity.breaking > 0 ? "error" : "secondary"}>{diff.summary.severity.breaking} breaking</Badge>
                 <Badge variant={diff.summary.severity.notable > 0 ? "warning" : "secondary"}>{diff.summary.severity.notable} notable</Badge>

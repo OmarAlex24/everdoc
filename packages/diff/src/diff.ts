@@ -18,6 +18,7 @@ import {
   type SnapshotDiff,
 } from "@everdoc/ir";
 import { compareEntities, entityTier, roleLookup, signatureHash, type Tier } from "./entities.js";
+import { diffFeatures } from "./features.js";
 import { EvidenceIndex, type EvidenceCommit } from "./evidence.js";
 import { buildReleaseNotes, countChange, countCommit, emptyCounts, formatHeadline } from "./notes.js";
 import { capSeverity, maxSeverity, SEVERITY_RANK, ShapeComparer } from "./shape.js";
@@ -58,7 +59,16 @@ const MAX_REASONS = 8;
 export function diffSnapshots(base: Snapshot, head: Snapshot, options: DiffOptions = {}): SnapshotDiff {
   const shapes = comparer(base, head);
   const pending = matchEntities(base, head, shapes);
-  const commits = options.commits ?? head.history?.commits ?? [];
+  // History-path commits are evidence only when strictly newer than the base snapshot:
+  // anything at or before base.meta.committedAt can never evidence a base..head change, so
+  // it is excluded before the evidence index is even built.
+  const baseInstant = Date.parse(base.meta.committedAt ?? "");
+  const inRange = (commit: EvidenceCommit): boolean => {
+    if (!Number.isFinite(baseInstant)) return true;
+    const time = Date.parse(commit.date);
+    return !Number.isFinite(time) || time > baseInstant;
+  };
+  const commits: readonly EvidenceCommit[] = (options.commits ?? head.history?.commits ?? []).filter((commit) => (commit as EvidenceCommit).files !== undefined || inRange(commit));
   const source: SnapshotDiff["commits"]["source"] = options.commits ? (options.commits.some((commit) => commit.files !== undefined) ? "git" : "history") : commits.length > 0 ? "history" : "none";
   const index = new EvidenceIndex(commits);
   const bySha = new Map(commits.map((commit) => [commit.sha, commit]));
@@ -119,6 +129,7 @@ export function diffSnapshots(base: Snapshot, head: Snapshot, options: DiffOptio
   const flows = diffFlows(base, head);
   const docs = diffDocs(base, head);
   const findings = diffFindings(base, head);
+  const features = diffFeatures(base, head, index, commits, options.maxEvidence ?? 5);
   const notes = buildReleaseNotes({ changes, commits });
   const counts = emptyCounts();
   for (const change of changes) countChange(counts, change);
@@ -137,6 +148,7 @@ export function diffSnapshots(base: Snapshot, head: Snapshot, options: DiffOptio
     flows,
     docs,
     findings,
+    ...(features.length > 0 ? { features } : {}),
     commits: { source, base: base.meta.commit, head: head.meta.commit, total: commits.length, cited: cited.size },
     notes,
   };

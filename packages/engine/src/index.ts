@@ -20,6 +20,8 @@ export * from "./flows.js";
 export * from "./reachability.js";
 export * from "./docs.js";
 export * from "./history.js";
+export * from "./features.js";
+export { buildFeatureChangelog, isSemverTag } from "./changelog.js";
 export * from "./insights.js";
 export * from "./visuals.js";
 export * from "./discover.js";

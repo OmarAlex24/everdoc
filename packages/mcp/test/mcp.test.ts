@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { diffSnapshots } from "@everdoc/diff";
-import { canonicalStringify, computeSnapshotContentHash, makeEntityId, type RefEntity, type Snapshot } from "@everdoc/ir";
+import { canonicalStringify, computeSnapshotContentHash, makeEntityId, type Feature, type RefEntity, type Snapshot } from "@everdoc/ir";
 import { buildSiteManifest, SITE_MANIFEST_FILE } from "@everdoc/llms";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -24,7 +24,8 @@ function nightlySnapshot(stable: Snapshot): Snapshot {
   );
   entities.push({ id: makeEntityId("rpc", "thread.archive"), kind: "rpc", name: "thread.archive", method: "thread.archive", namespace: "thread", source: { path: "packages/contracts/src/rpc.ts", line: 40 } });
   entities.sort((a, b) => (a.id < b.id ? -1 : 1));
-  const snapshot: Snapshot = { ...stable, meta: { ...stable.meta, channel: "nightly", ref: "main", commit: "fedcba9876543210fedcba9876543210fedcba98" }, entities };
+  const features = stable.features?.map((feature) => feature.slug === "threads" ? { ...feature, entities: [...feature.entities, makeEntityId("rpc", "thread.archive")].sort() } : feature);
+  const snapshot: Snapshot = { ...stable, meta: { ...stable.meta, channel: "nightly", ref: "main", commit: "fedcba9876543210fedcba9876543210fedcba98" }, entities, ...(features ? { features } : {}) };
   snapshot.contentHash = computeSnapshotContentHash(snapshot);
   return snapshot;
 }
@@ -54,6 +55,54 @@ beforeAll(async () => {
       evidence: [],
     },
   ];
+  // The base..head range is strictly newer than the base snapshot commit: the fixture's
+  // history commit shares base.meta.committedAt exactly, so move it one hour later for it
+  // to represent genuine in-range work.
+  stable.history!.commits = stable.history!.commits!.map((commit) => ({ ...commit, date: "2026-11-01T13:00:00Z" }));
+  const threadRpc = stable.entities.find((entity) => entity.id === "rpc:thread.create")!;
+  const machine = {
+    id: makeEntityId("state-machine", "thread", "packages/contracts/src/machine.ts"),
+    name: "thread",
+    source: { path: "packages/contracts/src/machine.ts", line: 2 },
+    states: ["draft", "open"],
+    initialStates: ["draft"],
+    transitions: [{ from: "draft", to: "open", event: "publish", source: { path: "packages/contracts/src/machine.ts", line: 4 } }],
+  };
+  const threads: Feature = {
+    id: makeEntityId("feature", "threads"),
+    slug: "threads",
+    title: "Threads",
+    summary: "2 workspaces · 1 entity · 1 state machine",
+    seeds: [{ kind: "rpc-namespace" as const, value: "thread" }],
+    workspaces: stable.workspaces.map((workspace) => workspace.id),
+    modules: stable.graph.nodes.map((node) => node.id),
+    entities: [threadRpc.id],
+    flows: [stable.flows[0]!.id],
+    stateMachines: [machine.id],
+    score: 20,
+  };
+  const flag = {
+    id: makeEntityId("feature-flag", "threadsEnabled"),
+    key: "threadsEnabled",
+    kind: "setting" as const,
+    maturity: "beta" as const,
+    defaultValue: false,
+    label: "Threads",
+    source: { path: "packages/contracts/src/settings.ts", line: 3 },
+  };
+  threads.flags = [flag.id];
+  stable.featureFlags = [flag];
+  stable.stateMachines = [machine];
+  stable.features = [threads];
+  stable.history!.changelog = [{
+    id: "release:v1.0.0",
+    kind: "release",
+    label: "v1.0.0",
+    date: "2026-11-01",
+    tag: "v1.0.0",
+    groups: [{ featureId: threads.id, slug: threads.slug, title: threads.title, breaking: [], features: [{ sha: "0123456", subject: "feat(server): add threads", date: "2026-11-01T12:00:00Z", type: "feat" }], fixes: [], other: [] }],
+    counts: { commits: 1, breaking: 0, features: 1, fixes: 0 },
+  }];
   stable.contentHash = computeSnapshotContentHash(stable);
   const nightly = nightlySnapshot(stable);
   const diff = diffSnapshots(stable, nightly);
@@ -79,11 +128,26 @@ afterAll(async () => {
 describe("MCP server over in-memory transport", () => {
   it("advertises every tool and the docs:// resource template", async () => {
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name).sort()).toEqual(["diff_channels", "find_usages", "get_architecture", "get_doc", "get_entity", "get_findings", "get_flow", "get_hotspots", "get_impact", "get_rules", "list_entities", "search"]);
+    expect(tools.map((tool) => tool.name).sort()).toEqual(["diff_channels", "find_usages", "get_architecture", "get_changelog", "get_doc", "get_entity", "get_feature", "get_findings", "get_flow", "get_hotspots", "get_impact", "get_rules", "list_entities", "list_features", "search"]);
     expect(tools.every((tool) => tool.annotations?.readOnlyHint === true)).toBe(true);
     const { resourceTemplates } = await client.listResourceTemplates();
     expect(resourceTemplates.map((template) => template.uriTemplate)).toEqual(["docs://{channel}/{+path}"]);
     expect(client.getInstructions()).toContain("diff_channels");
+  });
+
+  it("list_features, get_feature, and get_changelog expose vertical feature data", async () => {
+    const list = await call("list_features", {});
+    expect(list.total).toBe(1);
+    expect(list.features[0]).toMatchObject({ slug: "threads", title: "Threads", stateMachines: 1 });
+    const detail = await call("get_feature", { id: "threads" });
+    expect(detail).toMatchObject({ slug: "threads", entities: [{ id: "rpc:thread.create" }] });
+    expect(detail.flags).toEqual([expect.objectContaining({ key: "threadsEnabled", maturity: "beta", defaultValue: false })]);
+    expect(detail.stateMachines[0]).toMatchObject({ name: "thread", states: ["draft", "open"] });
+    const changelog = await call("get_changelog", { feature: "threads" });
+    expect(changelog.buckets[0]).toMatchObject({ id: "release:v1.0.0", counts: { commits: 1, features: 1 } });
+    expect(changelog.buckets[0].groups[0]).toMatchObject({ slug: "threads" });
+    const diff = await call("diff_channels", { base: "stable", head: "nightly" });
+    expect(diff.features).toEqual(expect.arrayContaining([expect.objectContaining({ slug: "threads", status: "expanded" })]));
   });
 
   it("get_hotspots: file, workspace, and entity hotspots, co-change pairs, and orphans", async () => {
@@ -294,7 +358,7 @@ describe("createMcpFetchHandler (stateless Streamable HTTP)", () => {
     expect(Object.keys(body.result.capabilities).sort()).toEqual(expect.arrayContaining(["resources", "tools"]));
 
     const list = await rpc(handler, "/mcp", { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
-    expect(((await list.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(12);
+    expect(((await list.json()) as { result: { tools: unknown[] } }).result.tools).toHaveLength(15);
 
     const searched = await rpc(handler, "/nightly/mcp", { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "search", arguments: { query: "thread.archive" } } });
     const payload = JSON.parse(((await searched.json()) as { result: { content: Array<{ text: string }> } }).result.content[0]?.text ?? "{}");

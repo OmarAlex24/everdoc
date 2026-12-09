@@ -1,4 +1,4 @@
-import type { Id, Severity, SourceRef } from "@everdoc/ir";
+import { makeEntityId, type Id, type Severity, type SourceRef, type StateMachineTransition } from "@everdoc/ir";
 import { defineExtractor } from "@everdoc/sdk";
 import { parseSync } from "oxc-parser";
 
@@ -16,14 +16,9 @@ export interface StateMachineSourceFile {
   workspace?: Id;
 }
 
-export type StateMachineSourceFiles = readonly StateMachineSourceFile[] | Record<string, string>;
+export type { StateMachineTransition } from "@everdoc/ir";
 
-export interface StateMachineTransition {
-  from: string;
-  to: string;
-  event?: string;
-  source: SourceRef;
-}
+export type StateMachineSourceFiles = readonly StateMachineSourceFile[] | Record<string, string>;
 
 export interface NonExhaustiveSwitch {
   source: SourceRef;
@@ -1376,57 +1371,6 @@ function editDistance(a: string, b: string): number {
   return row[b.length] as number;
 }
 
-function mermaidEscape(text: string): string {
-  return text.replace(/"/g, "#quot;").replace(/\r?\n/g, " ");
-}
-
-function mermaidEvent(text: string): string {
-  return mermaidEscape(text).replace(/:/g, "#58;").replace(/;/g, "#59;");
-}
-
-function mermaidIds(states: readonly string[]): { aliases: Map<string, string>; declarations: string[] } {
-  const aliases = new Map<string, string>();
-  const used = new Set<string>();
-  const declarations: string[] = [];
-  let synthetic = 0;
-  for (const state of states) {
-    let alias: string;
-    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(state) && !used.has(state)) {
-      alias = state;
-    } else {
-      alias = `sm${synthetic++}`;
-      while (used.has(alias) || states.includes(alias)) alias = `sm${synthetic++}`;
-      declarations.push(`    state "${mermaidEscape(state)}" as ${alias}`);
-    }
-    aliases.set(state, alias);
-    used.add(alias);
-  }
-  return { aliases, declarations };
-}
-
-/**
- * Renders a deterministic Mermaid `stateDiagram-v2`. Only extracted states,
- * initials, and transitions are emitted; final states are never guessed.
- */
-export function renderStateMachineMermaid(machine: ImplicitStateMachine): string {
-  const endpointNames = uniqueSorted([...machine.states, ...machine.transitions.flatMap((transition) => [transition.from, transition.to])]);
-  const { aliases, declarations } = mermaidIds(endpointNames);
-  const lines = ["stateDiagram-v2", ...declarations];
-  for (const state of uniqueSorted(machine.initialStates).filter((state) => aliases.has(state))) {
-    lines.push(`    [*] --> ${aliases.get(state)}`);
-  }
-  const edges = new Map<string, string>();
-  for (const transition of sortTransitions(machine.transitions)) {
-    const from = aliases.get(transition.from);
-    const to = aliases.get(transition.to);
-    if (!from || !to) continue;
-    const key = `${transition.from}\0${transition.to}\0${transition.event ?? ""}`;
-    if (!edges.has(key)) edges.set(key, `    ${from} --> ${to}${transition.event ? ` : ${mermaidEvent(transition.event)}` : ""}`);
-  }
-  lines.push(...[...edges.entries()].sort((a, b) => compare(a[0], b[0])).map(([, line]) => line));
-  return `${lines.join("\n")}\n`;
-}
-
 const JS_TS_SOURCE = /\.[cm]?[jt]sx?$/;
 
 /**
@@ -1442,7 +1386,6 @@ export const stateMachinesExtractor = defineExtractor({
   version: "1",
   description: "Implicit state-machine transitions and proven invalid-transition checks for JS/TS",
   async link(ctx) {
-    if (!ctx.addFinding) return;
     const sources: StateMachineSourceFile[] = [];
     for (const path of ctx.files) {
       if (!JS_TS_SOURCE.test(path)) continue;
@@ -1456,6 +1399,19 @@ export const stateMachinesExtractor = defineExtractor({
     }
     if (sources.length === 0) return;
     const machines = extractImplicitStateMachines(sources);
+    for (const machine of machines) {
+      ctx.addStateMachine?.({
+        id: makeEntityId("state-machine", machine.name, machine.source.path),
+        name: machine.name,
+        source: machine.source,
+        ...(machine.workspace ? { workspace: machine.workspace } : {}),
+        states: machine.states,
+        initialStates: machine.initialStates,
+        transitions: machine.transitions,
+        ...(machine.unreachableStates.length > 0 ? { unreachableStates: machine.unreachableStates } : {}),
+      });
+    }
+    if (!ctx.addFinding) return;
     for (const finding of auditStateMachines(machines)) {
       if (!REPORTED_CHECKS.has(finding.check)) continue;
       const workspace = finding.workspace ?? ctx.workspaceOf(finding.location.path);

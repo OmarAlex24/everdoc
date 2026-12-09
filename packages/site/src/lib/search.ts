@@ -1,5 +1,6 @@
 import { rankFlows } from "@everdoc/llms";
 import type { ChannelContext } from "./context.js";
+import { featureDetail, featureFacts, rankFeatures } from "./features.js";
 import { REFERENCE_SECTIONS } from "./routes.js";
 import { defaultSearchAnchor } from "./search-query.js";
 import type { PackedSearchIndex, SearchIndex, SearchItem } from "./types.js";
@@ -31,9 +32,11 @@ export function packSearchIndex(index: SearchIndex): PackedSearchIndex {
   return { v: 2, channel: index.channel, base: index.base, s: strings, i: rows };
 }
 
-/** Compact search index of a channel: entities, workspaces, flows, docs, and section pages. */
+/** Compact search index of a channel: vertical features, entities, workspaces, flows, docs, and section pages. */
 export function buildSearchIndex(ctx: ChannelContext): SearchIndex {
   const items: SearchItem[] = [];
+  const features = rankFeatures(ctx.snapshot.features);
+  if (features.length > 0) items.push({ t: "p", k: "page", n: "Features", h: ctx.url("features"), d: `${features.length} vertical features` });
   for (const section of REFERENCE_SECTIONS) {
     if (section.kinds.some((kind) => ctx.snapshot.entities.some((entity) => entity.kind === kind))) items.push({ t: "p", k: "reference", n: section.label, h: ctx.url(section.sub), d: "Reference" });
   }
@@ -44,6 +47,10 @@ export function buildSearchIndex(ctx: ChannelContext): SearchIndex {
     { t: "p", k: "page", n: "Changes", h: ctx.url("changes"), d: "Releases and commits" },
     { t: "p", k: "page", n: "Coverage", h: ctx.url("about/coverage"), d: "Extraction coverage and diagnostics" },
   );
+  for (const feature of features) {
+    const href = ctx.featureHref(feature.id);
+    if (href) items.push({ t: "ft", k: "feature", n: feature.title, h: href, d: featureDetail(featureFacts(feature, ctx.entities, ctx.snapshot)) });
+  }
   for (const workspace of [...ctx.snapshot.workspaces].sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const href = ctx.workspaceHref(workspace.id);
     if (href) items.push({ t: "w", k: workspace.role, n: workspace.name, h: href, d: workspace.path });

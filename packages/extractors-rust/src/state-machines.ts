@@ -1,4 +1,7 @@
-import type { Id, SourceRef } from "@everdoc/ir";
+import { makeEntityId, type Id, type SourceRef, type StateMachineTransition } from "@everdoc/ir";
+
+export type { StateMachineTransition } from "@everdoc/ir";
+import { defineExtractor } from "@everdoc/sdk";
 import type { Token } from "./lexer.js";
 import { armArrow, armBody, enclosingFn, inSkipped, parseRust, readPath, type EnumItem, type RustFile } from "./parse.js";
 
@@ -16,13 +19,6 @@ export interface RustStateMachineSourceFile {
 }
 
 export type RustStateMachineSourceFiles = readonly RustStateMachineSourceFile[] | Record<string, string>;
-
-export interface StateMachineTransition {
-  from: string;
-  to: string;
-  event?: string;
-  source: SourceRef;
-}
 
 export interface NonExhaustiveSwitch {
   source: SourceRef;
@@ -361,3 +357,38 @@ export function extractRustStateMachines(files: RustStateMachineSourceFiles): Im
 export function extractImplicitRustStateMachines(files: RustStateMachineSourceFiles): ImplicitStateMachine[] {
   return extractRustStateMachines(files);
 }
+
+
+const RUST_SOURCE = /\.rs$/i;
+
+/** Built-in extractor emitting statically evidenced Rust enum state machines. */
+export const rustStateMachinesExtractor = defineExtractor({
+  name: "rust-state-machines",
+  version: "1",
+  description: "Implicit enum state-machine extraction for Rust",
+  async link(ctx) {
+    const sources: RustStateMachineSourceFile[] = [];
+    for (const path of ctx.files) {
+      if (!RUST_SOURCE.test(path)) continue;
+      try {
+        const text = await ctx.readFile(path);
+        const workspace = ctx.workspaceOf(path);
+        sources.push({ path, text, ...(workspace ? { workspace } : {}) });
+      } catch {
+        // Skip unreadable files.
+      }
+    }
+    for (const machine of extractRustStateMachines(sources)) {
+      ctx.addStateMachine?.({
+        id: makeEntityId("state-machine", machine.name, machine.source.path),
+        name: machine.name,
+        source: machine.source,
+        ...(machine.workspace ? { workspace: machine.workspace } : {}),
+        states: machine.states,
+        initialStates: machine.initialStates,
+        transitions: machine.transitions,
+        ...(machine.unreachableStates.length > 0 ? { unreachableStates: machine.unreachableStates } : {}),
+      });
+    }
+  },
+});

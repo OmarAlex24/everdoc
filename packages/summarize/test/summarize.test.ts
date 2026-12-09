@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Snapshot, SnapshotDiff, SummariesOverlay } from "@everdoc/ir";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildSnapshot } from "../../ir/test/fixture.js";
-import { channelJobs, cleanSummary, resolveLlm, summarize, type ResolvedLlm } from "../src/index.js";
+import { channelJobs, cleanSummary, compareJob, resolveLlm, summarize, type ResolvedLlm } from "../src/index.js";
 
 const stable = buildSnapshot();
 const nightly: Snapshot = buildSnapshot({ meta: { ...stable.meta, channel: "nightly", ref: "main", commit: "f".repeat(40) } });
@@ -106,7 +106,7 @@ describe("summarize", () => {
     expect(JSON.stringify(call.body)).not.toContain("export const");
 
     const overlay = JSON.parse(readFileSync(join(dataDir, "summaries.json"), "utf8")) as SummariesOverlay;
-    expect(overlay).toMatchObject({ version: 1, provider: "anthropic", model: "claude-haiku-5-5", promptVersion: 1 });
+    expect(overlay).toMatchObject({ version: 1, provider: "anthropic", model: "claude-haiku-5-5", promptVersion: 2 });
     expect(overlay.channels["stable"]?.contentHash).toBe(stable.contentHash);
     expect(overlay.channels["nightly"]?.contentHash).toBe(nightly.contentHash);
     expect(overlay.channels["stable"]?.overview?.text).toMatch(/^Summary \d+\. It does things\.$/);
@@ -114,6 +114,67 @@ describe("summarize", () => {
     expect(Object.keys(overlay.channels["stable"]?.flows ?? {})).toEqual(["flow:create-thread"]);
     expect(overlay.compare["stable...nightly"]).toMatchObject({ baseHash: stable.contentHash, headHash: nightly.contentHash, text: expect.any(String) });
     expect(readFileSync(join(dataDir, "stable", "snapshot.json"), "utf8")).toBe(before);
+  });
+
+
+  it("generates deterministic feature slices, feature overlay entries, and compare feature enrichment", async () => {
+    const withFeature = (base: Snapshot): Snapshot => {
+      const snapshot = structuredClone(base);
+      snapshot.featureFlags = [{
+        id: "feature-flag:workflowsEnabled",
+        key: "workflowsEnabled",
+        kind: "setting",
+        maturity: "beta",
+        defaultValue: false,
+        label: "Workflows",
+        description: "Enables workflow automation",
+        source: { path: "packages/contracts/src/settings.ts", line: 3 },
+      }] as any;
+      snapshot.features = [{
+        id: "feature:workflow",
+        slug: "workflow",
+        title: "Workflows",
+        seeds: [],
+        workspaces: snapshot.workspaces.map((workspace) => workspace.id),
+        modules: [],
+        entities: [snapshot.entities[0]!.id],
+        flows: [snapshot.flows[0]!.id],
+        flags: ["feature-flag:workflowsEnabled"],
+      }] as any;
+      return snapshot;
+    };
+    const featuredStable = withFeature(stable);
+    const featuredNightly = withFeature(nightly);
+    writeFileSync(join(dataDir, "stable", "snapshot.json"), JSON.stringify(featuredStable));
+    writeFileSync(join(dataDir, "nightly", "snapshot.json"), JSON.stringify(featuredNightly));
+
+    const firstJobs = channelJobs("stable", featuredStable);
+    const secondJobs = channelJobs("stable", withFeature(stable));
+    expect(secondJobs).toEqual(firstJobs);
+    const featureJob = firstJobs.find((job) => job.slot === "feature");
+    expect(featureJob).toBeDefined();
+    expect(featureJob?.slice).toMatchObject({
+      title: "Workflows",
+      flags: [{ key: "workflowsEnabled", kind: "setting", maturity: "beta" }],
+      stateMachines: [],
+      flows: [featuredStable.flows[0]!.title],
+    });
+
+    const featureDiff = { ...structuredClone(diff), features: [
+      { id: "feature:workflow", slug: "workflow", status: "added", title: "Workflows", headline: "Workflows added" },
+      { id: "feature:billing", slug: "billing", status: "expanded", title: "Billing", headline: "Billing expanded" },
+    ] } as SnapshotDiff;
+    expect((compareJob(featureDiff).slice as any).features).toEqual([
+      { status: "added", title: "Workflows", headline: "Workflows added" },
+      { status: "expanded", title: "Billing", headline: "Billing expanded" },
+    ]);
+
+    const fake = fakeFetch("anthropic");
+    const result = await summarize({ dataDir, cacheFile, llm: anthropic, fetch: fake.impl });
+    expect(result.generated).toBe(6);
+    const overlay = JSON.parse(readFileSync(join(dataDir, "summaries.json"), "utf8")) as SummariesOverlay;
+    expect(overlay.channels["stable"]?.features?.["feature:workflow"]?.text).toMatch(/^Summary \d+\./);
+    expect(overlay.channels["nightly"]?.features?.["feature:workflow"]?.text).toBe(overlay.channels["stable"]?.features?.["feature:workflow"]?.text);
   });
 
   it("spends zero tokens on a second run over unchanged slices", async () => {

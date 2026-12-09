@@ -1,0 +1,21 @@
+---
+import Layout from "../../components/Layout.astro";
+import { channelPaths, ctxFor, routeFor } from "../../lib/page.js";
+import { FeaturesIndex } from "../../views/features.tsx";
+import { DocHeader } from "../../views/header.tsx";
+
+export function getStaticPaths() {
+  return channelPaths("features");
+}
+const { channel } = Astro.params as { channel: string };
+const ctx = ctxFor(channel);
+const md = routeFor(`${channel}/features`)?.md;
+const count = ctx.snapshot.features?.length ?? 0;
+---
+
+<Layout title="Features" channel={channel} sub="features" {...(md ? { md } : {})} wide description={`${count} vertical features of ${ctx.snapshot.meta.repo.name}, from UI routes and API surface down to tables and state machines, compiled from source by Everdoc.`}>
+  <div class="flex flex-col gap-8">
+    <DocHeader ctx={ctx} crumbs={[{ label: "Features" }]} title="Features" lede={`${count} vertical ${count === 1 ? "slice" : "slices"} of the product, each from the screens and API calls that reach it down to the workspaces, tables, and state machines behind it. Clustered from the code's structure and ranked by how much of it each one spans.`} md={md} />
+    <FeaturesIndex ctx={ctx} />
+  </div>
+</Layout>

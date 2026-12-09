@@ -1,3 +1,4 @@
+import { normalizeFeatureStem } from "./stems.js";
 import { remoteWebUrl } from "@everdoc/ir";
 import { checkExtractor, type Extractor } from "./extractor.js";
 
@@ -134,6 +135,14 @@ export interface SubsystemsConfig {
   /** Derive subsystems from conventional-commit scopes or from workspaces. */
   from: "commit-scope" | "workspace";
   /** Map raw scope/workspace names to canonical subsystem names. */
+  alias?: Record<string, string>;
+}
+
+/** Vertical feature clustering controls. */
+export interface FeaturesConfig {
+  /** Feature slugs/stems to omit from the generated feature index. */
+  exclude?: string[];
+  /** Merge a raw stem into a canonical feature stem (`{ singular: "plural" }`). */
   alias?: Record<string, string>;
 }
 
@@ -329,6 +338,7 @@ export interface EverdocConfig {
   groups?: Record<string, string[] | GroupConfig>;
   subsystems?: SubsystemsConfig;
   flows?: FlowsConfig;
+  features?: FeaturesConfig;
   extractors?: ExtractorsConfig;
   llm?: LlmConfig;
   privacy?: PrivacyConfig;
@@ -412,6 +422,7 @@ export interface ResolvedConfig {
   groups: Array<{ name: string; label: string; match: string[] }>;
   subsystems: { from: "commit-scope" | "workspace"; alias: Record<string, string> };
   flows: { pin: string[]; maxKeyFlows: number };
+  features: { exclude: string[]; alias: Record<string, string> };
   extractors: { enable: string[]; disable: string[]; custom: Extractor[] };
   llm: LlmConfig;
   /** Present only when the config has a `privacy` block. */
@@ -576,6 +587,19 @@ export function resolveConfig(config: EverdocConfig): ResolvedConfig {
   const maxKeyFlows = config.flows?.maxKeyFlows ?? DEFAULT_MAX_KEY_FLOWS;
   if (!Number.isInteger(maxKeyFlows) || maxKeyFlows < 0) issue("flows.maxKeyFlows", "must be a non-negative integer");
 
+  // features
+  const rawExclude: unknown = config.features?.exclude;
+  if (rawExclude !== undefined && !Array.isArray(rawExclude)) issue("features.exclude", "must be an array of feature stems or slugs");
+  const featureExclude = [...new Set((Array.isArray(rawExclude) ? rawExclude : []).map((value) => (typeof value === "string" ? normalizeFeatureStem(value) : value)))].filter((value): value is string => typeof value === "string" && value !== "");
+  for (const [index, value] of (Array.isArray(rawExclude) ? rawExclude : []).entries()) if (typeof value !== "string" || value.trim() === "") issue(`features.exclude[${index}]`, "must be a non-empty feature stem or slug");
+  const featureAlias: Record<string, string> = {};
+  for (const [from, to] of Object.entries(config.features?.alias ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (from.trim() === "") issue("features.alias", "alias keys must be non-empty feature stems");
+    if (typeof to !== "string" || to.trim() === "") issue(`features.alias.${from}`, "must map to a non-empty canonical feature stem");
+    else featureAlias[from] = to;
+  }
+
+
   // extractors
   const enable = [...(config.extractors?.enable ?? [])];
   const disable = [...(config.extractors?.disable ?? [])];
@@ -713,6 +737,7 @@ export function resolveConfig(config: EverdocConfig): ResolvedConfig {
     groups,
     subsystems: { from: subsystemsFrom, alias: { ...config.subsystems?.alias } },
     flows: { pin: [...(config.flows?.pin ?? [])], maxKeyFlows },
+    features: { exclude: featureExclude, alias: featureAlias },
     extractors: { enable, disable, custom: [...custom] },
     llm,
     ...(privacy ? { privacy } : {}),

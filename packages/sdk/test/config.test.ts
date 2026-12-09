@@ -40,6 +40,7 @@ describe("resolveConfig", () => {
       groups: [],
       subsystems: { from: "workspace", alias: {} },
       flows: { pin: [], maxKeyFlows: 12 },
+      features: { exclude: [], alias: {} },
       extractors: { enable: [], disable: [], custom: [] },
       llm: { mode: "off" },
       findings: { ignore: [] },
@@ -63,6 +64,7 @@ describe("resolveConfig", () => {
       groups: { clients: ["apps/web", "apps/desktop"], core: { label: "Core", match: ["apps/server"] } },
       subsystems: { from: "commit-scope", alias: { srv: "server" } },
       flows: { pin: ["rpc:thread.create"], maxKeyFlows: 5 },
+      features: { exclude: ["internal-tools"], alias: { workflow: "workflows" } },
       extractors: { enable: ["effect-rpc"], disable: ["jsx-routes"], custom: [custom] },
       llm: { mode: "surgical", provider: "anthropic", model: "claude-haiku-5-5", budget: { maxTokensPerRun: 50_000 } },
     });
@@ -82,6 +84,7 @@ describe("resolveConfig", () => {
       { name: "clients", label: "clients", match: ["apps/web", "apps/desktop"] },
       { name: "core", label: "Core", match: ["apps/server"] },
     ]);
+    expect(resolved.features).toEqual({ exclude: ["internal-tools"], alias: { workflow: "workflows" } });
     expect(resolved.extractors.custom).toEqual([custom]);
     expect(resolved.llm.mode).toBe("surgical");
   });
@@ -101,6 +104,7 @@ describe("resolveConfig", () => {
       ],
       groups: { empty: [] },
       flows: { maxKeyFlows: -1 },
+      features: { exclude: [""], alias: { workflow: "" } },
       extractors: {
         enable: ["x"],
         disable: ["x"],
@@ -119,6 +123,8 @@ describe("resolveConfig", () => {
       "compare[1]: `base` and `head` must differ",
       "groups.empty: must match at least one glob",
       "flows.maxKeyFlows: must be a non-negative integer",
+      "features.exclude[0]: must be a non-empty feature stem or slug",
+      "features.alias.workflow: must map to a non-empty canonical feature stem",
       'extractors: "x" is both enabled and disabled',
       "extractors.custom[0]: name must be kebab-case (e.g. `electron-ipc`)",
       "extractors.custom[0]: must define at least one of `discover`, `workspace`, `file`, `link`, or `sinks`",
@@ -247,5 +253,22 @@ describe("resolveConfig", () => {
       "findings.ignore[0].reason: must explain why the finding is suppressed",
       "findings.ignore[1].path: must be a non-empty repository-relative path or glob",
     ]);
+  });
+});
+
+describe("features config validation", () => {
+  it("rejects a non-array features.exclude with a precise issue", () => {
+    const issues = issuesOf({ repo: { url: "https://github.com/a/b" }, features: { exclude: "workflow" as never } });
+    expect(issues.some((line) => line.startsWith("features.exclude:") && line.includes("array"))).toBe(true);
+  });
+
+  it("normalizes exclude entries to lowercase singular stems without mangling -es/-ies plurals", () => {
+    const resolved = resolveConfig({
+      repo: { url: "https://github.com/a/b" },
+      features: { exclude: ["Report", "reports", "Workflow-VCS", "branches", "addresses", "processes", "statuses", "cookies", "caches"] },
+    });
+    expect(resolved.features.exclude).toEqual(expect.arrayContaining(["report", "workflow-vcs", "branch", "address", "process", "status", "cookie", "cache"]));
+    expect(resolved.features.exclude).not.toContain("Report");
+    expect(resolved.features.exclude).not.toContain("reports");
   });
 });

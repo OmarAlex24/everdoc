@@ -13,6 +13,9 @@ export const ID_KINDS = [
   "flow",
   "step",
   "doc",
+  "feature",
+  "feature-flag",
+  "state-machine",
 ] as const;
 /** Namespaces for canonical IDs: every {@link RefEntityKind} plus structural kinds. */
 export type IdKind = (typeof ID_KINDS)[number];

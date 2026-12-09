@@ -147,9 +147,22 @@ export default defineConfig({
   },
   subsystems: { from: "commit-scope" },
   flows: { maxKeyFlows: 10 },
+  features: {
+    exclude: ["health", "metrics"],        // feature stems or slugs to drop (normalized: case- and plural-insensitive)
+    alias: { "billing-v2": "billing" },    // canonicalize duplicate stems before clustering
+  },
   llm: { mode: "off" },
 });
 ```
+
+**Vertical features.** Everdoc clusters cross-workspace protocol, database, state-machine, flow, and
+documentation evidence into deterministic vertical features — no LLM involved. They render as `features.md`
+plus one page per feature (`features/<slug>.md`: API surface, configuration, tables, state machines, flows,
+docs, and recent attributed commits), and `changes.md` groups each release or rolling week's commits under the
+feature they touched (cross-cutting work stays under "Platform"). The same data powers the MCP tools
+`list_features`, `get_feature`, and `get_changelog`. Tune clustering with `features.exclude` (drop noise stems;
+entries are matched against both the stem and the final slug) and `features.alias` (fold spelling variants into
+one canonical stem). Feature activation is extracted with the same deterministic pass: standard feature-flag SDK calls, env-backed booleans, and typed settings/preferences/flags schemas become snapshot `featureFlags` with literal metadata and gate source references; they are attached to a vertical feature only when concentrated gates or a stem-plus-path connection support it. Feature pages and MCP `get_feature` expose those flags without inventing descriptions or defaults.
 
 **Page analytics (optional).** `site.analytics` adds one deferred, non-blocking script tag per configured
 provider to every page's `<head>`, and nothing when it is unset:
@@ -254,11 +267,12 @@ comes from `everdoc.json`, `<channel>/snapshot.json`, and `compare/<a>...<b>/dif
 | `/{channel}/insights` | Bug hotspots (files, workspaces, entities; fixes, reverts, fix-of-fix follow-ups, PRs), hidden co-change coupling, orphan contracts, layer violations |
 | `/{channel}/rules` | Suggested engineering rules by category with evidence, and one-click `AGENTS.md`, `SKILL.md`, and `.cursor/rules` exports |
 | `/{channel}/walkthroughs/<flow>` | Screenshot storyboards: each screen framed on a muted backdrop with a Zoom pill and a caption (light/dark, `←`/`→`, filmstrip, steps in the right rail, stable vs nightly side by side) |
+| `/{channel}/features`, `/features/<feature>` | Vertical features ranked by structural evidence (only when the snapshot has any); each feature's slice from UI routes and API surface down to workspaces, modules, tables, state machines (static SVG plus Mermaid source), configuration, key flows, and recent commits |
 | `/{channel}/flows`, `/flows/<flow>` | Ranked, filterable flows with a complete/partial legend; step-through sequence diagrams (`←`/`→`) with source permalinks |
 | `/{channel}/reference/...` | CLI; env grouped by name prefix or owner (runtime vs build-time, required); RPC and HTTP by namespace (with blast radius); IPC; MCP; UI routes; processes by workspace; schemas by workspace |
 | `/{channel}/guides/<doc>` | Repository Markdown rendered with Shiki (code blocks with a language header and a copy button), with a fresh/stale/broken drift banner |
-| `/{channel}/changes`, `/{channel}/about/coverage` | Releases and commits by subsystem; extractor coverage, pairing, and diagnostics |
-| `/compare/<base>...<head>` | Structural diff explorer (severity, kind, subsystem, text), graph and doc drift, release notes |
+| `/{channel}/changes`, `/{channel}/about/coverage` | A feature changelog by release or week (commits grouped by feature, cross-cutting work folded), else commits by subsystem; releases; extractor coverage, pairing, and diagnostics |
+| `/compare/<base>...<head>` | New, expanded, and removed features; structural diff explorer (severity, kind, subsystem, text), graph and doc drift, release notes |
 
 **Page weight.** Pages ship a server-rendered outline and the interactive islands fetch their datasets on demand
 from `/{channel}/data/*.json`: the architecture maps load `graph-system.json`, `graph-workspaces.json`, or
@@ -343,7 +357,7 @@ is the base. `--site-url` (default `site.baseUrl`) sets canonical links, `og:ima
 
 ## AI summaries (optional)
 
-`@everdoc/summarize` writes four kinds of plain-English summaries, never raw code dumps:
+`@everdoc/summarize` writes five kinds of plain-English summaries, never raw code dumps:
 
 | Slot | What | Shown on |
 | --- | --- | --- |
@@ -351,11 +365,12 @@ is the base. `--site-url` (default `site.baseUrl`) sets canonical links, `og:ima
 | `workspaces` | 1–2 sentences per workspace and collapsed package family | Workspace pages, architecture tables and family cards |
 | `flows` | 1–2 sentences per key flow (top 12) | Above each key flow's sequence diagram |
 | `compare` | TL;DR of each channel diff | Top of `/compare/<base>...<head>` |
+| `features` | 1–2 sentences per top vertical feature (top 16), from structural slices whose flag data is limited to key, kind, and maturity | Feature pages |
 
 Each summary is keyed by `hash(normalized IR slice + prompt version + provider:model)` in
 `.everdoc/cache/summaries.json`, so a slice that did not change costs zero tokens, and the result is written to
 `<data-dir>/summaries.json`: an overlay next to the snapshots, which are never modified. The site drops any entry
-whose snapshot or diff hash no longer matches, and labels the rest `AI summary · cached`.
+whose snapshot or diff hash no longer matches, and labels the rest `AI summary · cached`. Feature summaries are stored under `summaries[channel].features[featureId]`.
 
 ```ts
 llm: {
@@ -428,9 +443,11 @@ Private code gets the same atlas without publishing anything you do not choose t
 
 ## MCP
 
-Tools: `search`, `get_entity`, `list_entities`, `find_usages`, `get_flow`, `diff_channels`, `get_architecture`,
-`get_doc`, `get_hotspots` (hotspots, co-change pairs, orphans), `get_rules` (JSON, `agents-md`, `skill-md`, or
-`cursor-mdc`), and `get_impact` (blast radius); resources: `docs://{channel}/{path}` for every Markdown page.
+Tools: `search`, `get_entity`, `list_entities`, `find_usages`, `get_flow`, `list_features`, `get_feature`,
+`get_changelog` (vertical feature clusters and feature-grouped release/window history), `diff_channels`,
+`get_architecture`, `get_doc`, `get_hotspots` (hotspots, co-change pairs, orphans), `get_rules` (JSON,
+`agents-md`, `skill-md`, or `cursor-mdc`), `get_findings`, and `get_impact` (blast radius); resources:
+`docs://{channel}/{path}` for every Markdown page.
 
 Every site deployed to Cloudflare Pages is itself a remote MCP server (Streamable HTTP, stateless, no install):
 `https://t3code.everdoc.dev/mcp` for the default channel, `https://t3code.everdoc.dev/nightly/mcp` to pin one.
@@ -504,7 +521,7 @@ export default defineExtractor({
 });
 ```
 
-Extractors emit **facts**; a `link` phase turns facts into IR entities, nodes, edges, and flows. Fixture tests assert determinism:
+Extractors emit **facts**; a `link` phase turns facts into IR entities, nodes, edges, flows, and optional feature flags. In addition to entity/flow link helpers, `LinkCtx.addFeatureFlag(flag)` records a deterministic `FeatureFlag` (`feature-flag:<key>`) when an extractor recognizes a generic activation mechanism. Fixture tests assert determinism:
 
 ```ts
 import { assertSnapshotDeterministic } from "@everdoc/sdk";
@@ -519,13 +536,13 @@ await assertSnapshotDeterministic(() => analyze("fixtures/electron-app"));
 | [`@everdoc/ir`](packages/ir) | Canonical IR types (`schemaVersion: 1`), `canonicalStringify`, SHA-256 content/shape hashing, `normalizeTypeShape`, stable ID builders, permalinks, and a strict runtime `validateSnapshot`. |
 | [`@everdoc/sdk`](packages/sdk) | `defineConfig` + `resolveConfig`, the extractor plugin API (`defineExtractor`, `Sink`, phase contexts), an in-memory `FactStore`, and fixture-test helpers (`assertSnapshotDeterministic`). |
 | [`@everdoc/engine`](packages/engine) | Deterministic pipeline: channel resolution (`refs.lock.json`), read-only materialization (blobless mirror, one batched blob fetch), git-blob-keyed fact cache, oxc parsing, cross-module constant evaluation, sink matching with wrapper following, contract ↔ handler ↔ caller pairing, workspace roles/runtimes, package families, curated graph views, flows, docs drift, and history. |
-| [`@everdoc/extractors-js`](packages/extractors-js) | Generic JS/TS packs: workspaces, CLI (`@effect/cli`, commander, yargs, citty), env, RPC (`@effect/rpc`, method registries, tRPC), HTTP (Effect platform, express, hono, fastify, elysia), Electron IPC, MCP (Effect AI, MCP SDK), schemas (Effect Schema, zod, TS unions), file-based routes, events, and spawned processes. |
+| [`@everdoc/extractors-js`](packages/extractors-js) | Generic JS/TS packs: workspaces, CLI (`@effect/cli`, commander, yargs, citty), env, RPC (`@effect/rpc`, method registries, tRPC), HTTP (Effect platform, express, hono, fastify, elysia), Electron IPC, MCP (Effect AI, MCP SDK), schemas (Effect Schema, zod, TS unions), file-based routes, events, feature flags/settings schemas, and spawned processes. |
 | [`@everdoc/extractors-rust`](packages/extractors-rust) | Generic Rust/Cargo packs and polyglot glue: Cargo and Swift/Xcode workspace discovery, crate import edges, clap CLIs, axum/actix-web/rocket routes, serde schemas and tagged wire protocols, env vars, MCP tools, process spawns, and wasm-bindgen/uniffi/C ABI bridges with TS and Swift callers. |
 | [`@everdoc/diff`](packages/diff) | `diffSnapshots(base, head)` → `SnapshotDiff`: ID/rename/move matching, ref-resolving field-level shape diffs, contravariant-input / covariant-output breaking rules, graph + layer-violation and docs-drift diffs, commit/PR evidence, subsystem release notes. |
 | [`@everdoc/llms`](packages/llms) | Deterministic `llms.txt`, `llms-full.txt`, the Markdown mirror of the site, and the `everdoc.json` manifest. Depends only on the IR and owns the page plan the site follows. |
 | [`@everdoc/mcp`](packages/mcp) | MCP server (official SDK) over stdio or stateless Streamable HTTP (`Request → Response`), backed by a directory or a deployed site. |
 | [`@everdoc/site`](packages/site) | Static Astro site with React islands: semantic architecture diagrams (swimlanes or layers, bundled edges, protocol pills, hover spotlight, edge inspector, delta overlay on `@xyflow/react`), SVG sequence diagrams, grouped reference pages with type-shape trees, guides with drift banners, the diff explorer, `⌘K`, `.md` siblings and content negotiation, social cards, optional AI summary callouts, and the Cloudflare `_worker.js`. |
-| [`@everdoc/summarize`](packages/summarize) | Optional summaries overlay: overview, workspace/family, key-flow, and compare TL;DR prose from normalized IR slices; content-hash cache; Anthropic, OpenAI (or compatible), and Gemini over `fetch`; per-run token budget. |
+| [`@everdoc/summarize`](packages/summarize) | Optional summaries overlay: overview, workspace/family, key-flow, feature, and compare TL;DR prose from normalized IR slices; content-hash cache; Anthropic, OpenAI (or compatible), and Gemini over `fetch`; per-run token budget. |
 | [`everdoc`](packages/cli) (bin `everdoc`) | `everdoc init`, `resolve`, `extract`, `diff`, `llms`, `mcp`, `build`, `summarize`, `serve`, `capture`, `pr-check`, `doctor`. |
 
 ## Development

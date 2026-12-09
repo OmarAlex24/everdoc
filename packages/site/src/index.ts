@@ -21,7 +21,7 @@ export { loadSiteData, readSourceFile, type SiteData, type SiteChannel } from ".
 export { channelContext, docSlug, normalizeBase, comparePair, type ChannelContext } from "./lib/context.js";
 export { planSite, channelRoutes, fileBudget, visualAssetPath, REFERENCE_SECTIONS, type SitePlan, type SiteRoute, type RouteKind, type FileBudget } from "./lib/routes.js";
 export { buildSearchIndex, packSearchIndex } from "./lib/search.js";
-export { searchItems, parseQuery, unpackSearchIndex, defaultSearchAnchor, SEARCH_PREFIXES } from "./lib/search-query.js";
+export { searchItems, groupSearchResults, parseQuery, unpackSearchIndex, defaultSearchAnchor, SEARCH_PREFIXES } from "./lib/search-query.js";
 export { channelData, channelDataFiles, channelDataPath, envRows, edgeDetails, mapViewData, FLOWS_IN_HTML, GRAPH_VIEWS } from "./lib/channel-data.js";
 export { packEnvRows, unpackEnvData, envGrouping, type EnvRow, type EnvData } from "./lib/env-data.js";
 export { packFlowRows, unpackFlowRows, type FlowRow } from "./lib/flow-rows.js";

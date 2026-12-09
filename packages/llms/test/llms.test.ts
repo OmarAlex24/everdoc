@@ -1,4 +1,4 @@
-import { canonicalStringify, makeEntityId, type Snapshot } from "@everdoc/ir";
+import { canonicalStringify, makeEntityId, type Feature, type Snapshot } from "@everdoc/ir";
 import { describe, expect, it } from "vitest";
 import { buildSnapshot } from "../../ir/test/fixture.js";
 import { canonicalUrl, comparePagePath, flowDocPath, MAX_FLOW_PAGES, MAX_SCHEMAS_PER_PAGE, planPages, rankFlows, renderComparePage, renderDiffMarkdown, renderLlmsFullTxt, renderLlmsTxt, renderMarkdownPages, schemaGroups, withFrontmatter } from "../src/index.js";
@@ -229,5 +229,185 @@ describe("page plan limits", () => {
     const flow = (name: string, score: number, extra: { pinned?: boolean; tags?: string[] }) => ({ id: makeEntityId("flow", name), title: name, trigger: { kind: "rpc", label: name }, steps: [], pinned: false, score, ...extra });
     const flows = [flow("hot", 900, { tags: ["key"] }), flow("plain", 500, {}), flow("pinned", 3, { pinned: true, tags: ["key"] })];
     expect(rankFlows(flows).map((item) => item.title)).toEqual(["pinned", "hot", "plain"]);
+  });
+});
+
+describe("vertical feature markdown", () => {
+  function featuredSnapshot(): Snapshot {
+    const snapshot = buildSnapshot();
+    const rpc = snapshot.entities.find((entity) => entity.kind === "rpc")!;
+    const machine = {
+      id: makeEntityId("state-machine", "thread", "packages/contracts/src/machine.ts"),
+      name: "thread",
+      source: { path: "packages/contracts/src/machine.ts", line: 2 },
+      states: ["draft", "open"],
+      initialStates: ["draft"],
+      transitions: [{ from: "draft", to: "open", event: "publish", source: { path: "packages/contracts/src/machine.ts", line: 4 } }],
+    };
+    const feature: Feature = {
+      id: makeEntityId("feature", "threads"),
+      slug: "threads",
+      title: "Threads",
+      summary: "2 workspaces · 2 entities · 1 state machine",
+      seeds: [{ kind: "rpc-namespace" as const, value: "thread" }],
+      workspaces: snapshot.workspaces.map((workspace) => workspace.id),
+      modules: snapshot.graph.nodes.map((node) => node.id),
+      entities: [rpc.id],
+      flows: [snapshot.flows[0]!.id],
+      stateMachines: [machine.id],
+      docs: [snapshot.docs[0]!.id],
+      score: 30,
+    };
+    const flag = {
+      id: makeEntityId("feature-flag", "threadsEnabled"),
+      key: "threadsEnabled",
+      kind: "setting" as const,
+      maturity: "beta" as const,
+      defaultValue: false,
+      label: "Threads",
+      description: "Enables threaded discussions",
+      source: { path: "packages/contracts/src/settings.ts", line: 3 },
+      gates: [{ path: "apps/server/src/http.ts", line: 9 }, { path: "apps/server/src/jobs.ts", line: 11 }, { path: "apps/web/src/routes.tsx", line: 14 }, { path: "apps/web/src/thread-list.tsx", line: 22 }],
+    };
+    feature.flags = [flag.id];
+    snapshot.stateMachines = [machine];
+    snapshot.featureFlags = [flag];
+    snapshot.features = [feature];
+    snapshot.history!.commits[0]!.features = [feature.id];
+    snapshot.history!.changelog = [{
+      id: "release:v1.0.0",
+      kind: "release",
+      label: "v1.0.0",
+      date: "2026-11-01",
+      tag: "v1.0.0",
+      groups: [{ featureId: feature.id, slug: feature.slug, title: feature.title, breaking: [], features: [{ sha: "0123456", subject: "feat(server): add threads", date: "2026-11-01T12:00:00Z", type: "feat" }], fixes: [], other: [] }],
+      counts: { commits: 1, breaking: 0, features: 1, fixes: 0 },
+    }];
+    return snapshot;
+  }
+
+  it("plans and renders features.md plus vertical feature pages with Mermaid state machines", () => {
+    const snapshot = featuredSnapshot();
+    const plan = planPages(snapshot);
+    expect(plan.features.get("feature:threads")).toBe("threads");
+    const pages = renderMarkdownPages(snapshot);
+    expect(pages["features.md"]).toContain("| [Threads](features/threads.md) |");
+    expect(pages["features/threads.md"]).toContain("## API surface");
+    expect(pages["features/threads.md"]).toContain("```mermaid");
+    expect(pages["features/threads.md"]).toContain("stateDiagram-v2");
+    expect(pages["features/threads.md"]).toContain("## Activation & feature flags");
+    expect(pages["features/threads.md"]).toContain("`threadsEnabled`");
+    expect(pages["features/threads.md"]).toContain("beta");
+    expect(pages["features/threads.md"]).toContain("Enables threaded discussions");
+    expect(pages["features/threads.md"]).toContain("apps/server/src/http.ts#L9");
+    expect(pages["features/threads.md"]).toContain("apps/server/src/jobs.ts#L11");
+    expect(pages["features/threads.md"]).toContain("apps/web/src/routes.tsx#L14");
+    expect(pages["features/threads.md"]).toContain("apps/web/src/thread-list.tsx#L22");
+    expect(pages["features/threads.md"]).not.toContain("+1");
+  });
+
+  it("uses feature-grouped changelog buckets in changes.md and feature sections in llms outputs", () => {
+    const snapshot = featuredSnapshot();
+    const pages = renderMarkdownPages(snapshot);
+    expect(pages["changes.md"]).toContain("## Feature changelog");
+    expect(pages["changes.md"]).toContain("[Threads](features/threads.md)");
+    expect(pages["changes.md"]).not.toContain("## Commits since the previous release");
+    const txt = renderLlmsTxt({ title: "Acme", channels: [{ name: "stable", snapshot }] });
+    expect(txt).toContain("## Features");
+    expect(txt).toContain("- [Threads](/stable/features/threads.md)");
+    expect(renderLlmsFullTxt(snapshot)).toContain("## Features (1)");
+  });
+
+  it("renders New & updated features in compare markdown", () => {
+    const withFeatures: SnapshotDiff = { ...diff, features: [{ id: "feature:threads", slug: "threads", title: "Threads", status: "expanded", addedEntities: ["rpc:thread.archive"], removedEntities: [], addedFlows: [], addedTables: [], addedStateMachines: [], headline: "+1 entity", evidence: [{ sha: "c".repeat(40), subject: "feat: expand", match: "history" }] }] };
+    expect(renderDiffMarkdown(withFeatures)).toContain("## New & updated features");
+    expect(renderDiffMarkdown(withFeatures)).toContain("**Threads** · expanded: +1 entity");
+  });
+
+  it("separates removed features from new & updated in compare markdown", () => {
+    const mixed: SnapshotDiff = { ...diff, features: [
+      { id: "feature:threads", slug: "threads", title: "Threads", status: "expanded", addedEntities: [], removedEntities: [], addedFlows: [], addedTables: [], addedStateMachines: [], headline: "+1 entity", evidence: [] },
+      { id: "feature:legacy", slug: "legacy", title: "Legacy", status: "removed", addedEntities: [], removedEntities: ["rpc:legacy.run"], addedFlows: [], addedTables: [], addedStateMachines: [], headline: "removed", evidence: [] },
+    ] };
+    const md = renderDiffMarkdown(mixed);
+    expect(md).toContain("## New & updated features");
+    expect(md).toContain("## Removed features");
+    const updated = md.indexOf("## New & updated features");
+    const removed = md.indexOf("## Removed features");
+    expect(md.indexOf("**Legacy**")).toBeGreaterThan(removed);
+    expect(md.indexOf("**Threads**")).toBeGreaterThan(updated);
+    expect(md.indexOf("**Threads**")).toBeLessThan(removed);
+  });
+
+  it("marks truncated changelog lists so counts never disagree silently", () => {
+    const snapshot = featuredSnapshot();
+    const items = Array.from({ length: 25 }, (_, index) => ({ sha: String(index).padStart(40, "0"), subject: `feat: item ${index}`, date: "2026-11-01T12:00:00Z", type: "feat" as const }));
+    snapshot.history!.changelog = [{
+      id: "release:v1.0.0",
+      kind: "release",
+      label: "v1.0.0",
+      date: "2026-11-01",
+      tag: "v1.0.0",
+      groups: [{ featureId: "feature:threads", slug: "threads", title: "Threads", breaking: [], features: items, fixes: [], other: [] }],
+      counts: { commits: 25, breaking: 0, features: 25, fixes: 0 },
+    }];
+    const pages = renderMarkdownPages(snapshot);
+    expect(pages["changes.md"]).toContain("… and 5 more");
+  });
+
+  it("keeps the full commits-by-type changes.md for zero-feature repositories without truncating past 20 commits", () => {
+    const snapshot = buildSnapshot();
+    snapshot.features = [];
+    snapshot.history!.commits = Array.from({ length: 25 }, (_, index) => ({
+      sha: String(index + 1).padStart(40, "a"),
+      subject: `feat(server): add item ${index + 1}`,
+      date: `2026-11-01T12:${String(index).padStart(2, "0")}:00Z`,
+      type: "feat",
+    }));
+    snapshot.history!.changelog = [{
+      id: "window:2026-W44",
+      kind: "window",
+      label: "2026-W44",
+      date: "2026-11-01",
+      groups: [],
+      platform: [{ sha: "a".repeat(40), subject: "feat(server): add item 1", date: "2026-11-01T12:00:00Z", type: "feat" }],
+      counts: { commits: 1, breaking: 0, features: 1, fixes: 0 },
+    }];
+    const pages = renderMarkdownPages(snapshot);
+    expect(pages["changes.md"]).not.toContain("## Feature changelog");
+    expect(pages["changes.md"]).not.toContain("Platform / cross-cutting");
+    expect(pages["changes.md"]).toContain("## Commits since the previous release (25)");
+    expect(pages["changes.md"]).toContain("feat(server): add item 25");
+    expect(pages["changes.md"]).not.toContain("… and 5 more");
+  });
+
+  it("keeps the releases table in changes.md even when changelog buckets exist", () => {
+    const snapshot = featuredSnapshot();
+    snapshot.history!.releases = [{ tag: "v1.0.0", channel: "stable", date: "2026-11-01T12:00:00Z", commit: "0".repeat(40) }];
+    const pages = renderMarkdownPages(snapshot);
+    expect(pages["changes.md"]).toContain("## Releases");
+    expect(pages["changes.md"]).toContain("## Feature changelog");
+  });
+
+  it("links feature pages to their canonical HTML routes", () => {
+    const snapshot = featuredSnapshot();
+    const pages = renderMarkdownPages(snapshot, [], { siteUrl: "https://docs.example.com" });
+    expect(pages["features.md"]).toContain('canonical: "https://docs.example.com/stable/features"');
+    expect(pages["features/threads.md"]).toContain('canonical: "https://docs.example.com/stable/features/threads"');
+    expect(pages["index.md"]).toContain("canonical:");
+  });
+
+  it("renders env vars and config files under Configuration, not the API surface", () => {
+    const snapshot = featuredSnapshot();
+    const envEntity = snapshot.entities.find((entity) => entity.kind === "config-file") ?? snapshot.entities.find((entity) => entity.kind === "env-var");
+    if (!envEntity) throw new Error("fixture needs a config-file or env-var entity");
+    snapshot.features = [{ ...snapshot.features![0]!, entities: [...snapshot.features![0]!.entities, envEntity.id] }];
+    const pages = renderMarkdownPages(snapshot);
+    const page = pages["features/threads.md"]!;
+    expect(page).toContain("## Configuration");
+    const apiSurface = page.indexOf("## API surface");
+    const config = page.indexOf("## Configuration");
+    const mention = page.indexOf(envEntity.name);
+    expect(mention).toBeGreaterThan(config);
   });
 });

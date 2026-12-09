@@ -1,4 +1,4 @@
-import { formatTypeShape, REF_ENTITY_KINDS, type GraphEdge, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape } from "@everdoc/ir";
+import { formatTypeShape, rankFeatures, REF_ENTITY_KINDS, type GraphEdge, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape } from "@everdoc/ir";
 import { capitalize, cmp, code, kindCounts, kindTitle, oneLine, planPages, shortName, shortSha, sourceLabel } from "./plan.js";
 
 const SIG = { maxDepth: 1, maxItems: 6, maxLength: 140 } as const;
@@ -57,6 +57,15 @@ export function renderLlmsFullTxt(snapshot: Snapshot, diff?: SnapshotDiff): stri
     out.push(`- ${workspace.name} (${workspace.path}) ${workspace.role}${workspace.runtimes.length ? ` [${workspace.runtimes.join(", ")}]` : ""}${deps.length ? ` → ${deps.join(", ")}` : ""}${kinds.length ? `; defines ${kinds.join(", ")}` : ""}${workspace.description ? ` — ${oneLine(workspace.description, 120)}` : ""}`);
   }
   out.push("");
+
+  if ((snapshot.features ?? []).length > 0) {
+    out.push(`## Features (${(snapshot.features ?? []).length})`, "");
+    for (const feature of rankFeatures(snapshot.features)) {
+      out.push(`### ${feature.title}`, "");
+      out.push(`${feature.summary ?? ""}`.trim(), "");
+      out.push(`Slug: \`${feature.slug}\`; workspaces ${feature.workspaces.length}; entities ${feature.entities.length}; tables ${feature.tables?.length ?? 0}; state machines ${feature.stateMachines?.length ?? 0}; flows ${feature.flows.length}.`, "");
+    }
+  }
 
   const cli = of("cli-command");
   if (cli.length > 0) {

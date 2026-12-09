@@ -105,7 +105,7 @@ export function readData(dataDir: string): { snapshots: Array<{ channel: string;
 }
 
 /**
- * Writes `<dataDir>/summaries.json`: overview, workspace/family, key-flow, and compare summaries.
+ * Writes `<dataDir>/summaries.json`: overview, workspace/family, key-flow, feature, and compare summaries.
  * Each summary is looked up by {@link jobHash} in the cache first, so unchanged slices cost zero
  * tokens; new ones are generated until `budget.maxTokensPerRun` would be exceeded. Snapshots are
  * never modified, and the cache keeps only this run's entries.
@@ -192,6 +192,7 @@ export async function summarize(options: SummarizeOptions): Promise<SummarizeRes
     const channel: ChannelSummaries = (overlay.channels[job.scope] ??= { contentHash: hashOf.get(job.scope) ?? "", workspaces: {}, flows: {} });
     if (job.slot === "overview") channel.overview = { text, hash };
     else if (job.slot === "flow") channel.flows[job.id] = { text, hash };
+    else if (job.slot === "feature") (channel.features ??= {})[job.id] = { text, hash };
     else channel.workspaces[job.id] = { text, hash };
   });
   const overlayPath = join(resolve(options.dataDir), SUMMARIES_FILE);

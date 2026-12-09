@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { extractRustStateMachines, type ImplicitStateMachine } from "../src/index.js";
+import type { StateMachine } from "@everdoc/ir";
+import { createMemoryFactStore, resolveConfig } from "@everdoc/sdk";
+import { extractRustStateMachines, rustStateMachinesExtractor, type ImplicitStateMachine } from "../src/index.js";
 
 function machine(machines: readonly ImplicitStateMachine[], name: string): ImplicitStateMachine {
   const found = machines.find((item) => item.name === name);
@@ -136,6 +138,39 @@ describe("Rust implicit state machines", () => {
     const a = extractRustStateMachines({ "src/a.rs": source, "src/z.rs": "pub enum Unused { A, B, C }" });
     const b = extractRustStateMachines({ "src/z.rs": "pub enum Unused { A, B, C }", "src/a.rs": source });
     expect(a).toEqual(b);
+  });
+
+  it("emits canonical state-machine IR through the extractor link hook", async () => {
+    const files = {
+      "src/phase.rs": `
+        pub enum Phase { Idle, Running, Done }
+        impl Phase {
+          fn next(&self) -> Self {
+            match self { Phase::Idle => Phase::Running, Phase::Running => Phase::Done, Phase::Done => Phase::Done }
+          }
+        }
+      `,
+    };
+    const machines: StateMachine[] = [];
+    await rustStateMachinesExtractor.link?.({
+      config: resolveConfig({ repo: { url: "https://github.com/acme/widgets" } }),
+      facts: createMemoryFactStore([]),
+      workspaces: [],
+      files: Object.keys(files),
+      workspaceOf: () => undefined,
+      readFile: async (path) => files[path as keyof typeof files] ?? "",
+      addEntity: () => {},
+      addLink: () => {},
+      addNode: () => {},
+      addEdge: () => {},
+      addFlow: () => {},
+      addImport: () => {},
+      addStateMachine: (machine) => machines.push(machine),
+      report: () => {},
+    });
+    expect(machines).toHaveLength(1);
+    expect(machines[0]).toMatchObject({ name: "Phase", states: ["Done", "Idle", "Running"] });
+    expect(machines[0]?.id).toMatch(/^state-machine:/);
   });
 
   it("ignores non-lifecycle Rust enums such as Request or ErrorCode", () => {

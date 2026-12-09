@@ -1,4 +1,4 @@
-import { computeBlastRadius, entityShapes, formatTypeShape, makeEntityId, shapeReferences, refEntityKindLabel, FINDING_TIERS, type FindingTier, type Hotspot, type RuleCategory, type Flow, type GraphEdge, type GraphNode, type RefEntity, type Snapshot, type SourceRef, type TypeShape, type Workspace } from "@everdoc/ir";
+import { computeBlastRadius, entityShapes, formatTypeShape, makeEntityId, rankFeatures, shapeReferences, refEntityKindLabel, resolveFeatureFlags, FINDING_TIERS, type FindingTier, type Hotspot, type RuleCategory, type Flow, type GraphEdge, type GraphNode, type RefEntity, type Snapshot, type SourceRef, type TypeShape, type Workspace } from "@everdoc/ir";
 import { flowDocPath, permalink, planPages } from "@everdoc/llms";
 
 export const SEARCH_TYPES = ["entity", "workspace", "flow", "doc"] as const;
@@ -447,6 +447,101 @@ export function findingsOf(snapshot: Snapshot, channel: string, options: { tier?
 export function rulesOf(snapshot: Snapshot, category?: RuleCategory) {
   if (!snapshot.rules) throw new Error(NO_INSIGHTS);
   return snapshot.rules.filter((rule) => !category || rule.category === category);
+}
+
+/** Feature index ranked by structural score, with counts and docs links. */
+export function featuresOf(snapshot: Snapshot, channel: string, options: { limit?: number; offset?: number } = {}) {
+  const plan = planPages(snapshot);
+  const all = rankFeatures(snapshot.features);
+  const start = options.offset ?? 0;
+  const limit = options.limit ?? 50;
+  return {
+    channel,
+    total: all.length,
+    offset: start,
+    limit,
+    features: all.slice(start, start + limit).map((feature) => ({
+      id: feature.id,
+      slug: feature.slug,
+      title: feature.title,
+      summary: feature.summary,
+      score: feature.score,
+      workspaces: feature.workspaces.length,
+      entities: feature.entities.length,
+      tables: feature.tables?.length ?? 0,
+      stateMachines: feature.stateMachines?.length ?? 0,
+      flows: feature.flows.length,
+      lastChangedAt: feature.lastChangedAt,
+      docs: `docs://${channel}/features/${plan.features.get(feature.id) ?? feature.slug}.md`,
+    })),
+  };
+}
+
+/** Finds a feature by exact id/slug/title, or by a unique partial match; ambiguous queries throw with candidates. */
+export function findFeature(snapshot: Snapshot, query: string) {
+  const q = query.toLowerCase();
+  const exact = (snapshot.features ?? []).find((feature) => feature.id === query || feature.slug === query || feature.title.toLowerCase() === q);
+  if (exact) return exact;
+  const partial = (snapshot.features ?? []).filter((feature) => feature.slug.includes(q) || feature.title.toLowerCase().includes(q));
+  if (partial.length === 1) return partial[0];
+  if (partial.length > 1) throw new Error(`Ambiguous feature "${query}": ${partial.slice(0, 10).map((feature) => feature.slug).join(", ")}${partial.length > 10 ? ", …" : ""}. Use an exact slug.`);
+  return undefined;
+}
+
+/** Vertical detail of one feature: workspaces, entities, flows, tables, and state machines. */
+export function featureDetails(snapshot: Snapshot, channel: string, query: string) {
+  const feature = findFeature(snapshot, query);
+  if (!feature) throw new Error(`No feature "${query}". Use \`list_features\` to inspect available features.`);
+  const plan = planPages(snapshot);
+  const entities = new Map(snapshot.entities.map((entity) => [entity.id, entity]));
+  const machines = new Map((snapshot.stateMachines ?? []).map((machine) => [machine.id, machine]));
+  const workspaces = new Map(snapshot.workspaces.map((workspace) => [workspace.id, workspace]));
+  const { flags: flagIds, ...featureWithoutFlagIds } = feature;
+  return {
+    channel,
+    ...featureWithoutFlagIds,
+    ...(flagIds?.length ? { flags: resolveFeatureFlags(snapshot, feature) } : {}),
+    workspaces: feature.workspaces.map((id) => ({ id, name: workspaces.get(id)?.name ?? id, path: workspaces.get(id)?.path ?? "" })),
+    entities: feature.entities.map((id) => {
+      const entity = entities.get(id);
+      return { id, ...(entity ? { kind: entity.kind, name: entity.name, source: entity.source } : {}) };
+    }),
+    flows: feature.flows.map((id) => {
+      const flow = snapshot.flows.find((candidate) => candidate.id === id);
+      return { id, title: flow?.title ?? id, completeness: flow?.completeness, docs: `docs://${channel}/${flowDocPath(plan, id)}` };
+    }),
+    stateMachines: (feature.stateMachines ?? []).map((id) => machines.get(id) ?? { id }),
+    docsPage: `docs://${channel}/features/${plan.features.get(feature.id) ?? feature.slug}.md`,
+  };
+}
+
+/** Feature-grouped changelog buckets, optionally filtered to one bucket or one feature. */
+export function changelogOf(snapshot: Snapshot, channel: string, options: { bucket?: string; feature?: string; limit?: number } = {}) {
+  const buckets = snapshot.history?.changelog ?? [];
+  const feature = options.feature ? findFeature(snapshot, options.feature) : undefined;
+  if (options.feature && !feature) throw new Error(`No feature "${options.feature}".`);
+  const filtered = buckets.filter((bucket) => !options.bucket || bucket.id === options.bucket || bucket.label === options.bucket || bucket.tag === options.bucket);
+  const limit = options.limit ?? 10;
+  const shaped = filtered.map((bucket) => {
+    if (!feature) {
+      return { ...bucket, groups: bucket.groups.map((group) => ({ ...group, docs: group.featureId ? `docs://${channel}/features/${planPages(snapshot).features.get(group.featureId) ?? group.slug}.md` : undefined })) };
+    }
+    // Feature-filtered output excludes unrelated platform commits, drops empty buckets, and
+    // recomputes counts strictly over the matched feature group(s).
+    const groups = bucket.groups.filter((group) => group.featureId === feature.id).map((group) => ({ ...group, docs: group.featureId ? `docs://${channel}/features/${planPages(snapshot).features.get(group.featureId) ?? group.slug}.md` : undefined }));
+    if (groups.length === 0) return undefined;
+    const items = groups.flatMap((group) => [...group.breaking, ...group.features, ...group.fixes, ...group.other]);
+    const seen = new Set<string>();
+    const unique = items.filter((entry) => !seen.has(entry.sha) && (seen.add(entry.sha), true));
+    const { platform: _platform, ...rest } = bucket;
+    return { ...rest, groups, counts: { commits: unique.length, breaking: unique.filter((entry) => entry.breaking).length, features: unique.filter((entry) => entry.type === "feat").length, fixes: unique.filter((entry) => entry.type === "fix").length } };
+  });
+  const present = shaped.filter((bucket): bucket is NonNullable<typeof bucket> => bucket !== undefined);
+  return {
+    channel,
+    total: present.length,
+    buckets: present.slice(0, limit),
+  };
 }
 
 /** Resolves a workspace (ID, package name, short name, or path) or an entity (ID or exact name). */

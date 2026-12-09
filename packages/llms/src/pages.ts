@@ -1,4 +1,4 @@
-import { formatTypeShape, makeEntityId, REF_ENTITY_KINDS, repoWebUrl, type Flow, type GraphEdge, type GraphView, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape, type VisualFlow, type Workspace } from "@everdoc/ir";
+import { formatFlagDefault, formatTypeShape, makeEntityId, rankFeatures, renderStateMachineDiagram, REF_ENTITY_KINDS, repoWebUrl, resolveFeatureFlags, type Feature, type Flow, type GraphEdge, type GraphView, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape, type VisualFlow, type Workspace } from "@everdoc/ir";
 import { comparePagePath } from "./diff-md.js";
 import { canonicalUrl, renderComparePage, withFrontmatter, type MarkdownPageOptions } from "./frontmatter.js";
 import { renderFindingsPage, renderInsightsPage, renderRulesPage, renderSkillMarkdown } from "./guardrails.js";
@@ -24,6 +24,10 @@ export function renderMarkdownPages(snapshot: Snapshot, diffs: readonly Snapshot
   for (const workspace of snapshot.workspaces) pages.set(`architecture/${plan.workspaces.get(workspace.id)}.md`, workspacePage(ctx, workspace));
   pages.set("flows.md", flowsPage(ctx));
   for (const flow of snapshot.flows) if (plan.flowPages.has(flow.id)) pages.set(`flows/${plan.flows.get(flow.id)}.md`, flowPage(ctx, flow));
+  if ((snapshot.features ?? []).length > 0) {
+    pages.set("features.md", featuresIndexPage(ctx));
+    for (const feature of snapshot.features ?? []) pages.set(`features/${plan.features.get(feature.id) ?? feature.slug}.md`, featurePage(ctx, feature));
+  }
   pages.set("reference/cli.md", entityListPage(ctx, "reference/cli.md", "CLI commands", ["cli-command"]));
   pages.set("reference/env.md", envPage(ctx));
   for (const [key, list] of plan.rpcNamespaces) pages.set(`reference/rpc/${key}.md`, groupPage(ctx, `reference/rpc/${key}.md`, `RPC: ${groupLabel(list)}`, list));
@@ -440,20 +444,104 @@ function changesPage(ctx: Ctx): string {
     lines.push("_No git history was collected for this snapshot._", "");
     return lines.join("\n");
   }
-  lines.push("## Releases", "", table(["Tag", "Channel", "Date", "Commit"], history.releases.map((release) => [release.url ? `[${release.tag}](${release.url})` : release.tag, release.channel, release.date.slice(0, 10), code(shortSha(release.commit))])));
-  lines.push(`## Commits since the previous release (${history.commits.length})`, "");
-  const groups: Array<[string, (type: string | undefined) => boolean]> = [
-    ["Features", (type) => type === "feat"],
-    ["Fixes", (type) => type === "fix"],
-    ["Performance", (type) => type === "perf"],
-    ["Other", (type) => type !== "feat" && type !== "fix" && type !== "perf"],
-  ];
   const repo = repoWebUrl(snapshot.meta);
-  for (const [title, match] of groups) {
-    const list = history.commits.filter((commit) => match(commit.type));
-    if (list.length === 0) continue;
-    lines.push(`### ${title} (${list.length})`, "");
-    for (const commit of list) lines.push(`- ${commit.subject}${commit.breaking ? " **(breaking)**" : ""} (${repo ? `[\`${commit.sha.slice(0, 7)}\`](${repo}/commit/${commit.sha})` : code(commit.sha.slice(0, 7))})`);
+  const commitLink = (sha: string) => (repo ? `[\`${sha.slice(0, 7)}\`](${repo}/commit/${sha})` : code(sha.slice(0, 7)));
+  if (history.releases.length > 0) lines.push("## Releases", "", table(["Tag", "Channel", "Date", "Commit"], history.releases.map((release) => [release.url ? `[${release.tag}](${release.url})` : release.tag, release.channel, release.date.slice(0, 10), code(shortSha(release.commit))])));
+  const changelog = history.changelog ?? [];
+  // Zero-feature repositories (or windows where nothing attributed) must not regress to a
+  // platform-only truncated list: they keep the full commits-by-type view below instead.
+  const hasFeatureGroups = changelog.some((bucket) => bucket.groups.length > 0);
+  if (changelog.length > 0 && hasFeatureGroups) {
+    lines.push("## Feature changelog", "");
+    const itemLines = (items: readonly import("@everdoc/ir").ChangelogItem[]) => {
+      const rendered = items.slice(0, 20).map((commit) => `- ${commit.subject}${commit.breaking ? " **(breaking)**" : ""} (${commitLink(commit.sha)})`);
+      if (items.length > 20) rendered.push(`- … and ${items.length - 20} more`);
+      return rendered;
+    };
+    for (const bucket of changelog) {
+      lines.push(`### ${bucket.label} (${bucket.counts.commits} commit${bucket.counts.commits === 1 ? "" : "s"})`, "");
+      lines.push(`${bucket.kind === "release" ? "Release" : "Window"} · ${bucket.date.slice(0, 10)} · ${bucket.counts.breaking} breaking, ${bucket.counts.features} feature${bucket.counts.features === 1 ? "" : "s"}, ${bucket.counts.fixes} fix${bucket.counts.fixes === 1 ? "" : "es"}.`, "");
+      for (const group of bucket.groups) {
+        const featureSlug = group.featureId ? ctx.plan.features.get(group.featureId) : undefined;
+        const title = featureSlug ? `[${group.title}](features/${featureSlug}.md)` : group.title;
+        lines.push(`#### ${title}`, "");
+        const sections: Array<[string, readonly import("@everdoc/ir").ChangelogItem[]]> = [["Breaking", group.breaking], ["Features", group.features], ["Fixes", group.fixes], ["Other", group.other]];
+        for (const [label, items] of sections) if (items.length > 0) lines.push(`**${label}**`, "", ...itemLines(items), "");
+      }
+      if (bucket.platform?.length) lines.push("#### Platform / cross-cutting", "", ...itemLines(bucket.platform), "");
+    }
+  } else {
+    lines.push(`## Commits since the previous release (${history.commits.length})`, "");
+    const groups: Array<[string, (type: string | undefined) => boolean]> = [
+      ["Features", (type) => type === "feat"],
+      ["Fixes", (type) => type === "fix"],
+      ["Performance", (type) => type === "perf"],
+      ["Other", (type) => type !== "feat" && type !== "fix" && type !== "perf"],
+    ];
+    for (const [title, match] of groups) {
+      const list = history.commits.filter((commit) => match(commit.type));
+      if (list.length === 0) continue;
+      lines.push(`### ${title} (${list.length})`, "");
+      for (const commit of list) lines.push(`- ${commit.subject}${commit.breaking ? " **(breaking)**" : ""} (${commitLink(commit.sha)})`);
+      lines.push("");
+    }
+  }
+  return lines.join("\n");
+}
+
+function featuresIndexPage(ctx: Ctx): string {
+  const features = rankFeatures(ctx.snapshot.features);
+  const lines = header(ctx, "Features");
+  lines.push(`${features.length} deterministic vertical feature clusters, ranked by structural evidence.`, "");
+  lines.push(table(["Feature", "Workspaces", "Entities", "Tables", "State machines", "Flows", "Score"], features.map((feature) => [`[${feature.title}](features/${ctx.plan.features.get(feature.id) ?? feature.slug}.md)`, feature.workspaces.length, feature.entities.length, feature.tables?.length ?? 0, feature.stateMachines?.length ?? 0, feature.flows.length, feature.score ?? ""])));
+  return lines.join("\n");
+}
+
+function featurePage(ctx: Ctx, feature: Feature): string {
+  const path = `features/${ctx.plan.features.get(feature.id) ?? feature.slug}.md`;
+  const lines = header(ctx, feature.title);
+  if (feature.summary) lines.push(feature.summary, "");
+  const entities = new Map(ctx.snapshot.entities.map((entity) => [entity.id, entity]));
+  const machineById = new Map((ctx.snapshot.stateMachines ?? []).map((machine) => [machine.id, machine]));
+  lines.push("## Structure", "");
+  lines.push(table(["Dimension", "Count"], [["Workspaces", feature.workspaces.length], ["Modules", feature.modules.length], ["Entities", feature.entities.length], ["Flows", feature.flows.length], ["Database tables", feature.tables?.length ?? 0], ["State machines", feature.stateMachines?.length ?? 0], ["Docs", feature.docs?.length ?? 0]]));
+  lines.push("## Seeds", "", table(["Kind", "Value"], feature.seeds.map((seed) => [seed.kind, code(seed.value)])));
+  const featureEntities = feature.entities.map((id) => entities.get(id)).filter((entity): entity is NonNullable<typeof entity> => entity !== undefined);
+  const protocols = featureEntities.filter((entity) => entity.kind !== "schema" && entity.kind !== "env-var" && entity.kind !== "config-file");
+  if (protocols.length > 0) {
+    lines.push("## API surface", "");
+    for (const entity of protocols.sort((a, b) => cmp(a.kind, b.kind) || cmp(a.name, b.name))) lines.push(`- ${capitalize(kindTitle(entity.kind))}: ${entityLink(ctx, path, entity.id)}`);
+    lines.push("");
+  }
+  const configuration = featureEntities.filter((entity) => entity.kind === "env-var" || entity.kind === "config-file");
+  if (configuration.length > 0) {
+    lines.push("## Configuration", "");
+    for (const entity of configuration.sort((a, b) => cmp(a.kind, b.kind) || cmp(a.name, b.name))) lines.push(`- ${capitalize(kindTitle(entity.kind))}: ${entityLink(ctx, path, entity.id)}`);
+    lines.push("");
+  }
+  const flags = resolveFeatureFlags(ctx.snapshot, feature);
+  if (flags.length > 0) {
+    const gateLinks = (flag: (typeof flags)[number]) => (flag.gates ?? []).map((gate) => sourceLink(ctx.snapshot, gate)).join(", ");
+    const formatDefault = (value: string | boolean | number | undefined) => value === undefined ? "" : code(formatFlagDefault(value));
+    lines.push("## Activation & feature flags", "", table(
+      ["Key", "Label", "Maturity", "Default", "Description", "Gates"],
+      flags.map((flag) => [code(flag.key), flag.label ?? "", flag.maturity ?? "", formatDefault(flag.defaultValue), oneLine(flag.description), gateLinks(flag)]),
+    ));
+  }
+  if (feature.tables?.length) lines.push("## Database tables", "", ...feature.tables.map((id) => `- ${entityLink(ctx, path, id)}`), "");
+  if (feature.flows.length > 0) lines.push("## Flows", "", ...feature.flows.map((id) => `- [${ctx.snapshot.flows.find((flow) => flow.id === id)?.title ?? id}](${relLink(path, flowDocPath(ctx.plan, id))})`), "");
+  if (feature.stateMachines?.length) {
+    lines.push("## State machines", "");
+    for (const id of feature.stateMachines) {
+      const machine = machineById.get(id);
+      if (!machine) continue;
+      lines.push(`### ${machine.name}`, "", "```mermaid", renderStateMachineDiagram(machine).trimEnd(), "```", "");
+    }
+  }
+  if (feature.docs?.length) lines.push("## Docs", "", ...feature.docs.map((id) => `- ${code(ctx.snapshot.docs.find((doc) => doc.id === id)?.path ?? id)}`), "");
+  if (feature.recentCommits?.length) {
+    lines.push("## Recent changes", "");
+    for (const commit of feature.recentCommits) lines.push(`- ${commit.subject} (${code(commit.sha.slice(0, 7))}, ${commit.date.slice(0, 10)})`);
     lines.push("");
   }
   return lines.join("\n");

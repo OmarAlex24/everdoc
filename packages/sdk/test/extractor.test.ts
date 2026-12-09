@@ -23,6 +23,22 @@ describe("defineExtractor", () => {
     expect(defineExtractor({ name: "readme", file() {} }).files).toEqual(DEFAULT_SOURCE_FILES);
   });
 
+
+  it("accepts feature-flag reporting on the link context", () => {
+    const ext = defineExtractor({
+      name: "feature-flags",
+      link(ctx) {
+        ctx.addFeatureFlag?.({
+          id: "feature-flag:workflowsEnabled",
+          key: "workflowsEnabled",
+          kind: "setting",
+          source: { path: "packages/contracts/src/settings.ts", line: 3 },
+        });
+      },
+    });
+    expect(ext.name).toBe("feature-flags");
+  });
+
   it("keeps explicit files and returns link-only extractors untouched", () => {
     const fileExt = defineExtractor({ name: "md", files: ["**/*.md"], file() {} });
     expect(fileExt.files).toEqual(["**/*.md"]);

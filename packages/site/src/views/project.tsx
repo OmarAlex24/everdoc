@@ -1,6 +1,6 @@
-import { REF_ENTITY_KINDS, refEntityKindLabel, type Snapshot } from "@everdoc/ir";
+import { REF_ENTITY_KINDS, refEntityKindLabel, type ChangelogBucket, type ChangelogItem, type FeatureFlagMaturity, type Snapshot } from "@everdoc/ir";
 import { ArrowUpRightIcon, ChevronRightIcon, TagIcon } from "lucide-react";
-import { EvidenceLink, ExternalLink, Meter, ProtocolDot, SectionHeader, SourceLink, StatGrid, TextLink } from "../components/site.js";
+import { EvidenceLink, ExternalLink, Meter, ProtocolDot, SectionHeader, SourceLink, StatGrid, TextLink, Ticks } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";
 import { Card, CardDescription, CardHeader, CardPanel, CardTitle } from "../components/ui/card.js";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty.js";
@@ -10,16 +10,180 @@ import { comparePair, type ChannelContext } from "../lib/context.js";
 import { commitUrl, prUrl } from "../lib/diff.js";
 import { sourceLink } from "../lib/graph.js";
 import { formatDate } from "../lib/page.js";
+import { featureFlags, flagsMaturity, FLAG_MATURITY_LABEL } from "../lib/features.js";
 import { entityProtocol } from "../lib/protocol.js";
 
 type Commit = NonNullable<Snapshot["history"]>["commits"][number];
 
 const TYPE_VARIANT: Record<string, "success" | "info" | "warning" | "secondary"> = { feat: "success", fix: "info", perf: "warning" };
 
-/** `/changes`: structural diffs, releases, and commits by subsystem. */
+/** One commit as a list row: conventional type, breaking flag, subject, PR evidence, short SHA, and optionally its date. */
+export function CommitLine({ repo, commit, date }: { repo: string | undefined; commit: Pick<Commit, "sha" | "subject" | "type" | "breaking" | "pr">; date?: string }) {
+  return (
+    <li className="flex flex-wrap items-center gap-2 px-4 py-2 text-sm">
+      <Badge variant={commit.type ? (TYPE_VARIANT[commit.type] ?? "secondary") : "outline"} className="w-16 justify-center">
+        {commit.type ?? "commit"}
+      </Badge>
+      {commit.breaking ? <Badge variant="error">breaking</Badge> : null}
+      <span className="min-w-0 flex-1 truncate">{commit.subject}</span>
+      {commit.pr !== undefined ? <EvidenceLink href={prUrl(repo, commit.pr)} pr={commit.pr} sha={commit.sha} title={commit.subject} /> : null}
+      {date ? <span className="text-muted-foreground text-xs tabular-nums">{formatDate(date)}</span> : null}
+      <ExternalLink className="font-mono text-muted-foreground text-xs hover:text-foreground" href={commitUrl(repo, commit.sha)}>
+        {commit.sha.slice(0, 7)}
+      </ExternalLink>
+    </li>
+  );
+}
+
+/** Maturity a flag declares in source (`Beta`, `Alpha`, `Experimental`), or `Flagged` when the flags declare none. */
+export function MaturityPill({ maturity, title }: { maturity: FeatureFlagMaturity | undefined; title?: string }) {
+  return (
+    <span className="ft-mat" data-maturity={maturity ?? "flagged"} title={title}>
+      {maturity ? FLAG_MATURITY_LABEL[maturity] : "Flagged"}
+    </span>
+  );
+}
+
+/** Changelog buckets rendered inline (the newest); `changes.md` has every one. */
+export const MAX_CHANGELOG_BUCKETS = 12;
+/** Commits shown per changelog section and in the platform list. */
+export const MAX_CHANGELOG_ITEMS = 8;
+export const MAX_PLATFORM_ITEMS = 30;
+
+/** True when the snapshot's changelog attributes at least one commit to a vertical feature. */
+export function hasFeatureChangelog(snapshot: Snapshot): boolean {
+  return (snapshot.history?.changelog ?? []).some((bucket) => bucket.groups.length > 0);
+}
+
+function ChangelogItems({ repo, items, max }: { repo: string | undefined; items: readonly ChangelogItem[]; max: number }) {
+  return (
+    <ul className="cl-items">
+      {items.slice(0, max).map((item) => (
+        <li key={item.sha}>
+          <span title={item.subject}>
+            <Ticks text={item.subject} />
+          </span>
+          {item.pr !== undefined ? <EvidenceLink href={prUrl(repo, item.pr)} pr={item.pr} sha={item.sha} title={item.subject} /> : null}
+          <ExternalLink className="cl-sha" href={commitUrl(repo, item.sha)}>
+            {item.sha.slice(0, 7)}
+          </ExternalLink>
+        </li>
+      ))}
+      {items.length > max ? <li className="text-muted-foreground text-xs">+{items.length - max} more</li> : null}
+    </ul>
+  );
+}
+
+function bucketDates(bucket: ChangelogBucket): string {
+  if (bucket.kind === "release") return formatDate(bucket.date);
+  const from = formatDate(bucket.from ?? bucket.date);
+  const to = formatDate(bucket.to ?? bucket.date);
+  return from === to ? from : `${from} – ${to}`;
+}
+
+/** The feature changelog: release and weekly buckets on a timeline, commits grouped by the feature they changed. */
+export function FeatureChangelog({ ctx }: { ctx: ChannelContext }) {
+  const buckets = ctx.snapshot.history?.changelog ?? [];
+  const repo = ctx.repoUrl;
+  const shown = buckets.slice(0, MAX_CHANGELOG_BUCKETS);
+  const maturityOf = new Map((ctx.snapshot.features ?? []).map((feature) => [feature.id, flagsMaturity(featureFlags(feature, ctx.snapshot))]));
+  return (
+    <section className="flex flex-col gap-6">
+      <SectionHeader id="changelog" title="Feature changelog" description="Newest first. Each release or week groups its commits by the feature they changed; cross-cutting work is folded away at the end." />
+      <ol className="cl-list">
+        {shown.map((bucket) => (
+          <li key={bucket.id} id={bucket.id} className="cl-bucket" data-kind={bucket.kind}>
+            <div className="cl-head">
+              {bucket.url ? (
+                <a className="cl-label hover:underline hover:underline-offset-4" href={bucket.url} target="_blank" rel="noopener">
+                  {bucket.label}
+                </a>
+              ) : (
+                <span className="cl-label">{bucket.label}</span>
+              )}
+              <Badge variant="outline">{bucket.kind === "release" ? "Release" : "Week"}</Badge>
+              <span className="cl-date">
+                {bucketDates(bucket)}
+                {bucket.previousTag ? ` · after ${bucket.previousTag}` : ""}
+              </span>
+              <span className="cl-counts">
+                {bucket.counts.breaking > 0 ? <Badge variant="error">{bucket.counts.breaking} breaking</Badge> : null}
+                <Badge variant={bucket.counts.features > 0 ? "success" : "secondary"} title="Commits of type feat">
+                  {bucket.counts.features} new
+                </Badge>
+                <Badge variant={bucket.counts.fixes > 0 ? "info" : "secondary"} title="Commits of type fix">
+                  {bucket.counts.fixes} {bucket.counts.fixes === 1 ? "fix" : "fixes"}
+                </Badge>
+                <Badge variant="outline">
+                  {bucket.counts.commits.toLocaleString("en-US")} {bucket.counts.commits === 1 ? "commit" : "commits"}
+                </Badge>
+              </span>
+            </div>
+            {bucket.groups.map((group) => {
+              const href = ctx.featureHref(group.featureId ?? group.slug);
+              const maturity = group.featureId ? maturityOf.get(group.featureId) : undefined;
+              const title = href ? <a href={href}>{group.title}</a> : <span>{group.title}</span>;
+              const sections: Array<[string, string, readonly ChangelogItem[]]> = [
+                ["breaking", "Breaking", group.breaking],
+                ["features", "New", group.features],
+                ["fixes", "Fixes", group.fixes],
+                ["other", "Other", group.other],
+              ];
+              return (
+                <div key={group.featureId ?? group.slug} className="cl-group">
+                  <div className="cl-group-h">
+                    {maturity ? (
+                      <span className="cl-group-t">
+                        {title}
+                        <MaturityPill maturity={maturity} title={`Declared ${maturity} in source`} />
+                      </span>
+                    ) : (
+                      title
+                    )}
+                    {href ? (
+                      <a className="cl-how" href={href}>
+                        How it works →
+                      </a>
+                    ) : null}
+                  </div>
+                  {sections.map(([key, label, items]) =>
+                    items.length > 0 ? (
+                      <div key={key} className="cl-sec" data-sec={key}>
+                        <p>
+                          {label} · {items.length}
+                        </p>
+                        <ChangelogItems repo={repo} items={items} max={MAX_CHANGELOG_ITEMS} />
+                      </div>
+                    ) : null,
+                  )}
+                </div>
+              );
+            })}
+            {bucket.platform && bucket.platform.length > 0 ? (
+              <details className="cl-platform ft-details">
+                <summary>
+                  Platform / cross-cutting · {bucket.platform.length} {bucket.platform.length === 1 ? "commit" : "commits"}
+                </summary>
+                <ChangelogItems repo={repo} items={bucket.platform} max={MAX_PLATFORM_ITEMS} />
+              </details>
+            ) : null}
+          </li>
+        ))}
+      </ol>
+      {buckets.length > shown.length ? (
+        <p className="text-muted-foreground text-sm">
+          {buckets.length - shown.length} older {buckets.length - shown.length === 1 ? "bucket is" : "buckets are"} in <TextLink href={ctx.url("changes.md")}>changes.md</TextLink>.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+/** `/changes`: structural diffs, then the feature changelog (or commits by subsystem when no commit maps to a feature), and releases. */
 export function ChangesView({ ctx }: { ctx: ChannelContext }) {
   const history = ctx.snapshot.history;
   const repo = ctx.repoUrl;
+  const featured = hasFeatureChangelog(ctx.snapshot);
   const diffs = ctx.data.diffs.filter((diff) => diff.base.channel === ctx.channel || diff.head.channel === ctx.channel);
   const bySubsystem = new Map<string, Commit[]>();
   for (const commit of history?.commits ?? []) {
@@ -52,6 +216,7 @@ export function ChangesView({ ctx }: { ctx: ChannelContext }) {
           ))}
         </div>
       ) : null}
+      {featured ? <FeatureChangelog ctx={ctx} /> : null}
       {history && history.releases.length > 0 ? (
         <section className="flex flex-col gap-4">
           <SectionHeader id="releases" title="Releases" description="Newest first" />
@@ -79,7 +244,7 @@ export function ChangesView({ ctx }: { ctx: ChannelContext }) {
           </Frame>
         </section>
       ) : null}
-      {subsystems.length > 0 ? (
+      {!featured && subsystems.length > 0 ? (
         <section className="flex flex-col gap-4">
           <SectionHeader id="commits" title="Commits by subsystem" description={`${history?.commits.length ?? 0} since the previous release`} />
           <div className="flex flex-col gap-2">
@@ -94,17 +259,7 @@ export function ChangesView({ ctx }: { ctx: ChannelContext }) {
                 </summary>
                 <ul className="flex flex-col divide-y border-t">
                   {commits.slice(0, 60).map((commit) => (
-                    <li key={commit.sha} className="flex flex-wrap items-center gap-2 px-4 py-2 text-sm">
-                      <Badge variant={commit.type ? (TYPE_VARIANT[commit.type] ?? "secondary") : "outline"} className="w-16 justify-center">
-                        {commit.type ?? "commit"}
-                      </Badge>
-                      {commit.breaking ? <Badge variant="error">breaking</Badge> : null}
-                      <span className="min-w-0 flex-1 truncate">{commit.subject}</span>
-                      {commit.pr !== undefined ? <EvidenceLink href={prUrl(repo, commit.pr)} pr={commit.pr} sha={commit.sha} title={commit.subject} /> : null}
-                      <ExternalLink className="font-mono text-muted-foreground text-xs hover:text-foreground" href={commitUrl(repo, commit.sha)}>
-                        {commit.sha.slice(0, 7)}
-                      </ExternalLink>
-                    </li>
+                    <CommitLine key={commit.sha} repo={repo} commit={commit} />
                   ))}
                   {commits.length > 60 ? <li className="px-4 py-2 text-muted-foreground text-xs">+{commits.length - 60} more</li> : null}
                 </ul>

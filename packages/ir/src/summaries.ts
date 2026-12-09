@@ -19,6 +19,8 @@ export interface ChannelSummaries {
   workspaces: Record<Id, SummaryText>;
   /** Per key flow. */
   flows: Record<Id, SummaryText>;
+  /** Per ranked vertical feature (absent in overlays written by older versions). */
+  features?: Record<Id, SummaryText>;
 }
 
 /** TL;DR of a channel diff, valid only for the two content hashes it records. */

@@ -12,6 +12,7 @@ import {
   validateSnapshot,
   workspaceDependencies,
   type Diagnostic,
+  type FeatureFlag,
   type FindingCandidate,
   type Flow,
   type GraphEdge,
@@ -20,6 +21,7 @@ import {
   type RefEntity,
   type Runtime,
   type Snapshot,
+  type StateMachine,
   type Workspace,
 } from "@everdoc/ir";
 import {
@@ -39,8 +41,10 @@ import { analyzeDocs } from "./docs.js";
 import { detectFamilies } from "./families.js";
 import { traceFlows, type FlowLink } from "./flows.js";
 import { commitDate } from "./git.js";
+import { buildFeatureChangelog } from "./changelog.js";
+import { buildFeatures } from "./features.js";
 import { buildGraph, type FileImport, type ResolvedLink } from "./graph.js";
-import { collectHistory, lastModified, readChangeLog } from "./history.js";
+import { collectHistory, collectReleaseMembership, lastModified, readChangeLog } from "./history.js";
 import { analyzeChanges, CODE_FILE, computeInsights, INSIGHTS_WINDOW_COMMITS } from "./insights.js";
 import { ingestVisualFlows } from "./visuals.js";
 import { compileSinkPattern } from "@everdoc/sdk";
@@ -330,6 +334,8 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   const extraNodes: GraphNode[] = [];
   const extraEdges: GraphEdge[] = [];
   const extraFlows: Flow[] = [];
+  const extraStateMachines: StateMachine[] = [];
+  const extraFeatureFlags: FeatureFlag[] = [];
   const extraImports: FileImport[] = [];
   const extraFindings: FindingCandidate[] = [];
   const analyzedFiles = analyzed.map((entry) => entry.path);
@@ -351,6 +357,8 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
         addNode: (node) => extraNodes.push(node),
         addEdge: (edge) => extraEdges.push(edge),
         addFlow: (flow) => extraFlows.push(flow),
+        addStateMachine: (machine) => extraStateMachines.push(machine),
+        addFeatureFlag: (flag) => extraFeatureFlags.push(flag),
         addFinding: (finding) => extraFindings.push(finding),
         addImport: (edge) => {
           if (edge.from !== edge.to && codeFiles.has(edge.from) && codeFiles.has(edge.to)) extraImports.push({ from: edge.from, to: edge.to, line: edge.line ?? 0 });
@@ -507,6 +515,29 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   });
   time("graph");
 
+  const machineMap = new Map<Id, StateMachine>();
+  for (const machine of extraStateMachines) if (!machineMap.has(machine.id)) machineMap.set(machine.id, machine);
+  const stateMachines = [...machineMap.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const flagMap = new Map<Id, FeatureFlag>();
+  for (const flag of extraFeatureFlags) {
+    const existing = flagMap.get(flag.id);
+    if (!existing) {
+      flagMap.set(flag.id, structuredClone(flag));
+      continue;
+    }
+    existing.label ??= flag.label;
+    existing.description ??= flag.description;
+    existing.defaultValue ??= flag.defaultValue;
+    existing.maturity ??= flag.maturity;
+    existing.gates = [...(existing.gates ?? []), ...(flag.gates ?? [])];
+  }
+  const featureFlags = [...flagMap.values()]
+    .map((flag) => {
+      const gates = [...new Map((flag.gates ?? []).map((gate) => [`${gate.path}:${gate.line ?? 0}:${gate.column ?? 0}`, gate])).values()].sort(compareRefs).map(cleanRef);
+      return { ...flag, source: cleanRef(flag.source), ...(gates.length > 0 ? { gates } : {}) };
+    })
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
   // 10. Flows.
   const nodeRuntime = (id: Id): Runtime | undefined => {
     const node = graph.nodes_.get(id);
@@ -571,6 +602,30 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   }
   time("insights-history");
 
+  const allFlows = [...flows, ...extraFlows];
+  const featureBuild = buildFeatures({
+    config,
+    workspaces,
+    entities: sortedEntities,
+    links: resolvedLinks,
+    imports: fileImports,
+    graph,
+    flows: allFlows,
+    stateMachines,
+    featureFlags,
+    docs,
+    files: trackedPaths,
+    workspaceOf: workspaceOfPath,
+  });
+  let featureList = featureBuild.features;
+  if (history) {
+    const releaseMembership = collectReleaseMembership(tree.repoDir, history.releases ?? []);
+    const assembled = buildFeatureChangelog({ history, features: featureList, files: featureBuild.files, changeLog, releaseMembership });
+    featureList = assembled.features;
+    history = { ...history, commits: assembled.commits, changelog: assembled.changelog };
+  }
+  time("features");
+
   // 12c. Visual walkthroughs (static images and `everdoc capture` screenshots).
   const visualFlows = await ingestVisualFlows({
     flows: config.visualFlows,
@@ -632,7 +687,6 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   // 15. Assemble the snapshot.
   const allNodes = [...nodesById.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const allEdges = [...edgesById.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const allFlows = [...flows, ...extraFlows];
   const snapshot: Snapshot = {
     schemaVersion: SCHEMA_VERSION,
     contentHash: "",
@@ -650,6 +704,9 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
     graph: { nodes: allNodes, edges: allEdges, views: graph.views },
     flows: allFlows,
     entities: sortedEntities,
+    ...(stateMachines.length > 0 ? { stateMachines } : {}),
+    ...(featureList.length > 0 ? { features: featureList } : {}),
+    ...(featureFlags.length > 0 ? { featureFlags } : {}),
     docs,
     ...(history ? { history } : {}),
     ...(visualFlows.length > 0 ? { visualFlows } : {}),

@@ -1,0 +1,1132 @@
+import {
+  entityShapes,
+  makeEntityId,
+  type DocPage,
+  type Feature,
+  type FeatureFlag,
+  type FeatureSeed,
+  type FeatureSeedKind,
+  type Flow,
+  type Id,
+  type RefEntity,
+  type StateMachine,
+  type Workspace,
+} from "@everdoc/ir";
+import type { ResolvedConfig } from "@everdoc/sdk";
+import type { BuiltGraph, FileImport, ResolvedLink } from "./graph.js";
+
+const NOISE = new Set([
+  "src", "lib", "contracts", "contract", "schemas", "schema", "utils", "util", "common", "shared", "types", "components", "hooks", "pages", "routes", "api", "core", "internal", "index", "helpers", "helper", "test", "tests", "fixtures", "fixture", "styles", "assets", "ui", "client", "server", "web", "app", "apps", "packages", "package", "state", "store", "features", "feature", "health", "well-known", "desktop", "rpc", "ipc", "method", "operation", "persistence", "migrations", "migration", "config", "settings", "scripts", "tools", "bin", "dist", "build", "v1", "v2", "public", "private", "node_modules", "main", "renderer", "preload", "services", "service", "modules", "module", "src-tauri", "crates", "crate", "docs", "doc", "documentation",
+]);
+
+/** Generic action/CRUD verbs: never a domain stem, even when they lead a tool or channel name. */
+const VERBS = new Set([
+  "get", "list", "create", "update", "delete", "remove", "set", "add", "find", "search", "read", "write", "check", "run", "start", "stop", "open", "close", "fetch", "load", "save", "send", "handle", "on", "is", "has", "use", "to", "from", "with", "by", "for",
+  "subscribe", "unsubscribe", "authenticate", "login", "logout", "sign", "verify", "validate", "parse", "format", "render", "emit", "dispatch", "publish", "pull", "push", "sync", "reset", "clear", "init", "setup", "configure", "register", "resolve", "connect", "disconnect", "ping", "health",
+]);
+
+const PROTOCOL = new Set<RefEntity["kind"]>(["rpc", "http-route", "ipc-channel", "mcp-tool", "mcp-resource", "mcp-prompt", "route"]);
+const VERSIONED = /^v\d+(?:\.\d+)?$/;
+const MAX_CLUSTER_PATHS = 250;
+export const SHARED_IMPLEMENTATION_FILE = /(?:^|\/)(?:components\/ui|ui\/components|i18n|locales?|translations?|lockfiles?)(?:\/|$)|(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock)$/i;
+const TEST_FILE = /(?:\.test|\.spec)\.[jt]sx?$|(?:^|\/)tests?\//;
+const FIXTURE_DIR = /^(?:fixtures?|__fixtures__|testfixtures|testdata|tests?|__tests__)$/i;
+const MIGRATION_FILE = /(?:^|\/)migrations?(?:\/|$)/i;
+const USAGE_HUB_THRESHOLD = 6;
+const IMPORT_HUB_DEGREE = 8;
+const SEED_AFFINITY_PATH_CAP = 60;
+const SEED_PATH_CAP = 100;
+const DIRECT_WEIGHT = 10;
+const DIRECTORY_WEIGHT = 12;
+const LEXICAL_WEIGHT = 8;
+const TABLE_RATIO_STRONG = 0.5;
+const TABLE_RATIO_WEAK = 0.25;
+
+export interface FeatureBuildInput {
+  config: ResolvedConfig;
+  workspaces: readonly Workspace[];
+  entities: readonly RefEntity[];
+  links: readonly ResolvedLink[];
+  imports: readonly FileImport[];
+  graph: BuiltGraph;
+  flows: readonly Flow[];
+  stateMachines: readonly StateMachine[];
+  featureFlags?: readonly FeatureFlag[];
+  docs: readonly DocPage[];
+  files?: readonly string[];
+  workspaceOf(path: string): Workspace | undefined;
+}
+
+export interface FeatureBuildResult {
+  features: Feature[];
+  /** Repository path → feature attribution weights used by changelog attribution. */
+  files: Map<string, Map<Id, number>>;
+}
+
+interface Seed extends FeatureSeed {
+  stem: string;
+  entity?: Id;
+  workspace?: Id;
+  paths: Set<string>;
+  weight: number;
+}
+
+function cmp(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function sorted(values: Iterable<string>): string[] {
+  return [...new Set(values)].sort(cmp);
+}
+
+export function featureSlug(text: string): string {
+  const out = text
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return out || "feature";
+}
+
+import { singularizeDomainStem } from "@everdoc/sdk";
+
+export { singularizeDomainStem };
+
+function stemOf(raw: string, alias: Record<string, string>): string | undefined {
+  let stem = featureSlug(raw).replace(/^-+|-+$/g, "");
+  if (stem.length < 3 || NOISE.has(stem) || VERSIONED.test(stem) || VERBS.has(stem)) return undefined;
+  stem = alias[stem] ?? stem;
+  stem = singularizeDomainStem(stem);
+  stem = alias[stem] ?? stem;
+  return stem.length >= 3 && !NOISE.has(stem) && !VERBS.has(stem) ? stem : undefined;
+}
+
+function titleOf(stem: string): string {
+  return stem
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((part) => part[0]!.toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function httpStem(path: string): string | undefined {
+  for (const part of path.split("/").filter(Boolean)) {
+    const clean = featureSlug(part.replace(/^[:$[]+|[\]]+$/g, ""));
+    if (!clean || NOISE.has(clean) || VERSIONED.test(clean) || part.startsWith(":") || part.startsWith("$") || part.startsWith("[")) continue;
+    return clean;
+  }
+  return undefined;
+}
+
+function routeStem(path: string): string | undefined {
+  for (const raw of path.split("/").filter(Boolean)) {
+    if (raw.startsWith("(") || raw.startsWith("_") || raw.startsWith(":") || raw.startsWith("$") || raw.startsWith("[")) continue;
+    const clean = featureSlug(raw);
+    if (clean && !NOISE.has(clean) && !VERBS.has(clean)) return clean;
+  }
+  return undefined;
+}
+
+/** Tokens of a channel/tool/method name in original case: snake, kebab, dot, colon, slash, and camel boundaries. */
+function nameTokens(name: string): string[] {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1\0$2")
+    .split(/[:./_\-\s\x00]+/)
+    .filter(Boolean);
+}
+
+/**
+ * Domain prefix of an IPC channel or MCP tool name. Verb decorations are stripped from both
+ * ends (`pull_request_list` → `pull_request`), leading verbs fall away (`get_feature` →
+ * `feature`), and the remaining leading non-verb run forms the domain — preserving compound
+ * domains like `pull-request` instead of fragmenting into a lone `"Pull"` verb feature.
+ * Never a verb itself.
+ */
+function prefixStem(name: string): string | undefined {
+  const tokens = nameTokens(name).map((token) => token.toLowerCase());
+  // Noun-first naming (`pull_request_list`) carries the action at the end: once a trailing
+  // verb falls away, the leading tokens are a compound domain and stay intact. When nothing
+  // trailing was stripped the name is verb-first (`get_feature`), so leading verbs go instead.
+  let hadTrailingVerb = false;
+  while (tokens.length > 1 && VERBS.has(tokens[tokens.length - 1]!)) {
+    tokens.pop();
+    hadTrailingVerb = true;
+  }
+  if (!hadTrailingVerb) while (tokens.length > 0 && VERBS.has(tokens[0]!)) tokens.shift();
+  if (tokens.length === 0) return undefined;
+  const domain: string[] = [];
+  for (const token of tokens) {
+    if (VERBS.has(token)) break;
+    domain.push(token);
+  }
+  if (domain.length === 0) return undefined;
+  return domain.join("-");
+}
+
+/** Domain prefix of an IPC channel: `git:status` / `ipc:git:status` / `git/status` → `git`. */
+function ipcStem(channel: string): string | undefined {
+  const parts = channel.split(/[:/]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    for (const part of parts) {
+      const clean = featureSlug(part);
+      if (!clean || NOISE.has(clean) || VERBS.has(clean) || clean === "ipc") continue;
+      return clean;
+    }
+  }
+  return prefixStem(channel);
+}
+
+/** Tokens of a tool/channel name with trailing action verbs stripped (`pull_request_list` → `[pull, request]`). */
+function coreTokens(name: string): string[] {
+  const tokens = nameTokens(name).map((token) => token.toLowerCase());
+  while (tokens.length > 1 && VERBS.has(tokens[tokens.length - 1]!)) tokens.pop();
+  return tokens;
+}
+
+/**
+ * Domain stems for a family of sibling tools. When at least two tools share a multi-token
+ * leading prefix, that compound is the domain (`pull_request_list`/`pull_request_get` →
+ * `pull-request`); anything else falls back to per-name verb-aware extraction.
+ */
+function siblingStems(names: readonly string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const cores = new Map(names.map((name) => [name, coreTokens(name)]));
+  const groups = new Map<string, string[]>();
+  for (const name of names) {
+    const first = cores.get(name)?.[0];
+    if (!first) continue;
+    const list = groups.get(first) ?? [];
+    list.push(name);
+    groups.set(first, list);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const tokenLists = group.map((name) => cores.get(name)!).sort((a, b) => cmp(a.join("\0"), b.join("\0")));
+    const lcp: string[] = [];
+    const first = tokenLists[0]!;
+    for (let index = 0; index < first.length; index++) {
+      if (tokenLists.every((tokens) => tokens[index] === first[index])) lcp.push(first[index]!);
+      else break;
+    }
+    if (lcp.length < 2) continue;
+    const stem = lcp.join("-");
+    for (const name of group) out.set(name, stem);
+  }
+  return out;
+}
+
+function tableStem(name: string): string | undefined {
+  const index = name.indexOf("_");
+  return index > 0 ? name.slice(0, index) : undefined;
+}
+
+function isTable(entity: RefEntity): boolean {
+  return entity.kind === "schema" && (entity.tags?.includes("db-table") ?? false);
+}
+
+function isEnvOrConfig(entity: RefEntity): boolean {
+  return entity.kind === "env-var" || entity.kind === "config-file";
+}
+
+class DSU {
+  private parent = new Map<string, string>();
+  find(x: string): string {
+    const p = this.parent.get(x) ?? x;
+    if (p === x) return x;
+    const root = this.find(p);
+    this.parent.set(x, root);
+    return root;
+  }
+  union(a: string, b: string): void {
+    const ra = this.find(a);
+    const rb = this.find(b);
+    if (ra !== rb) this.parent.set(rb, ra);
+  }
+}
+
+interface GraphIndex {
+  linksByEntity: Map<Id, ResolvedLink[]>;
+  importHubPenalty(path: string): number;
+  structuralHub(path: string): boolean;
+  adjacency: Map<string, Set<string>>;
+  rawAdjacency: Map<string, Set<string>>;
+  referencedBy: Map<Id, Set<Id>>;
+  typeTargetsByEntity: Map<Id, Set<Id>>;
+}
+
+/** Link/import/shape indexes plus structural-hub detection shared by seeding and expansion. */
+function buildGraphIndex(input: FeatureBuildInput, entitiesById: Map<Id, RefEntity>, alias: Record<string, string>): GraphIndex {
+  const linksByEntity = new Map<Id, ResolvedLink[]>();
+  for (const link of input.links) {
+    const list = linksByEntity.get(link.entity) ?? [];
+    list.push(link);
+    linksByEntity.set(link.entity, list);
+  }
+
+  const importSources = new Map<string, Set<string>>();
+  for (const edge of input.imports) {
+    let sources = importSources.get(edge.to);
+    if (!sources) importSources.set(edge.to, (sources = new Set()));
+    sources.add(edge.from);
+  }
+  const importInDegree = new Map<string, number>();
+  for (const [path, sources] of importSources) importInDegree.set(path, sources.size);
+  const importHubPenalty = (path: string): number => {
+    const degree = importInDegree.get(path) ?? 0;
+    return degree > IMPORT_HUB_DEGREE ? 1 / (1 + Math.log(degree / IMPORT_HUB_DEGREE)) : 1;
+  };
+
+  /** Domain stem an entity belongs to, used for fan-out diversity measurement. */
+  const entityDomainStem = (entity: RefEntity): string | undefined => {
+    const raw = entity.kind === "rpc"
+      ? entity.namespace ?? prefixStem(entity.method)
+      : entity.kind === "http-route"
+        ? httpStem(entity.path)
+        : entity.kind === "ipc-channel"
+          ? ipcStem(entity.channel)
+          : entity.kind === "mcp-tool"
+            ? prefixStem(entity.name)
+          : entity.kind === "route"
+            ? routeStem(entity.path)
+            : isTable(entity)
+              ? tableStem(entity.name)
+              : nameTokens(entity.name)[0];
+    return raw ? stemOf(raw, alias) : undefined;
+  };
+  const fileStems = new Map<string, Set<string>>();
+  const addFileStem = (path: string, stem: string | undefined) => {
+    if (!stem) return;
+    let stems = fileStems.get(path);
+    if (!stems) fileStems.set(path, (stems = new Set()));
+    stems.add(stem);
+  };
+  for (const link of input.links) {
+    const entity = entitiesById.get(link.entity);
+    if (!entity) continue;
+    addFileStem(link.source.path, entityDomainStem(entity));
+  }
+  for (const entity of input.entities) addFileStem(entity.source.path, entityDomainStem(entity));
+  // Hub suppression is cross-domain fan-out, never a raw definition count: a toolkit file
+  // defining many operations of ONE domain is vertical evidence, while a barrel/registry
+  // file touching many unrelated domain stems is shared infrastructure. Entity definitions
+  // and usages count toward the same diversity budget.
+  const structuralHub = (path: string): boolean => (fileStems.get(path)?.size ?? 0) > USAGE_HUB_THRESHOLD;
+
+  const adjacency = new Map<string, Set<string>>();
+  const rawAdjacency = new Map<string, Set<string>>();
+  const addRaw = (a: string, b: string) => {
+    let set = rawAdjacency.get(a);
+    if (!set) rawAdjacency.set(a, (set = new Set()));
+    set.add(b);
+  };
+  const connect = (a: string | undefined, b: string | undefined) => {
+    if (!a || !b || a === b) return;
+    if (SHARED_IMPLEMENTATION_FILE.test(a) || SHARED_IMPLEMENTATION_FILE.test(b)) return;
+    addRaw(a, b);
+    addRaw(b, a);
+    if (structuralHub(a) || structuralHub(b)) return;
+    let set = adjacency.get(a);
+    if (!set) adjacency.set(a, (set = new Set()));
+    set.add(b);
+    set = adjacency.get(b);
+    if (!set) adjacency.set(b, (set = new Set()));
+    set.add(a);
+  };
+  for (const edge of input.imports) connect(edge.from, edge.to);
+
+  const schemaById = new Map(input.entities.filter((entity) => entity.kind === "schema").map((entity) => [entity.id, entity]));
+  const shapeTargets = (shape: import("@everdoc/ir").TypeShape | undefined, out = new Set<Id>()): Set<Id> => {
+    if (!shape) return out;
+    if (shape.kind === "ref" && shape.target) out.add(shape.target);
+    else if (shape.kind === "array") shapeTargets(shape.element, out);
+    else if (shape.kind === "tuple") shape.elements.forEach((item) => shapeTargets(item, out));
+    else if (shape.kind === "record") {
+      shapeTargets(shape.key, out);
+      shapeTargets(shape.value, out);
+    } else if (shape.kind === "object") {
+      shape.fields.forEach((field) => shapeTargets(field.type, out));
+      shapeTargets(shape.additional, out);
+    } else if (shape.kind === "union" || shape.kind === "intersection") shape.members.forEach((item) => shapeTargets(item, out));
+    return out;
+  };
+  for (const entity of input.entities) {
+    // Tables are high-fan-out storage primitives: their reader/writer star is evidence for
+    // ownership concentration, but must not become a connectivity bridge between domains.
+    if (!isTable(entity)) for (const link of linksByEntity.get(entity.id) ?? []) connect(entity.source.path, link.source.path);
+    for (const shape of entityShapes(entity)) {
+      for (const target of shapeTargets(shape)) {
+        const schema = schemaById.get(target);
+        if (schema && schema.id !== entity.id) connect(entity.source.path, schema.source.path);
+      }
+    }
+  }
+  const referencedBy = new Map<Id, Set<Id>>();
+  const typeTargetsByEntity = new Map<Id, Set<Id>>();
+  for (const entity of input.entities) {
+    for (const shape of entityShapes(entity)) {
+      for (const target of shapeTargets(shape)) {
+        let refs = referencedBy.get(target);
+        if (!refs) referencedBy.set(target, (refs = new Set()));
+        refs.add(entity.id);
+        let targets = typeTargetsByEntity.get(entity.id);
+        if (!targets) typeTargetsByEntity.set(entity.id, (targets = new Set()));
+        targets.add(target);
+      }
+    }
+  }
+  return { linksByEntity, importHubPenalty, structuralHub, adjacency, rawAdjacency, referencedBy, typeTargetsByEntity };
+}
+
+/** Collects high-signal seeds: protocol namespaces, route prefixes, DB prefixes, and domain directories. */
+function collectSeeds(
+  input: FeatureBuildInput,
+  index: GraphIndex,
+  alias: Record<string, string>,
+  workspaceById: Map<Id, Workspace>,
+  workspaceSlug: (workspace: Workspace | undefined) => string | undefined,
+): Seed[] {
+  const seeds: Seed[] = [];
+  const addSeed = (kind: FeatureSeedKind, raw: string | undefined, source: RefEntity["source"] | undefined, entity?: RefEntity, extraPaths: readonly string[] = [], weight = 2) => {
+    if (!raw) return;
+    const stem = stemOf(raw, alias);
+    if (!stem) return;
+    const paths = new Set(extraPaths);
+    if (entity) {
+      if (!index.structuralHub(entity.source.path)) paths.add(entity.source.path);
+      for (const link of index.linksByEntity.get(entity.id) ?? []) if (!index.structuralHub(link.source.path)) paths.add(link.source.path);
+    } else if (source && !index.structuralHub(source.path)) paths.add(source.path);
+    if (paths.size === 0 && !entity) return;
+    if (paths.size > SEED_PATH_CAP) {
+      const keep = new Set([...paths].sort(cmp).slice(0, SEED_PATH_CAP));
+      paths.clear();
+      for (const path of keep) paths.add(path);
+    }
+    const workspace = entity?.workspace ?? (source ? input.workspaceOf(source.path)?.id : undefined);
+    seeds.push({ kind, value: raw, stem, ...(source ? { source } : {}), ...(entity ? { entity: entity.id } : {}), ...(workspace ? { workspace } : {}), paths, weight });
+  };
+
+  const mcpPrefixes = new Map<string, RefEntity[]>();
+  const mcpTools: RefEntity[] = [];
+  for (const entity of input.entities) {
+    if (entity.kind === "rpc") addSeed("rpc-namespace", entity.namespace ?? prefixStem(entity.method), entity.source, entity, [], 5);
+    else if (entity.kind === "http-route") addSeed("http-prefix", httpStem(entity.path), entity.source, entity, [], 4);
+    else if (entity.kind === "ipc-channel") addSeed("ipc-prefix", ipcStem(entity.channel), entity.source, entity, [], 4);
+    else if (entity.kind === "route") addSeed("route-prefix", routeStem(entity.path), entity.source, entity, [], 3);
+    else if (entity.kind === "mcp-tool") {
+      mcpTools.push(entity);
+    } else if (entity.kind === "config-file") {
+      const base = entity.path.split("/").pop()?.replace(/\.[^.]+$/, "");
+      addSeed("config", base, entity.source, entity, [], 1);
+    }
+  }
+  const grouped = siblingStems(mcpTools.map((entity) => entity.name).sort(cmp));
+  for (const entity of mcpTools) {
+    const prefix = grouped.get(entity.name) ?? prefixStem(entity.name);
+    if (!prefix) continue;
+    const list = mcpPrefixes.get(prefix) ?? [];
+    list.push(entity);
+    mcpPrefixes.set(prefix, list);
+  }
+  for (const [prefix, list] of [...mcpPrefixes].sort(([a], [b]) => cmp(a, b))) {
+    if (list.length < 2) continue;
+    for (const entity of list) addSeed("mcp-prefix", prefix, entity.source, entity, [], 4);
+  }
+
+  // DB table prefix clusters: at least two tables sharing `<stem>_*`.
+  const tablePrefixes = new Map<string, RefEntity[]>();
+  for (const entity of input.entities.filter(isTable)) {
+    const prefix = tableStem(entity.name);
+    if (!prefix) continue;
+    const list = tablePrefixes.get(prefix) ?? [];
+    list.push(entity);
+    tablePrefixes.set(prefix, list);
+  }
+  const commonTableStem = (names: readonly string[]): string | undefined => {
+    const tokenized = names.map((name) => name.split("_").filter(Boolean));
+    const first = tokenized[0] ?? [];
+    let length = first.length;
+    for (const tokens of tokenized.slice(1)) {
+      let index = 0;
+      while (index < length && tokens[index] === first[index]) index++;
+      length = index;
+    }
+    if (length === 0) return undefined;
+    while (length > 1 && /^(table|tables|data|store|storage)$/.test(first[length - 1] ?? "")) length--;
+    return first.slice(0, length).join("-");
+  };
+  for (const [prefix, list] of [...tablePrefixes].sort(([a], [b]) => cmp(a, b))) {
+    if (list.length < 2) continue;
+    const stem = commonTableStem(list.map((entity) => entity.name).sort(cmp)) ?? prefix;
+    for (const entity of list) addSeed("db-prefix", stem, entity.source, entity, [], 4);
+  }
+
+  // Domain directory evidence. One seed per workspace so disconnected homonyms stay separable.
+  interface DirEvidence { paths: Set<string>; workspaces: Set<Id>; protocol: boolean; structural: boolean }
+  const dirs = new Map<string, Map<Id, DirEvidence>>();
+  const addDirPath = (path: string, workspace: Id | undefined, protocol: boolean, structural: boolean) => {
+    if (!workspace) return;
+    // Fixture/test trees never seed features: their folder names (issue numbers, snapshot
+    // scenarios) are test data, not product domains.
+    if (path.split("/").some((part) => FIXTURE_DIR.test(part))) return;
+    const parts = path.split("/").slice(0, -1).filter((part) => part && !part.includes(".") && !part.startsWith("(") && !part.startsWith("_"));
+    for (const part of parts) {
+      const stem = stemOf(part, alias);
+      if (!stem || stem === workspaceSlug(workspaceById.get(workspace))) continue;
+      let byWorkspace = dirs.get(stem);
+      if (!byWorkspace) dirs.set(stem, (byWorkspace = new Map()));
+      let evidence = byWorkspace.get(workspace);
+      if (!evidence) byWorkspace.set(workspace, (evidence = { paths: new Set(), workspaces: new Set(), protocol: false, structural: false }));
+      if (!index.structuralHub(path)) evidence.paths.add(path);
+      evidence.workspaces.add(workspace);
+      evidence.protocol ||= protocol;
+      evidence.structural ||= structural;
+    }
+  };
+  for (const entity of input.entities) {
+    const protocol = PROTOCOL.has(entity.kind) || isTable(entity);
+    addDirPath(entity.source.path, entity.workspace ?? input.workspaceOf(entity.source.path)?.id, protocol, isTable(entity));
+    for (const link of index.linksByEntity.get(entity.id) ?? []) addDirPath(link.source.path, link.workspace ?? input.workspaceOf(link.source.path)?.id, protocol, link.role === "read" || link.role === "write");
+  }
+  for (const machine of input.stateMachines) addDirPath(machine.source.path, machine.workspace ?? input.workspaceOf(machine.source.path)?.id, false, true);
+  for (const [stem, byWorkspace] of [...dirs].sort(([a], [b]) => cmp(a, b))) {
+    const all = [...byWorkspace.values()];
+    const workspaceCount = new Set(all.flatMap((evidence) => [...evidence.workspaces])).size;
+    const strong = all.some((evidence) => evidence.protocol || evidence.structural);
+    if (workspaceCount < 2 && !strong) continue;
+    for (const [workspace, evidence] of [...byWorkspace].sort(([a], [b]) => cmp(a, b))) {
+      const first = [...evidence.paths].sort(cmp)[0];
+      if (first) seeds.push({ kind: "directory", value: stem, stem, workspace, paths: evidence.paths, weight: workspaceCount >= 2 ? 3 : 2, source: { path: first } });
+    }
+  }
+
+  seeds.sort((a, b) =>
+    cmp(a.stem, b.stem) ||
+    cmp(a.kind, b.kind) ||
+    cmp(a.value, b.value) ||
+    cmp(a.source?.path ?? "", b.source?.path ?? "") ||
+    cmp([...a.paths].sort(cmp).join("\0"), [...b.paths].sort(cmp).join("\0")),
+  );
+  return seeds;
+}
+
+/** Union-find clustering of seeds by stem equality, graph affinity, and guarded prefix aliases. */
+function clusterSeeds(
+  seeds: Seed[],
+  index: GraphIndex,
+  workspaceRelated: (a: Id | undefined, b: Id | undefined) => boolean,
+): number[][] {
+  const moduleNeutralAffinityKeys = (seed: Seed, cache: WeakMap<Seed, Set<string>>): Set<string> => {
+    let keys = cache.get(seed);
+    if (keys) return keys;
+    keys = new Set<string>();
+    for (const path of [...seed.paths].sort(cmp).slice(0, SEED_AFFINITY_PATH_CAP)) {
+      keys.add(`p:${path}`);
+      for (const neighbor of index.adjacency.get(path) ?? []) keys.add(`p:${neighbor}`);
+    }
+    if (seed.entity) for (const target of index.typeTargetsByEntity.get(seed.entity) ?? []) keys.add(`t:${target}`);
+    cache.set(seed, keys);
+    return keys;
+  };
+  const affinityCache = new WeakMap<Seed, Set<string>>();
+  const affinityKeys = (seed: Seed) => moduleNeutralAffinityKeys(seed, affinityCache);
+  const seedAffinity = (a: Seed, b: Seed): boolean => {
+    const aa = affinityKeys(a);
+    const bb = affinityKeys(b);
+    const [small, large] = aa.size <= bb.size ? [aa, bb] : [bb, aa];
+    for (const key of small) if (large.has(key)) return true;
+    return false;
+  };
+
+  const dsu = new DSU();
+  const byStem = new Map<string, number[]>();
+  seeds.forEach((seed, index_) => {
+    const list = byStem.get(seed.stem) ?? [];
+    list.push(index_);
+    byStem.set(seed.stem, list);
+  });
+  for (const list of byStem.values()) {
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = seeds[list[i]!]!;
+        const b = seeds[list[j]!]!;
+        const sameWsNonDirectory = a.kind !== "directory" && b.kind !== "directory" && a.workspace !== undefined && a.workspace === b.workspace;
+        if (sameWsNonDirectory || workspaceRelated(a.workspace, b.workspace) || seedAffinity(a, b)) dsu.union(String(list[i]), String(list[j]));
+      }
+    }
+  }
+  // A same-stem protocol seed and a nearby directory seed name the same vertical slice.
+  for (const list of byStem.values()) {
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = seeds[list[i]!]!;
+        const b = seeds[list[j]!]!;
+        if ((a.kind === "directory" || b.kind === "directory") && (workspaceRelated(a.workspace, b.workspace) || seedAffinity(a, b))) dsu.union(String(list[i]), String(list[j]));
+      }
+    }
+  }
+
+  const strongSeed = new Set<FeatureSeedKind>(["rpc-namespace", "http-prefix", "ipc-prefix", "mcp-prefix", "db-prefix"]);
+  const initialComponents = new Map<string, number[]>();
+  seeds.forEach((_, seedIndex) => {
+    const root = dsu.find(String(seedIndex));
+    const list = initialComponents.get(root) ?? [];
+    list.push(seedIndex);
+    initialComponents.set(root, list);
+  });
+  const componentStrong = new Map([...initialComponents].map(([root, list]) => [root, list.some((seedIndex) => strongSeed.has(seeds[seedIndex]!.kind))]));
+  const componentWorkspaces = new Map([...initialComponents].map(([root, list]) => [root, new Set(list.map((seedIndex) => seeds[seedIndex]!.workspace).filter((id): id is Id => id !== undefined))]));
+  const componentsWorkspaceRelated = (left: string, right: string): boolean => {
+    for (const a of componentWorkspaces.get(left) ?? []) for (const b of componentWorkspaces.get(right) ?? []) if (workspaceRelated(a, b)) return true;
+    return false;
+  };
+  const hubAffinityCount = (left: readonly number[], right: readonly number[]): number => {
+    const hubsFor = (list: readonly number[]): Set<string> => {
+      const hubs = new Set<string>();
+      for (const seedIndex of list) for (const path of seeds[seedIndex]!.paths) for (const neighbor of index.rawAdjacency.get(path) ?? []) if (index.structuralHub(neighbor)) hubs.add(neighbor);
+      return hubs;
+    };
+    const leftHubs = hubsFor(left);
+    const rightHubs = hubsFor(right);
+    let count = 0;
+    for (const hub of leftHubs) if (rightHubs.has(hub)) count++;
+    return count;
+  };
+  const affinityCount = (left: readonly number[], right: readonly number[]): number => {
+    let count = 0;
+    for (const a of left) for (const b of right) if (seedAffinity(seeds[a]!, seeds[b]!)) count++;
+    return count;
+  };
+  // Conservative cross-stem aliasing. A weak directory/route-only component is attached
+  // only when one protocol-bearing component is the clear graph neighbor; related strong
+  // stems additionally need a hyphenated prefix relation and independent graph evidence.
+  for (const [root, list] of [...initialComponents.entries()].sort(([a], [b]) => cmp(a, b))) {
+    if ((componentStrong.get(root) ?? false) || !list.every((seedIndex) => seeds[seedIndex]!.kind === "directory" || seeds[seedIndex]!.kind === "route-prefix" || seeds[seedIndex]!.kind === "config")) continue;
+    const weakStem = seeds[list[0]!]!.stem;
+    const prefixTargets = new Map<string, number>();
+    for (const [targetRoot, target] of initialComponents) {
+      if (targetRoot === root || !(componentStrong.get(targetRoot) ?? false)) continue;
+      const targetStem = seeds[target[0]!]!.stem;
+      const short = weakStem.length <= targetStem.length ? weakStem : targetStem;
+      const long = short === weakStem ? targetStem : weakStem;
+      if (short.length < 4 || !long.startsWith(`${short}-`)) continue;
+      const graphEvidence = affinityCount(list, target) + hubAffinityCount(list, target);
+      if (graphEvidence > 0) prefixTargets.set(targetRoot, graphEvidence * 2 + (componentsWorkspaceRelated(root, targetRoot) ? 1 : 0));
+    }
+    const unambiguousPrefix = [...prefixTargets.entries()].sort((a, b) => b[1] - a[1] || cmp(a[0], b[0]));
+    if (unambiguousPrefix.length === 1 || ((unambiguousPrefix[0]?.[1] ?? 0) > (unambiguousPrefix[1]?.[1] ?? 0) * 2)) {
+      const target = initialComponents.get(unambiguousPrefix[0]![0])?.[0];
+      if (target !== undefined) {
+        dsu.union(String(list[0]), String(target));
+        continue;
+      }
+    }
+    const scores = new Map<string, number>();
+    for (const [targetRoot, target] of initialComponents) {
+      if (targetRoot === root || !(componentStrong.get(targetRoot) ?? false)) continue;
+      const count = affinityCount(list, target);
+      if (count > 0) scores.set(targetRoot, count);
+    }
+    const ranked = [...scores.entries()].sort((a, b) => b[1] - a[1] || cmp(a[0], b[0]));
+    const best = ranked[0];
+    const second = ranked[1]?.[1] ?? 0;
+    if (best && best[1] >= 2 && best[1] > second * 2) {
+      const target = initialComponents.get(best[0])?.[0];
+      if (target !== undefined) dsu.union(String(list[0]), String(target));
+    }
+  }
+  const strongRoots = [...initialComponents.entries()].filter(([root]) => componentStrong.get(root) ?? false).sort(([a], [b]) => cmp(a, b));
+  for (let i = 0; i < strongRoots.length; i++) {
+    for (let j = i + 1; j < strongRoots.length; j++) {
+      const [, left] = strongRoots[i]!;
+      const [, right] = strongRoots[j]!;
+      const leftStem = seeds[left[0]!]!.stem;
+      const rightStem = seeds[right[0]!]!.stem;
+      const short = leftStem.length <= rightStem.length ? leftStem : rightStem;
+      const long = short === leftStem ? rightStem : leftStem;
+      if (short.length < 4 || !long.startsWith(`${short}-`)) continue;
+      if (affinityCount(left, right) >= 1 || hubAffinityCount(left, right) >= 1) dsu.union(String(left[0]), String(right[0]));
+    }
+  }
+
+  const components = new Map<string, number[]>();
+  seeds.forEach((_, seedIndex) => {
+    const root = dsu.find(String(seedIndex));
+    const list = components.get(root) ?? [];
+    list.push(seedIndex);
+    components.set(root, list);
+  });
+  return [...components.values()];
+}
+
+interface ClusterAssembly {
+  seedIndexes: number[];
+  stem: string;
+  seedKey: string;
+  entityIds: Set<Id>;
+  flowIds: Set<Id>;
+  machineIds: Set<Id>;
+  machinePaths: Set<string>;
+  workspaces: Set<Id>;
+  modules: Set<Id>;
+  docs: Id[];
+  tableIds: Id[];
+  protocolCount: number;
+  entityCount: number;
+  score: number;
+  expandedPaths: Set<string>;
+  clusterPaths: Set<string>;
+  domainDirectories: Set<string>;
+  clusterStems: Set<string>;
+  passes: boolean;
+}
+
+/** Everything computed for one seed component before slug assignment and attribution. */
+function assembleCluster(component: number[], seeds: Seed[], alias: Record<string, string>): ClusterAssembly {
+  const clusterSeeds = component.map((seedIndex) => seeds[seedIndex]!).sort((a, b) => cmp(a.kind, b.kind) || cmp(a.value, b.value));
+  const maxSeedWeight = Math.max(...clusterSeeds.map((seed) => seed.weight));
+  const stemWeights = new Map<string, number>();
+  for (const seed of clusterSeeds.filter((seed) => seed.weight === maxSeedWeight)) stemWeights.set(seed.stem, (stemWeights.get(seed.stem) ?? 0) + seed.weight);
+  const stem = [...stemWeights.entries()].sort((a, b) => b[1] - a[1] || cmp(a[0], b[0]))[0]![0];
+  const clusterPaths = new Set<string>();
+  for (const seed of clusterSeeds) for (const path of seed.paths) if (clusterPaths.size < MAX_CLUSTER_PATHS) clusterPaths.add(path);
+  const clusterStems = new Set(clusterSeeds.map((seed) => seed.stem));
+  const domainDirectories = new Set<string>();
+  for (const path of clusterPaths) {
+    const parts = path.split("/");
+    for (let partIndex = 0; partIndex < parts.length - 1; partIndex++) {
+      const partStem = stemOf(parts[partIndex] ?? "", alias);
+      if (partStem && clusterStems.has(partStem)) domainDirectories.add(`${parts.slice(0, partIndex + 1).join("/")}/`);
+    }
+  }
+
+  const entityIds = new Set<Id>();
+  for (const seed of clusterSeeds) if (seed.entity) entityIds.add(seed.entity);
+
+  return {
+    seedIndexes: component,
+    stem,
+    seedKey: clusterSeeds.map((seed) => `${seed.kind}:${seed.value}:${seed.source?.path ?? ""}`).sort(cmp).join("\0"),
+    entityIds,
+    flowIds: new Set(),
+    machineIds: new Set(),
+    machinePaths: new Set(),
+    workspaces: new Set(),
+    modules: new Set(),
+    docs: [],
+    tableIds: [],
+    protocolCount: 0,
+    entityCount: 0,
+    score: 0,
+    expandedPaths: new Set(clusterPaths),
+    clusterPaths,
+    domainDirectories,
+    clusterStems,
+    passes: false,
+  };
+}
+
+interface ExpansionIndex {
+  exactPathClusters: Map<string, Set<number>>;
+  neighborPathClusters: Map<string, Set<number>>;
+}
+
+/** Access concentration for tables/env/config: ownership must be near the feature, not global. */
+function concentratedAccess(entity: RefEntity, links: readonly ResolvedLink[], clusterPaths: Set<string>, domainDirectories: ReadonlySet<string>): boolean {
+  const accessLinks = links.filter((link) => (link.role === "define" || link.role === "read" || link.role === "write") && !TEST_FILE.test(link.source.path) && !(isTable(entity) && MIGRATION_FILE.test(link.source.path)));
+  const accessPaths = new Set(accessLinks.map((link) => link.source.path));
+  const nearAccessPaths = new Set([...accessPaths].filter((path) => clusterPaths.has(path) || [...domainDirectories].some((directory) => path.startsWith(directory))));
+  const ratio = accessPaths.size === 0 ? 0 : nearAccessPaths.size / accessPaths.size;
+  return nearAccessPaths.size > 0 && (ratio >= TABLE_RATIO_STRONG || (nearAccessPaths.size >= 2 && ratio >= TABLE_RATIO_WEAK));
+}
+
+/**
+ * Expands seed components into full entity membership: path/index-driven attachment,
+ * fixed-point type-reference expansion, and ubiquitous-schema exclusion. Mutates the
+ * per-cluster entity id sets in place and returns the entity → clusters index.
+ */
+function expandClusterEntities(
+  input: FeatureBuildInput,
+  index: GraphIndex,
+  assemblies: readonly ClusterAssembly[],
+  seeds: readonly Seed[],
+  entitiesById: Map<Id, RefEntity>,
+  seededEntityIds: ReadonlySet<Id>,
+  expansion: ExpansionIndex,
+): Array<Set<Id>> {
+  const clusterPathsOf = assemblies.map((assembly) => assembly.clusterPaths);
+  const entityClusters = new Map<Id, Set<number>>();
+  const attach = (entity: RefEntity, cluster: number) => {
+    entityIdsOf[cluster]!.add(entity.id);
+    let set = entityClusters.get(entity.id);
+    if (!set) entityClusters.set(entity.id, (set = new Set()));
+    set.add(cluster);
+  };
+  const entityIdsOf = assemblies.map((assembly) => new Set<Id>(assembly.entityIds));
+  assemblies.forEach((_, cluster) => {
+    for (const id of entityIdsOf[cluster]!) {
+      let set = entityClusters.get(id);
+      if (!set) entityClusters.set(id, (set = new Set()));
+      set.add(cluster);
+    }
+  });
+
+  for (const entity of input.entities) {
+    const links = index.linksByEntity.get(entity.id) ?? [];
+    const paths = [entity.source.path, ...links.map((link) => link.source.path)].filter((path) => !index.structuralHub(path));
+    const candidates = new Set<number>();
+    for (const path of paths) {
+      for (const cluster of expansion.exactPathClusters.get(path) ?? []) candidates.add(cluster);
+      for (const cluster of expansion.neighborPathClusters.get(path) ?? []) candidates.add(cluster);
+    }
+    for (const cluster of [...candidates].sort((a, b) => a - b)) {
+      if (entityIdsOf[cluster]!.has(entity.id)) continue;
+      const independentlySeeded = seededEntityIds.has(entity.id);
+      const clusteredSeed = assemblies[cluster]!.seedIndexes.some((seedIndex) => seeds[seedIndex]!.entity === entity.id);
+      // A foreign protocol/route surface needs co-location with feature evidence (for
+      // example a route file calling the feature RPC). Import-only proximity is too weak:
+      // implementation services often import across domain boundaries.
+      const foreignSeed = independentlySeeded && !clusteredSeed;
+      let attached = foreignSeed ? paths.some((path) => clusterPathsOf[cluster]!.has(path)) : paths.some((path) => clusterPathsOf[cluster]!.has(path) || expansion.neighborPathClusters.get(path)?.has(cluster));
+      if (isTable(entity) || isEnvOrConfig(entity)) attached = concentratedAccess(entity, links, clusterPathsOf[cluster]!, assemblies[cluster]!.domainDirectories);
+      if (attached) attach(entity, cluster);
+    }
+  }
+  // Type-shape references: schemas referenced by an attached entity join the same feature.
+  // Each round stages additions from the previous round's frozen membership (level-synchronous
+  // BFS), so expansion is strictly independent of entity name/enumeration order at every depth.
+  const TYPE_EXPANSION_DEPTH = 3;
+  for (let round = 0; round < TYPE_EXPANSION_DEPTH; round++) {
+    const additions: Array<[RefEntity, number]> = [];
+    for (const entity of input.entities) {
+      const referrers = index.referencedBy.get(entity.id);
+      if (!referrers) continue;
+      const targetClusters = new Set<number>();
+      for (const referrer of referrers) {
+        for (const cluster of entityClusters.get(referrer) ?? []) targetClusters.add(cluster);
+      }
+      for (const cluster of [...targetClusters].sort((a, b) => a - b)) {
+        if (entityIdsOf[cluster]!.has(entity.id)) continue;
+        if (isTable(entity) || isEnvOrConfig(entity)) {
+          if (concentratedAccess(entity, index.linksByEntity.get(entity.id) ?? [], clusterPathsOf[cluster]!, assemblies[cluster]!.domainDirectories)) {
+            additions.push([entity, cluster]);
+          }
+        } else {
+          additions.push([entity, cluster]);
+        }
+      }
+    }
+    if (additions.length === 0) break;
+    for (const [entity, cluster] of additions) attach(entity, cluster);
+  }
+  // Ubiquitous utility schemas (shared primitive wrappers referenced across >= 5 features)
+  // are infrastructure, not vertical surface: exclude them with a fixed floor independent of
+  // unrelated cluster counts.
+  const UBIQUITOUS_MIN_CLUSTERS = 5;
+  const schemaClusterCount = new Map<Id, number>();
+  for (const [id, clusters] of entityClusters) {
+    const entity = entitiesById.get(id);
+    if (!entity || entity.kind !== "schema" || isTable(entity)) continue;
+    schemaClusterCount.set(id, clusters.size);
+  }
+  for (const [id, count] of schemaClusterCount) {
+    if (count < UBIQUITOUS_MIN_CLUSTERS) continue;
+    for (const cluster of entityClusters.get(id) ?? []) entityIdsOf[cluster]!.delete(id);
+    entityClusters.delete(id);
+  }
+  return entityIdsOf;
+}
+
+/** Builds deterministic vertical feature clusters from graph-anchored high-signal seeds. */
+export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
+  const alias = input.config.features.alias;
+  const entitiesById = new Map(input.entities.map((entity) => [entity.id, entity]));
+  const workspaceById = new Map(input.workspaces.map((workspace) => [workspace.id, workspace]));
+  const workspaceSlug = (workspace: Workspace | undefined): string | undefined => {
+    if (!workspace) return undefined;
+    const leaf = workspace.path === "." ? workspace.name.replace(/^@[^/]+\//, "") : workspace.path.split("/").pop();
+    return leaf ? featureSlug(leaf) : undefined;
+  };
+  const workspaceRelated = (a: Id | undefined, b: Id | undefined): boolean => {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const aa = workspaceById.get(a);
+    const bb = workspaceById.get(b);
+    return (aa?.dependencies.includes(b) ?? false) || (bb?.dependencies.includes(a) ?? false);
+  };
+  const index = buildGraphIndex(input, entitiesById, alias);
+  const seeds = collectSeeds(input, index, alias, workspaceById, workspaceSlug);
+  const components = clusterSeeds(seeds, index, workspaceRelated);
+  const seededEntityIds = new Set(seeds.map((seed) => seed.entity).filter((id): id is Id => id !== undefined));
+  const moduleOf = (path: string) => input.graph.moduleNodeOf(path);
+
+  const nearAssemblyPath = (assembly: ClusterAssembly, path: string): boolean => {
+    if (SHARED_IMPLEMENTATION_FILE.test(path)) return false;
+    if (assembly.clusterPaths.has(path)) return true;
+    for (const directory of assembly.domainDirectories) if (path.startsWith(directory)) return true;
+    return false;
+  };
+  const concentratedFlagGates = (flag: FeatureFlag, assembly: ClusterAssembly): boolean => {
+    const paths = new Set((flag.gates ?? []).map((gate) => gate.path));
+    if (paths.size === 0) return false;
+    let near = 0;
+    for (const path of paths) if (nearAssemblyPath(assembly, path) && !index.structuralHub(path)) near++;
+    const ratio = near / paths.size;
+    return near > 0 && (ratio >= TABLE_RATIO_STRONG || (near >= 2 && ratio >= TABLE_RATIO_WEAK));
+  };
+  const flagPathConnection = (flag: FeatureFlag, assembly: ClusterAssembly): boolean => {
+    const paths = [flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)];
+    for (const path of paths) {
+      if (nearAssemblyPath(assembly, path)) return true;
+      for (const neighbor of index.adjacency.get(path) ?? []) {
+        if (assembly.clusterPaths.has(neighbor)) return true;
+      }
+    }
+    return false;
+  };
+  const normalizedFlagStem = (key: string): string | undefined => {
+    const decorations = new Set(["enable", "enabled", "flag", "beta", "experimental"]);
+    const parts = featureSlug(key).split("-").filter(Boolean);
+    while (parts.length > 1 && decorations.has(parts[0] as string)) parts.shift();
+    while (parts.length > 1 && decorations.has(parts[parts.length - 1] as string)) parts.pop();
+    return parts.length > 0 ? stemOf(parts.join("-"), alias) : undefined;
+  };
+  const flagsFor = (assembly: ClusterAssembly, slug: string): Id[] => {
+    const stem = assembly.stem;
+    return sorted((input.featureFlags ?? []).filter((flag) => {
+      const flagStem = normalizedFlagStem(flag.key);
+      if (flagStem !== undefined && flagStem !== stem && byStem.has(flagStem)) return false;
+      if (concentratedFlagGates(flag, assembly)) return true;
+      return flagStem !== undefined && (flagStem === stem || flagStem === slug) && flagPathConnection(flag, assembly);
+    }).map((flag) => flag.id));
+  };
+
+  // --- Pass 1: assemble clusters and invert cluster paths for indexed expansion (no O(C×E) scan).
+  const assemblies: ClusterAssembly[] = [];
+  for (const component of components) {
+    assemblies.push(assembleCluster(component, seeds, alias));
+  }
+  const clusterPathsOf = assemblies.map((assembly) => assembly.clusterPaths);
+  const exactPathClusters = new Map<string, Set<number>>();
+  const neighborPathClusters = new Map<string, Set<number>>();
+  const addIndex = (map: Map<string, Set<number>>, path: string, cluster: number) => {
+    let set = map.get(path);
+    if (!set) map.set(path, (set = new Set()));
+    set.add(cluster);
+  };
+  assemblies.forEach((_, cluster) => {
+    for (const path of clusterPathsOf[cluster]!) {
+      addIndex(exactPathClusters, path, cluster);
+      for (const neighbor of index.adjacency.get(path) ?? []) addIndex(neighborPathClusters, neighbor, cluster);
+    }
+  });
+
+  // --- Pass 2: per-entity expansion driven by the inverted indexes.
+  const entityIdsOf = expandClusterEntities(input, index, assemblies, seeds, entitiesById, seededEntityIds, { exactPathClusters, neighborPathClusters });
+  // --- Pass 3: per-cluster rollup of flows, machines, workspaces, score.
+  const results: ClusterAssembly[] = [];
+  assemblies.forEach((assembly, cluster) => {
+    const entityIds = entityIdsOf[cluster]!;
+    assembly.entityIds = entityIds;
+    for (const flow of input.flows) {
+      if ((flow.trigger.entity && entityIds.has(flow.trigger.entity)) || flow.steps.some((step) => step.entity !== undefined && entityIds.has(step.entity))) assembly.flowIds.add(flow.id);
+    }
+    const clusterSeeds = assembly.seedIndexes.map((seedIndex) => seeds[seedIndex]!);
+    const seedWorkspaces = new Set(clusterSeeds.map((seed) => seed.workspace).filter((id): id is Id => id !== undefined));
+    const stem = assembly.stem;
+    const nearClusterPath = (path: string): boolean => clusterPathsOf[cluster]!.has(path) || (neighborPathClusters.get(path)?.has(cluster) ?? false);
+    for (const machine of input.stateMachines) {
+      const fileStem = stemOf(machine.source.path.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "", alias);
+      const nameStem = featureSlug(machine.name.replace(/(?:StateMachine|State|Status|Phase|Mode)$/u, ""));
+      const lexical = (fileStem === stem || nameStem === stem || nameStem.startsWith(`${stem}-`)) && (machine.workspace === undefined || seedWorkspaces.size === 0 || seedWorkspaces.has(machine.workspace) || [...seedWorkspaces].some((id) => workspaceRelated(id, machine.workspace)));
+      if (nearClusterPath(machine.source.path) || lexical) {
+        assembly.machineIds.add(machine.id);
+        assembly.machinePaths.add(machine.source.path);
+      }
+    }
+    const expandedPaths = new Set(clusterPathsOf[cluster]);
+    for (const id of entityIds) {
+      const entity = entitiesById.get(id);
+      if (!entity) continue;
+      expandedPaths.add(entity.source.path);
+      for (const link of index.linksByEntity.get(id) ?? []) expandedPaths.add(link.source.path);
+    }
+    for (const path of assembly.machinePaths) expandedPaths.add(path);
+    assembly.expandedPaths = expandedPaths;
+
+    for (const path of expandedPaths) {
+      const moduleId = moduleOf(path);
+      if (moduleId) assembly.modules.add(moduleId);
+      const workspace = input.workspaceOf(path)?.id;
+      if (workspace) assembly.workspaces.add(workspace);
+    }
+    for (const id of entityIds) {
+      const workspace = entitiesById.get(id)?.workspace;
+      if (workspace) assembly.workspaces.add(workspace);
+    }
+    for (const id of assembly.machineIds) {
+      const machine = input.stateMachines.find((candidate) => candidate.id === id);
+      if (machine?.workspace) assembly.workspaces.add(machine.workspace);
+    }
+
+    const kinds = new Set([...entityIds].map((id) => entitiesById.get(id)?.kind).filter((kind): kind is RefEntity["kind"] => kind !== undefined));
+    assembly.protocolCount = [...entityIds].filter((id) => {
+      const entity = entitiesById.get(id);
+      return entity && PROTOCOL.has(entity.kind);
+    }).length;
+    assembly.tableIds = sorted([...entityIds].filter((id) => {
+      const entity = entitiesById.get(id);
+      return entity && isTable(entity);
+    }));
+    assembly.entityCount = entityIds.size;
+    assembly.passes = (assembly.entityCount >= 2 && kinds.size >= 2) || (assembly.protocolCount >= 1 && (assembly.tableIds.length + assembly.machineIds.size + assembly.flowIds.size > 0 || [...entityIds].some((id) => (index.linksByEntity.get(id) ?? []).some((link) => link.role === "handle" || link.role === "read" || link.role === "write")))) || (assembly.workspaces.size >= 2 && assembly.entityCount >= 2);
+    if (!assembly.passes) return;
+    assembly.docs = sorted(input.docs.filter((page) => page.mentions.some((mention) => entityIds.has(mention.entity))).map((page) => page.id));
+    const workspaceFactor = Math.min(8, assembly.workspaces.size * 2);
+    assembly.score = Math.round((assembly.protocolCount * 5 + assembly.tableIds.length * 3 + assembly.machineIds.size * 4 + assembly.flowIds.size * 2 + workspaceFactor + Math.min(10, assembly.entityCount)) * 100) / 100;
+    results.push(assembly);
+  });
+
+  // --- Pass 4: content-ranked deterministic slug assignment. Competing homonym clusters are
+  // ranked by structural content (never array indexes), so unrelated additions never flip IDs.
+  const byStem = new Map<string, ClusterAssembly[]>();
+  for (const assembly of results) {
+    const list = byStem.get(assembly.stem) ?? [];
+    list.push(assembly);
+    byStem.set(assembly.stem, list);
+  }
+  const workspaceLeaf = (id: Id): string => input.workspaces.find((workspace) => workspace.id === id)?.path.split("/").pop() ?? id.replace(/^workspace:/, "");
+  const rankCompare = (a: ClusterAssembly, b: ClusterAssembly): number =>
+    b.score - a.score ||
+    b.protocolCount - a.protocolCount ||
+    b.workspaces.size - a.workspaces.size ||
+    cmp(a.seedKey, b.seedKey) ||
+    cmp(sorted(a.workspaces).map(workspaceLeaf).join(","), sorted(b.workspaces).map(workspaceLeaf).join(","));
+  const usedSlugs = new Set<string>();
+  const slugOf = new Map<ClusterAssembly, string>();
+  for (const stem of [...byStem.keys()].sort(cmp)) {
+    const group = byStem.get(stem)!.sort(rankCompare);
+    group.forEach((assembly, rank) => {
+      let slug = featureSlug(stem);
+      if (rank > 0 || usedSlugs.has(slug)) {
+        const disambiguators = sorted([...assembly.workspaces].map(workspaceLeaf));
+        slug = featureSlug(`${stem}-${disambiguators[0] ?? "cluster"}`);
+        let n = 2;
+        while (usedSlugs.has(slug)) slug = featureSlug(`${stem}-${disambiguators[0] ?? "cluster"}-${n++}`);
+      }
+      usedSlugs.add(slug);
+      slugOf.set(assembly, slug);
+    });
+  }
+
+  // --- Pass 5: emit features and indexed file attribution.
+  const exclude = input.config.features.exclude;
+  const features: Feature[] = [];
+  const emitted: Array<{ assembly: ClusterAssembly; feature: Feature }> = [];
+  for (const assembly of [...results].sort((a, b) => cmp(a.stem, b.stem) || cmp(a.seedKey, b.seedKey))) {
+    const slug = slugOf.get(assembly)!;
+    if (exclude.includes(assembly.stem) || exclude.includes(slug)) continue;
+    const clusterSeeds = assembly.seedIndexes.map((seedIndex) => seeds[seedIndex]!).sort((a, b) => cmp(a.kind, b.kind) || cmp(a.value, b.value));
+    const titleBase = titleOf(assembly.stem);
+    const stemSlug = featureSlug(assembly.stem);
+    const title = slug.startsWith(`${stemSlug}-`) && slug !== stemSlug ? `${titleBase} (${titleOf(slug.slice(stemSlug.length + 1))})` : titleBase;
+    const seedOutMap = new Map<string, FeatureSeed>();
+    for (const seed of clusterSeeds) {
+      const out: FeatureSeed = { kind: seed.kind, value: seed.value, ...(seed.source ? { source: seed.source } : {}) };
+      const key = `${seed.kind}\0${seed.value}\0${seed.source?.path ?? ""}`;
+      if (!seedOutMap.has(key)) seedOutMap.set(key, out);
+    }
+    const seedsOut = [...seedOutMap.values()].sort((a, b) => cmp(a.kind, b.kind) || cmp(a.value, b.value) || cmp(a.source?.path ?? "", b.source?.path ?? ""));
+    const entityList = sorted(assembly.entityIds);
+    const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+    const summaryParts = [
+      plural(assembly.workspaces.size, "workspace", "workspaces"),
+      plural(assembly.entityCount, "entity", "entities"),
+      ...(assembly.protocolCount > 0 ? [plural(assembly.protocolCount, "protocol entry", "protocol entries")] : []),
+      ...(assembly.tableIds.length > 0 ? [plural(assembly.tableIds.length, "table", "tables")] : []),
+      ...(assembly.machineIds.size > 0 ? [plural(assembly.machineIds.size, "state machine", "state machines")] : []),
+      ...(assembly.flowIds.size > 0 ? [plural(assembly.flowIds.size, "flow", "flows")] : []),
+    ];
+    const attachedFlags = flagsFor(assembly, slug);
+    const feature: Feature = {
+      id: makeEntityId("feature", slug),
+      slug,
+      title,
+      summary: summaryParts.join(" · "),
+      seeds: seedsOut,
+      workspaces: sorted(assembly.workspaces),
+      modules: sorted(assembly.modules),
+      entities: entityList,
+      flows: sorted(assembly.flowIds),
+      ...(attachedFlags.length > 0 ? { flags: attachedFlags } : {}),
+      ...(assembly.tableIds.length > 0 ? { tables: assembly.tableIds } : {}),
+      ...(assembly.machineIds.size > 0 ? { stateMachines: sorted(assembly.machineIds) } : {}),
+      ...(assembly.docs.length > 0 ? { docs: assembly.docs } : {}),
+      score: assembly.score,
+    };
+    features.push(feature);
+    emitted.push({ assembly, feature });
+  }
+
+  const files = new Map<string, Map<Id, number>>();
+  const attributeFile = (path: string, featureId: Id, value: number) => {
+    if (SHARED_IMPLEMENTATION_FILE.test(path)) return;
+    let attribution = files.get(path);
+    if (!attribution) files.set(path, (attribution = new Map()));
+    attribution.set(featureId, Math.max(attribution.get(featureId) ?? 0, value));
+  };
+  for (const { assembly, feature } of emitted) {
+    for (const path of assembly.expandedPaths) {
+      const hubPenalty = index.structuralHub(path) ? 0.2 : 1;
+      attributeFile(path, feature.id, DIRECT_WEIGHT * hubPenalty * index.importHubPenalty(path));
+    }
+  }
+  // Indexed directory/lexical attribution: one pass over tracked files, walking each file's
+  // own ancestor prefixes and stem chain instead of scanning every cluster — O(files × depth).
+  const directoryIndex = new Map<string, number[]>();
+  const stemIndex = new Map<string, number[]>();
+  emitted.forEach(({ assembly }, cluster) => {
+    for (const directory of assembly.domainDirectories) {
+      const list = directoryIndex.get(directory) ?? [];
+      if (!list.includes(cluster)) list.push(cluster);
+      directoryIndex.set(directory, list);
+    }
+    for (const stem of assembly.clusterStems) {
+      const list = stemIndex.get(stem) ?? [];
+      if (!list.includes(cluster)) list.push(cluster);
+      stemIndex.set(stem, list);
+    }
+  });
+  for (const path of input.files ?? []) {
+    const parts = path.split("/");
+    const directoryHits = new Set<number>();
+    for (let depth = 1; depth < parts.length; depth++) {
+      for (const cluster of directoryIndex.get(`${parts.slice(0, depth).join("/")}/`) ?? []) directoryHits.add(cluster);
+    }
+    const baseStem = stemOf(path.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "", alias);
+    const lexicalHits = new Set<number>();
+    if (baseStem !== undefined) {
+      const segments = baseStem.split("-");
+      for (let length = 1; length <= segments.length; length++) {
+        for (const cluster of stemIndex.get(segments.slice(0, length).join("-")) ?? []) lexicalHits.add(cluster);
+      }
+      for (const cluster of stemIndex.get(baseStem) ?? []) lexicalHits.add(cluster);
+    }
+    const hubPenalty = index.structuralHub(path) ? 0.2 : 1;
+    const penalty = hubPenalty * index.importHubPenalty(path);
+    for (const cluster of directoryHits) {
+      const { feature } = emitted[cluster]!;
+      attributeFile(path, feature.id, DIRECTORY_WEIGHT * penalty);
+    }
+    for (const cluster of lexicalHits) {
+      if (directoryHits.has(cluster)) continue;
+      const { assembly, feature } = emitted[cluster]!;
+      const workspace = input.workspaceOf(path)?.id;
+      const workspaceMatch = workspace === undefined || assembly.workspaces.size === 0 || assembly.workspaces.has(workspace) || [...assembly.workspaces].some((id) => workspaceRelated(id, workspace));
+      if (workspaceMatch) attributeFile(path, feature.id, LEXICAL_WEIGHT * penalty);
+    }
+  }
+
+  features.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || cmp(a.slug, b.slug));
+  return { features, files };
+}
