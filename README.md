@@ -156,11 +156,12 @@ export default defineConfig({
 ```
 
 **Vertical features.** Everdoc clusters cross-workspace protocol, database, state-machine, flow, and
-documentation evidence into deterministic vertical features — no LLM involved. They render as `features.md`
-plus one page per feature (`features/<slug>.md`: API surface, configuration, tables, state machines, flows,
-docs, and recent attributed commits), and `changes.md` groups each release or rolling week's commits under the
-feature they touched (cross-cutting work stays under "Platform"). The same data powers the MCP tools
-`list_features`, `get_feature`, and `get_changelog`. Tune clustering with `features.exclude` (drop noise stems;
+documentation evidence into deterministic vertical features — no LLM involved. They render as `features.md`,
+grouped into "Product features" and "Internal subsystems" from each feature's deterministic `tier`, plus one page
+per feature (`features/<slug>.md`: API surface, configuration, tables, state machines, flows, docs, matched
+walkthrough screens in `visuals`, and recent attributed commits). `changes.md` groups each release or rolling
+week's commits under the feature they touched (cross-cutting work stays under "Platform"). The same data powers
+the MCP tools `list_features` (including its optional `tier` filter), `get_feature`, and `get_changelog`. Tune clustering with `features.exclude` (drop noise stems;
 entries are matched against both the stem and the final slug) and `features.alias` (fold spelling variants into
 one canonical stem). Feature activation is extracted with the same deterministic pass: standard feature-flag SDK calls, env-backed booleans, and typed settings/preferences/flags schemas become snapshot `featureFlags` with literal metadata and gate source references; they are attached to a vertical feature only when concentrated gates or a stem-plus-path connection support it. Feature pages and MCP `get_feature` expose those flags without inventing descriptions or defaults.
 
@@ -365,7 +366,7 @@ is the base. `--site-url` (default `site.baseUrl`) sets canonical links, `og:ima
 | `workspaces` | 1–2 sentences per workspace and collapsed package family | Workspace pages, architecture tables and family cards |
 | `flows` | 1–2 sentences per key flow (top 12) | Above each key flow's sequence diagram |
 | `compare` | TL;DR of each channel diff | Top of `/compare/<base>...<head>` |
-| `features` | 1–2 sentences per top vertical feature (top 16), from structural slices whose flag data is limited to key, kind, and maturity | Feature pages |
+| `features` | 2–3 sentences per top vertical feature (up to 24, product tier first), from structural slices whose flag data is limited to key, kind, and maturity | Feature pages |
 
 Each summary is keyed by `hash(normalized IR slice + prompt version + provider:model)` in
 `.everdoc/cache/summaries.json`, so a slice that did not change costs zero tokens, and the result is written to

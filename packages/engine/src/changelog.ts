@@ -1,6 +1,6 @@
 import type { ChangelogBucket, ChangelogFeatureGroup, ChangelogItem, CommitInfo, Feature, History, Id } from "@everdoc/ir";
 import { compareVersions } from "./resolve.js";
-import { normalizeFeatureFlagStem, SHARED_IMPLEMENTATION_FILE, singularizeDomainStem } from "./features.js";
+import { containsTokenPhrase, normalizeFeatureFlagStem, SHARED_IMPLEMENTATION_FILE, singularizeDomainStem } from "./features.js";
 import type { ChangeRecord } from "./history.js";
 
 function cmp(a: string, b: string): number {
@@ -164,15 +164,14 @@ export function buildFeatureChangelog(input: ChangelogInput): ChangelogResult {
       if (!stem?.includes("-")) continue;
       const phrases = flagPhrases.get(feature.id) ?? [];
       phrases.push(stem.split("-"));
+      if (feature.slug.includes("-") && feature.slug !== stem) phrases.push(feature.slug.split("-"));
       flagPhrases.set(feature.id, phrases);
     }
   }
   const subjectTokens = (subject: string): string[] => subject.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map((token) => singularizeDomainStem(token));
-  const containsPhrase = (tokens: readonly string[], phrase: readonly string[]): boolean => {
-    for (let start = 0; start + phrase.length <= tokens.length; start++) {
-      if (phrase.every((token, index) => tokens[start + index] === token)) return true;
-    }
-    return false;
+  const phraseEligible = (commit: CommitInfo, files: readonly string[]): boolean => {
+    if (commit.type === "docs" || commit.type === "ci" || commit.type === "chore" || commit.type === "build") return false;
+    return files.some((file) => /\.(?:ts|tsx|js|jsx|mts|cts|rs|py|go|java|kt|swift|c|cc|cpp|h|hpp|cs|rb|php|vue|svelte)$/.test(file) && !/(?:^|\/)docs?(?:\/|$)|\.mdx?$/.test(file));
   };
 
   const commits: CommitInfo[] = input.history.commits.map((commit) => {
@@ -200,10 +199,12 @@ export function buildFeatureChangelog(input: ChangelogInput): ChangelogResult {
       }
     }
     // A multi-token flag phrase in the commit subject is explicit product evidence
-    // (`feat: add thread group administration`), independent of which files the commit touched.
+    // (`feat: add board group administration`), independent of which files the commit touched.
     const tokens = subjectTokens(commit.subject);
-    for (const [featureId, phrases] of flagPhrases) {
-      if (phrases.some((phrase) => containsPhrase(tokens, phrase))) scores.set(featureId, (scores.get(featureId) ?? 0) + 8);
+    if (phraseEligible(commit, files)) {
+      for (const [featureId, phrases] of flagPhrases) {
+        if (phrases.some((phrase) => containsTokenPhrase(tokens, phrase.join("-")))) scores.set(featureId, (scores.get(featureId) ?? 0) + 8);
+      }
     }
     const ranked = [...scores].sort((a, b) => b[1] - a[1] || cmp(a[0], b[0]));
     const top = ranked[0]?.[1] ?? 0;

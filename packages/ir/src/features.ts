@@ -137,6 +137,12 @@ export function splitFeaturesByTier(features: readonly Feature[] | undefined): {
   };
 }
 
+/** Shared product-before-internal ordering; missing tiers are product for schemaVersion 1 compatibility. */
+export function compareFeatureTiers(a: FeatureTier | undefined, b: FeatureTier | undefined): number {
+  const rank = (tier: FeatureTier | undefined) => ((tier ?? "product") === "product" ? 0 : 1);
+  return rank(a) - rank(b);
+}
+
 
 /** Resolves a feature's flag IDs against a snapshot, sorted deterministically by key and ID. */
 export function resolveFeatureFlags(snapshot: { featureFlags?: readonly FeatureFlag[] }, feature: Feature): FeatureFlag[] {

@@ -3,7 +3,7 @@
  * hold only names, roles, counts, and relationships (never source code), so prompts stay small
  * and a slice's hash changes only when what it describes changes.
  */
-import { rankFeatures, splitFeaturesByTier, refEntityKindLabel, resolveFeatureFlags, type Flow, type GraphNode, type Id, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
+import { rankFeatures, splitFeaturesByTier, compareFeatureTiers, refEntityKindLabel, resolveFeatureFlags, type Flow, type GraphNode, type Id, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
 import { isKeyFlow, rankFlows } from "@everdoc/llms";
 
 export type SummarySlot = "overview" | "workspace" | "family" | "flow" | "feature" | "compare";
@@ -210,9 +210,6 @@ export function channelJobs(channel: string, snapshot: Snapshot): SummaryJob[] {
         key: flag.key,
         kind: flag.kind,
         ...(flag.maturity ? { maturity: flag.maturity } : {}),
-        ...(flag.label ? { label: flag.label } : {}),
-        ...(flag.description ? { description: flag.description } : {}),
-        ...(flag.defaultValue !== undefined ? { defaultValue: flag.defaultValue } : {}),
       }));
     jobs.push({
       slot: "feature",
@@ -260,7 +257,7 @@ export function compareJob(diff: SnapshotDiff): SummaryJob {
       flows: diff.summary.flows,
       commits: diff.commits.total,
       changes: changes.map((change) => ({ kind: refEntityKindLabel(change.kind), name: change.name, op: change.op, severity: change.severity, ...(change.subsystem ? { subsystem: change.subsystem } : {}), reasons: change.reasons.slice(0, 2) })),
-      features: (diff.features ?? []).filter((feature) => feature.status === "added" || feature.status === "expanded" || feature.status === "removed").slice(0, 12).map((feature) => ({ status: feature.status, title: feature.title, tier: feature.tier ?? "product", headline: feature.headline })),
+      features: [...(diff.features ?? [])].sort((a, b) => compareFeatureTiers(a.tier, b.tier)).filter((feature) => feature.status === "added" || feature.status === "expanded" || feature.status === "removed").slice(0, 12).map((feature) => ({ status: feature.status, title: feature.title, tier: feature.tier ?? "product", headline: feature.headline })),
       subsystems: diff.notes.slice(0, 12).map((note) => `${note.title}: ${note.headline}`),
     },
   };

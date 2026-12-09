@@ -31,12 +31,10 @@ const VERBS = new Set([
 
 /**
  * Boolean/action predicates that describe helpers, not product domains. A compound beginning
- * with one of these words never seeds a standalone feature (`is-custom-frontend` is a helper
+ * with one of these words never seeds a standalone feature (`is-custom-theme` is a helper
  * predicate, while `frontend` may still be seeded by independent domain evidence).
  */
-const LEADING_PREDICATES = new Set([
-  "is", "has", "can", "should", "restore", "reset", "ensure", "toggle", "enable", "disable", "load", "save", "apply", "build", "make", "parse", "format", "compute", "resolve", "validate", "normalize", "serialize", "deserialize", "handle", "create", "update", "delete", "remove", "fetch",
-]);
+const LEADING_PREDICATES = new Set(["is", "has", "can", "should", "get", "set", "restore", "ensure"]);
 
 /** Stems that name implementation plumbing rather than a user-facing product surface. */
 const INTERNAL_PLUMBING_STEMS = new Set([
@@ -152,27 +150,32 @@ function routeStem(path: string): string | undefined {
 /**
  * Product stem of a feature-flag key: camel/snake case is normalized, activation decorations
  * (`Enabled`, `Flag`, `Mode`, `Setting`) fall away, and ordinary plural/gerund endings are
- * canonicalized (`threadGroupsEnabled` → `thread-group`, `guestSharingEnabled` → `guest-share`).
+ * canonicalized (`boardGroupsEnabled` → `board-group`).
  */
 export function normalizeFeatureFlagStem(key: string, alias: Record<string, string> = {}): string | undefined {
   const decorations = new Set(["enable", "enabled", "flag", "mode", "setting", "settings", "beta", "experimental"]);
   const parts = featureSlug(key).split("-").filter(Boolean);
   while (parts.length > 1 && decorations.has(parts[0] as string)) parts.shift();
   while (parts.length > 1 && decorations.has(parts[parts.length - 1] as string)) parts.pop();
-  if (parts.length > 1 && parts[parts.length - 1] === "sharing") parts[parts.length - 1] = "share";
   return parts.length > 0 ? stemOf(parts.join("-"), alias) : undefined;
 }
 
-/** Low-level presentation preferences are settings, but not product features on their own. */
-function lowLevelUiPreference(key: string): boolean {
-  const normalized = featureSlug(key);
-  return normalized === "font-smoothing" || normalized === "word-wrap" || /^(?:confirm|hide|show)(?:-|$)/.test(normalized);
+/** A maturity-tagged flag is explicit pre-release product evidence worth seeding. */
+function productFacingFlag(flag: FeatureFlag): boolean {
+  return flag.maturity !== undefined;
 }
 
-/** A flag with user-facing evidence worth seeding a product feature. */
-function productFacingFlag(flag: FeatureFlag): boolean {
-  if (flag.maturity !== undefined) return true;
-  return flag.label !== undefined && (flag.gates?.length ?? 0) > 0 && !lowLevelUiPreference(flag.key);
+/** Files that declare or gate at least three distinct flags are shared control surfaces, not feature evidence. */
+function flagHubPaths(flags: readonly FeatureFlag[] | undefined): ReadonlySet<string> {
+  const uses = new Map<string, Set<string>>();
+  for (const flag of flags ?? []) {
+    for (const path of [flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)]) {
+      let set = uses.get(path);
+      if (!set) uses.set(path, (set = new Set()));
+      set.add(flag.id);
+    }
+  }
+  return new Set([...uses].filter(([, ids]) => ids.size >= 3).map(([path]) => path));
 }
 
 /** Tokens of a channel/tool/method name in original case: snake, kebab, dot, colon, slash, and camel boundaries. */
@@ -463,8 +466,9 @@ function collectSeeds(
     if (!productFacingFlag(flag)) continue;
     const stem = normalizeFeatureFlagStem(flag.key, alias);
     if (!stem) continue;
-    const gatePaths = sorted((flag.gates ?? []).map((gate) => gate.path).filter((path) => !index.structuralHub(path)));
-    const declarationFallback = gatePaths.length === 0 || !index.structuralHub(flag.source.path) ? [flag.source.path] : [];
+    const hubs = flagHubPaths(input.featureFlags);
+    const gatePaths = sorted((flag.gates ?? []).map((gate) => gate.path).filter((path) => !index.structuralHub(path) && !hubs.has(path)));
+    const declarationFallback = (gatePaths.length === 0 || !index.structuralHub(flag.source.path)) && !hubs.has(flag.source.path) ? [flag.source.path] : [];
     const seed = addSeed("feature-flag", stem, flag.source, undefined, sorted([...gatePaths, ...declarationFallback]), 4);
     if (!seed) continue;
     seed.value = flag.key;
@@ -581,6 +585,7 @@ function clusterSeeds(
   seeds: Seed[],
   index: GraphIndex,
   workspaceRelated: (a: Id | undefined, b: Id | undefined) => boolean,
+  featureFlags: readonly FeatureFlag[] | undefined,
 ): number[][] {
   const moduleNeutralAffinityKeys = (seed: Seed, cache: WeakMap<Seed, Set<string>>): Set<string> => {
     let keys = cache.get(seed);
@@ -621,7 +626,8 @@ function clusterSeeds(
   const ownershipEvidence = (flagSeed: Seed, target: Seed): FlagOwnership | undefined => {
     const flag = flagSeed.flag;
     if (!flag || target.kind === "feature-flag" || target.kind === "directory" || target.kind === "config") return undefined;
-    const gates = sorted((flag.gates ?? []).map((gate) => gate.path).filter((path) => !index.structuralHub(path)));
+    const hubs = flagHubPaths(featureFlags);
+    const gates = sorted((flag.gates ?? []).map((gate) => gate.path).filter((path) => !index.structuralHub(path) && !hubs.has(path)));
     if (gates.length === 0) return undefined;
     let exact = 0;
     let adjacent = 0;
@@ -634,7 +640,7 @@ function clusterSeeds(
     }
     const near = exact + adjacent;
     const ratio = near / gates.length;
-    if (exact > 0 && (ratio >= TABLE_RATIO_STRONG || (near >= 2 && ratio >= TABLE_RATIO_WEAK))) return { exact, near, ratio };
+    if (exact > 0 && ratio >= 0.6) return { exact, near, ratio };
     return undefined;
   };
   const ownershipRank = (a: FlagOwnership, b: FlagOwnership): number => b.exact - a.exact || b.near - a.near || b.ratio - a.ratio;
@@ -970,16 +976,20 @@ function expandClusterEntities(
   return entityIdsOf;
 }
 
-/** True when `text` contains the flag stem as a contiguous normalized token phrase. */
-function containsStemPhrase(text: string, stem: string): boolean {
+/** True when normalized tokens contain the stem as a contiguous phrase. */
+export function containsTokenPhrase(tokens: readonly string[], stem: string): boolean {
   const wanted = stem.split("-").filter(Boolean);
   if (wanted.length === 0) return false;
-  const tokens = nameTokens(text).map((token) => featureSlug(token)).filter(Boolean);
   for (let start = 0; start + wanted.length <= tokens.length; start++) {
-    const phrase = tokens.slice(start, start + wanted.length).join("-");
-    if (singularizeDomainStem(phrase) === stem) return true;
+    if (wanted.every((token, index) => singularizeDomainStem(tokens[start + index] ?? "") === token)) return true;
   }
-  return singularizeDomainStem(featureSlug(text)) === stem;
+  return false;
+}
+
+/** True when `text` contains the flag stem as a contiguous normalized token phrase. */
+function containsStemPhrase(text: string, stem: string): boolean {
+  const tokens = nameTokens(text).map((token) => featureSlug(token)).filter(Boolean);
+  return containsTokenPhrase(tokens, stem) || singularizeDomainStem(featureSlug(text)) === stem;
 }
 
 /**
@@ -1003,7 +1013,8 @@ function attachFlagSeedEntities(
       const flag = seed.flag as FeatureFlag;
       const stemParts = seed.stem.split("-").filter(Boolean);
       if (stemParts.length < 2) continue;
-      const anchors = new Set([flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)]);
+      const hubs = flagHubPaths(input.featureFlags);
+      const anchors = new Set([flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)].filter((path) => !hubs.has(path)));
       const connectedPaths = new Set(anchors);
       let frontier = [...anchors];
       for (let depth = 0; depth < 2 && frontier.length > 0; depth++) {
@@ -1058,8 +1069,9 @@ function attachFlagSeedEntities(
   }
 }
 
-function pluralPhrase(count: number, singular: string, plural = `${singular}s`): string {
-  return `${count} ${count === 1 ? singular : plural}`;
+function pluralPhrase(count: number, singular: string, plural?: string): string {
+  const pluralized = plural ?? (/[^aeiou]y$/.test(singular) ? `${singular.slice(0, -1)}ies` : `${singular}s`);
+  return `${count} ${count === 1 ? singular : pluralized}`;
 }
 
 function sentenceList(items: readonly string[]): string {
@@ -1071,9 +1083,10 @@ function sentenceList(items: readonly string[]): string {
 /** Normalizes a literal source description into one clean sentence without changing its facts. */
 function cleanLiteralSentence(text: string | undefined): string | undefined {
   if (!text) return undefined;
-  let out = text.replace(/\s+/g, " ").trim();
+  let out = text.replace(/\s+/g, " ").replace(/\s@[a-zA-Z][^\n]*/g, "").trim();
   if (out === "") return undefined;
-  out = out.charAt(0).toUpperCase() + out.slice(1);
+  out = out.replace(/:([.!?])$/, "$1");
+  if (/^[a-z]+$/.test(out.split(" ", 1)[0] ?? "")) out = out.charAt(0).toUpperCase() + out.slice(1);
   if (!/[.!?]$/.test(out)) out += ".";
   return out;
 }
@@ -1117,17 +1130,6 @@ function humanFeatureSummary(facts: FeatureSummaryFacts): string {
     const sentence = cleanLiteralSentence(flag.description);
     if (sentence) return sentence;
   }
-  for (const visual of facts.visuals ?? []) {
-    const sentence = cleanLiteralSentence(visual.description);
-    if (sentence) return sentence;
-  }
-  const surfaceKinds = new Set<RefEntity["kind"]>(["cli-command", "mcp-tool", "rpc", "route"]);
-  for (const entity of facts.entities) {
-    if (!surfaceKinds.has(entity.kind)) continue;
-    const sentence = cleanLiteralSentence(entity.description);
-    if (sentence) return sentence;
-  }
-
   const countKind = (kind: RefEntity["kind"]) => facts.entities.filter((entity) => entity.kind === kind).length;
   const facets: string[] = [];
   const add = (count: number, singular: string, plural?: string) => {
@@ -1172,10 +1174,13 @@ interface FeatureTierFacts {
 
 /** Deterministic user-facing/internal classification from statically evidenced surface only. */
 function classifyFeatureTier(facts: FeatureTierFacts): FeatureTier {
-  if (facts.flags.some((flag) => flag.maturity !== undefined || flag.label !== undefined || flag.kind === "setting" || flag.kind === "sdk")) return "product";
-  if (facts.entities.some((entity) => entity.kind === "route")) return "product";
-  if (facts.directVisual) return "product";
   const generic = plumbingStem(facts.stem) || plumbingStem(facts.slug);
+  const maturitySeeded = facts.flags.some((flag) => flag.maturity !== undefined);
+  const realRoute = facts.entities.some((entity) => entity.kind === "route" && entity.layout !== true);
+  if (generic && !maturitySeeded && !realRoute) return "internal";
+  if (facts.flags.some((flag) => flag.maturity !== undefined || flag.label !== undefined || flag.kind === "setting" || flag.kind === "sdk")) return "product";
+  if (realRoute) return "product";
+  if (facts.directVisual) return "product";
   if (!generic && facts.entities.some((entity) => entity.kind === "cli-command")) return "product";
   const protocolOperations = facts.entities.filter((entity) => entity.kind === "rpc" || entity.kind === "http-route" || entity.kind === "ipc-channel" || entity.kind === "mcp-tool" || entity.kind === "mcp-resource" || entity.kind === "mcp-prompt").length;
   if (!generic && protocolOperations >= 2) return "product";
@@ -1201,7 +1206,7 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
   };
   const index = buildGraphIndex(input, entitiesById, alias);
   const seeds = collectSeeds(input, index, alias, workspaceById, workspaceSlug);
-  const components = clusterSeeds(seeds, index, workspaceRelated);
+  const components = clusterSeeds(seeds, index, workspaceRelated, input.featureFlags);
   const seededEntityIds = new Set(seeds.map((seed) => seed.entity).filter((id): id is Id => id !== undefined));
   const moduleOf = (path: string) => input.graph.moduleNodeOf(path);
 
@@ -1211,8 +1216,9 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
     for (const directory of assembly.domainDirectories) if (path.startsWith(directory)) return true;
     return false;
   };
+  const flagHubs = flagHubPaths(input.featureFlags);
   const concentratedFlagGates = (flag: FeatureFlag, assembly: ClusterAssembly): boolean => {
-    const paths = new Set((flag.gates ?? []).map((gate) => gate.path));
+    const paths = new Set((flag.gates ?? []).map((gate) => gate.path).filter((path) => !flagHubs.has(path)));
     if (paths.size === 0) return false;
     let near = 0;
     for (const path of paths) if (nearAssemblyPath(assembly, path) && !index.structuralHub(path)) near++;
@@ -1220,7 +1226,7 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
     return near > 0 && (ratio >= TABLE_RATIO_STRONG || (near >= 2 && ratio >= TABLE_RATIO_WEAK));
   };
   const flagPathConnection = (flag: FeatureFlag, assembly: ClusterAssembly): boolean => {
-    const paths = [flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)];
+    const paths = [flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)].filter((path) => !flagHubs.has(path));
     for (const path of paths) {
       if (nearAssemblyPath(assembly, path)) return true;
       for (const neighbor of index.adjacency.get(path) ?? []) {
@@ -1232,7 +1238,9 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
   const normalizedFlagStem = (key: string): string | undefined => normalizeFeatureFlagStem(key, alias);
   const flagsFor = (assembly: ClusterAssembly, slug: string): Id[] => {
     const stem = assembly.stem;
+    const seededKeys = new Set(assembly.seedIndexes.map((seedIndex) => seeds[seedIndex]!).filter((seed) => seed.kind === "feature-flag").map((seed) => seed.value));
     return sorted((input.featureFlags ?? []).filter((flag) => {
+      if (seededKeys.has(flag.key)) return true;
       const flagStem = normalizedFlagStem(flag.key);
       if (flagStem !== undefined && flagStem !== stem && byStem.has(flagStem)) return false;
       if (concentratedFlagGates(flag, assembly)) return true;
@@ -1386,14 +1394,16 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
     const featureEntities = entityList.map((id) => entitiesById.get(id)).filter((entity): entity is RefEntity => entity !== undefined);
     const featureFlags = attachedFlags.map((id) => flagById.get(id)).filter((flag): flag is FeatureFlag => flag !== undefined);
     const featureMachines = sorted(assembly.machineIds).map((id) => machineById.get(id)).filter((machine): machine is StateMachine => machine !== undefined);
-    const primary = primaryFlag(featureFlags, assembly.stem, slug);
+    const seededFlagKeys = new Set(clusterSeeds.filter((seed) => seed.kind === "feature-flag").map((seed) => seed.value));
+    const owningFlags = featureFlags.filter((flag) => seededFlagKeys.has(flag.key) || normalizeFeatureFlagStem(flag.key, alias) === assembly.stem || normalizeFeatureFlagStem(flag.key, alias) === slug);
+    const primary = primaryFlag(owningFlags, assembly.stem, slug);
     const title = labelTitle(primary?.label) ?? structuralTitle;
     const summary = humanFeatureSummary({
       workspaceCount: assembly.workspaces.size,
       moduleCount: assembly.modules.size,
       entityCount: assembly.entityCount,
       entities: featureEntities,
-      flags: featureFlags,
+      flags: owningFlags,
       tableCount: assembly.tableIds.length,
       stateMachines: featureMachines,
       flowCount: assembly.flowIds.size,
@@ -1489,10 +1499,6 @@ function normalizeVisualRoute(route: string): string {
   return `/${parts.join("/")}`.replace(/\/+$/, "") || "/";
 }
 
-function routeWithin(route: string, base: string): boolean {
-  return route === base || (base !== "/" && route.startsWith(`${base}/`));
-}
-
 function visualStem(text: string): string {
   return singularizeDomainStem(featureSlug(text));
 }
@@ -1517,21 +1523,22 @@ export function linkFeatureVisuals(input: LinkFeatureVisualsInput): Feature[] {
   return input.features.map((feature) => {
     const featureEntities = feature.entities.map((id) => entitiesById.get(id)).filter((entity): entity is RefEntity => entity !== undefined);
     const featureFlags = (feature.flags ?? []).map((id) => flagsById.get(id)).filter((flag): flag is FeatureFlag => flag !== undefined);
-    const routePaths = featureEntities.filter((entity) => entity.kind === "route").map((entity) => (entity as Extract<RefEntity, { kind: "route" }>).path);
-    const labelStems = new Set(featureFlags.flatMap((flag) => flag.label ? [visualStem(flag.label)] : []));
+    const routePaths = featureEntities.filter((entity): entity is Extract<RefEntity, { kind: "route" }> => entity.kind === "route" && entity.layout !== true).map((entity) => entity.path);
+    const seededFlagKeys = new Set(feature.seeds.filter((seed) => seed.kind === "feature-flag").map((seed) => seed.value));
+    const owningFlags = featureFlags.filter((flag) => seededFlagKeys.has(flag.key) || normalizeFeatureFlagStem(flag.key) === feature.slug);
+    const labelStems = new Set(owningFlags.flatMap((flag) => flag.label ? [visualStem(flag.label)] : []));
     interface Match { strength: number; flowId: string; stepId: string; title: string; description?: string; route?: string }
     const matches: Match[] = [];
     for (const flow of input.visualFlows) {
       for (const step of flow.steps) {
-        const genericRoute = step.route !== undefined && ["/", "/welcome"].includes(normalizeVisualRoute(step.route));
-        if (genericRoute && feature.slug !== "welcome") continue;
+        if (step.route !== undefined && normalizeVisualRoute(step.route) === "/") continue;
         let strength = 0;
         if (step.route) {
           const visualRoute = normalizeVisualRoute(step.route);
           for (const route of routePaths) {
             const featureRoute = normalizeVisualRoute(route);
-            if ((featureRoute === "/" || featureRoute === "/welcome") && feature.slug !== "welcome") continue;
-            if (routeWithin(visualRoute, featureRoute)) strength = Math.max(strength, 3);
+            if (featureRoute === "/") continue;
+            if (visualRoute === featureRoute) strength = Math.max(strength, 3);
           }
         }
         const stepStems = new Set([visualStem(step.id), visualStem(step.title)]);
@@ -1552,7 +1559,7 @@ export function linkFeatureVisuals(input: LinkFeatureVisualsInput): Feature[] {
       const fallback = input.visualFlows.flatMap((flow) => flow.steps.flatMap((step) => {
         if (!step.route) return [];
         const route = normalizeVisualRoute(step.route);
-        return route.endsWith("/labs") || route.endsWith("/beta") ? [{ strength: 1, flowId: flow.id, stepId: step.id, title: step.title, ...(step.caption ? { description: step.caption } : {}), route: step.route }] : [];
+        return ["labs", "beta", "experimental"].includes(route.split("/").filter(Boolean).at(-1) ?? "") || ["labs", "beta", "experimental"].includes(step.id) ? [{ strength: 1, flowId: flow.id, stepId: step.id, title: step.title, ...(step.caption ? { description: step.caption } : {}), route: step.route }] : [];
       }));
       matches.push(...fallback);
     }
@@ -1566,26 +1573,8 @@ export function linkFeatureVisuals(input: LinkFeatureVisualsInput): Feature[] {
       visuals.push({ flowId: match.flowId, stepId: match.stepId, title: match.title, ...(match.description ? { description: match.description } : {}), ...(match.route ? { route: match.route } : {}) });
     }
     const directVisual = matches.some((match) => match.strength >= 2);
-    const featureMachines = (feature.stateMachines ?? []).map((id) => machinesById.get(id)).filter((machine): machine is StateMachine => machine !== undefined);
-    const summary = humanFeatureSummary({
-      workspaceCount: feature.workspaces.length,
-      moduleCount: feature.modules.length,
-      entityCount: feature.entities.length,
-      entities: featureEntities,
-      flags: featureFlags,
-      tableCount: feature.tables?.length ?? 0,
-      stateMachines: featureMachines,
-      flowCount: feature.flows.length,
-      visuals,
-    });
-    const tier = classifyFeatureTier({
-      stem: feature.slug,
-      slug: feature.slug,
-      entities: featureEntities,
-      flags: featureFlags,
-      directVisual,
-    });
-    const next: Feature = { ...feature, tier, summary };
+    const next: Feature = { ...feature };
+    if (directVisual && feature.tier !== "product" && !plumbingStem(feature.slug)) next.tier = "product";
     if (visuals.length > 0) next.visuals = visuals;
     else delete next.visuals;
     return next;

@@ -155,7 +155,7 @@ describe("summarize", () => {
     expect(featureJob).toBeDefined();
     expect(featureJob?.slice).toMatchObject({
       title: "Workflows",
-      flags: [{ key: "workflowsEnabled", kind: "setting", maturity: "beta", label: "Workflows", description: "Enables workflow automation", defaultValue: false }],
+      flags: [{ key: "workflowsEnabled", kind: "setting", maturity: "beta" }],
       tier: "product",
       visuals: [],
       stateMachines: [],

@@ -980,11 +980,25 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
     feature.entities.forEach((id, j) => ref(entities, "entity", id, `$.features[${i}].entities[${j}]`));
     feature.flows.forEach((id, j) => ref(flows, "flow", id, `$.features[${i}].flows[${j}]`));
     feature.flags?.forEach((id, j) => ref(featureFlags, "feature flag", id, `$.features[${i}].flags[${j}]`));
+    if ((feature.visuals?.length ?? 0) > 4) ctx.fail(`$.features[${i}].visuals`, "invalid-value", "features link at most 4 visual steps");
+    if (!snapshot.visualFlows && (feature.visuals?.length ?? 0) > 0) ctx.fail(`$.features[${i}].visuals`, "dangling-reference", "visual references require snapshot.visualFlows");
+    const seenVisuals = new Set<string>();
     feature.visuals?.forEach((visual, j) => {
-      if (!snapshot.visualFlows) return;
+      const key = `${visual.flowId}\0${visual.stepId}`;
+      if (seenVisuals.has(key)) ctx.fail(`$.features[${i}].visuals[${j}]`, "duplicate-id", `duplicate visual reference "${visual.flowId}/${visual.stepId}"`);
+      seenVisuals.add(key);
       const steps = visualSteps.get(visual.flowId);
-      if (!steps) ctx.fail(`$.features[${i}].visuals[${j}].flowId`, "dangling-reference", `unknown visual flow "${visual.flowId}"`);
-      else if (!steps.has(visual.stepId)) ctx.fail(`$.features[${i}].visuals[${j}].stepId`, "dangling-reference", `unknown step "${visual.stepId}" in visual flow "${visual.flowId}"`);
+      if (!steps) {
+        ctx.fail(`$.features[${i}].visuals[${j}].flowId`, "dangling-reference", `unknown visual flow "${visual.flowId}"`);
+        return;
+      }
+      if (!steps.has(visual.stepId)) {
+        ctx.fail(`$.features[${i}].visuals[${j}].stepId`, "dangling-reference", `unknown step "${visual.stepId}" in visual flow "${visual.flowId}"`);
+        return;
+      }
+      const step = snapshot.visualFlows?.find((flow) => flow.id === visual.flowId)?.steps.find((candidate) => candidate.id === visual.stepId);
+      if (step && visual.title !== step.title) ctx.fail(`$.features[${i}].visuals[${j}].title`, "invalid-value", `visual title "${visual.title}" does not match referenced step title "${step.title}"`);
+      if (step && visual.route !== undefined && visual.route !== step.route) ctx.fail(`$.features[${i}].visuals[${j}].route`, "invalid-value", `visual route "${visual.route}" does not match referenced step route`);
     });
     feature.tables?.forEach((id, j) => {
       ref(entities, "entity", id, `$.features[${i}].tables[${j}]`);

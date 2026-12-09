@@ -189,6 +189,27 @@ describe("validateSnapshot", () => {
   });
 
 
+
+  it("rejects duplicate, unmatched, orphaned, and excessive visual references", () => {
+    const result = validateMutated((s) => {
+      s.visualFlows = [{ id: "tour", title: "Tour", source: "capture", steps: [{ id: "one", title: "One", route: "/one", images: {} }] }];
+      const visual = { flowId: "tour", stepId: "one", title: "Wrong", route: "/wrong" };
+      s.features = [{ id: "feature:workflow", slug: "workflow", title: "Workflows", seeds: [], workspaces: [], modules: [], entities: [], flows: [], visuals: [visual, visual, { ...visual, stepId: "two", title: "Two" }, { flowId: "tour", stepId: "one", title: "One" }, { flowId: "tour", stepId: "one", title: "One" }] }];
+    });
+    expect(errorsOf(result)).toEqual(expect.arrayContaining([
+      "invalid-value $.features[0].visuals",
+      "duplicate-id $.features[0].visuals[1]",
+      "invalid-value $.features[0].visuals[0].title",
+      "invalid-value $.features[0].visuals[0].route",
+      "dangling-reference $.features[0].visuals[2].stepId",
+    ]));
+    const absent = validateMutated((s) => {
+      delete s.visualFlows;
+      s.features = [{ id: "feature:workflow", slug: "workflow", title: "Workflows", seeds: [], workspaces: [], modules: [], entities: [], flows: [], visuals: [{ flowId: "tour", stepId: "one", title: "One" }] }];
+    });
+    expect(errorsOf(absent)).toContain("dangling-reference $.features[0].visuals");
+  });
+
   it("rejects invalid feature tiers", () => {
     const result = validateMutated((s) => {
       s.features = [{ id: "feature:workflow", slug: "workflow", title: "Workflows", seeds: [], workspaces: [], modules: [], entities: [], flows: [], tier: "customer" }];

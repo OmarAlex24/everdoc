@@ -1,4 +1,4 @@
-import { formatFlagDefault, formatTypeShape, makeEntityId, rankFeatures, renderStateMachineDiagram, splitFeaturesByTier, REF_ENTITY_KINDS, repoWebUrl, resolveFeatureFlags, type Feature, type Flow, type GraphEdge, type GraphView, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape, type VisualFlow, type Workspace } from "@everdoc/ir";
+import { formatFlagDefault, formatTypeShape, makeEntityId, rankFeatures, renderStateMachineDiagram, splitFeaturesByTier, compareFeatureTiers, REF_ENTITY_KINDS, repoWebUrl, resolveFeatureFlags, type Feature, type Flow, type GraphEdge, type GraphView, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape, type VisualFlow, type Workspace } from "@everdoc/ir";
 import { comparePagePath } from "./diff-md.js";
 import { canonicalUrl, renderComparePage, withFrontmatter, type MarkdownPageOptions } from "./frontmatter.js";
 import { renderFindingsPage, renderInsightsPage, renderRulesPage, renderSkillMarkdown } from "./guardrails.js";
@@ -461,7 +461,7 @@ function changesPage(ctx: Ctx): string {
     for (const bucket of changelog) {
       lines.push(`### ${bucket.label} (${bucket.counts.commits} commit${bucket.counts.commits === 1 ? "" : "s"})`, "");
       lines.push(`${bucket.kind === "release" ? "Release" : "Window"} · ${bucket.date.slice(0, 10)} · ${bucket.counts.breaking} breaking, ${bucket.counts.features} feature${bucket.counts.features === 1 ? "" : "s"}, ${bucket.counts.fixes} fix${bucket.counts.fixes === 1 ? "" : "es"}.`, "");
-      const orderedGroups = [...bucket.groups].sort((a, b) => (((a.tier ?? "product") === "product" ? 0 : 1) - ((b.tier ?? "product") === "product" ? 0 : 1)));
+      const orderedGroups = [...bucket.groups].sort((a, b) => compareFeatureTiers(a.tier, b.tier));
       for (const group of orderedGroups) {
         const featureSlug = group.featureId ? ctx.plan.features.get(group.featureId) : undefined;
         const title = featureSlug ? `[${group.title}](features/${featureSlug}.md)` : group.title;
