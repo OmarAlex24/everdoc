@@ -445,8 +445,8 @@ function collectSeeds(
     if (entity) {
       if (!index.structuralHub(entity.source.path)) paths.add(entity.source.path);
       for (const link of index.linksByEntity.get(entity.id) ?? []) if (!index.structuralHub(link.source.path)) paths.add(link.source.path);
-    } else if (source && !index.structuralHub(source.path)) paths.add(source.path);
-    if (paths.size === 0 && !entity) return undefined;
+    } else if (kind !== "feature-flag" && source && !index.structuralHub(source.path)) paths.add(source.path);
+    if (paths.size === 0 && !entity && kind !== "feature-flag") return undefined;
     if (paths.size > SEED_PATH_CAP) {
       const keep = new Set([...paths].sort(cmp).slice(0, SEED_PATH_CAP));
       paths.clear();
@@ -462,13 +462,13 @@ function collectSeeds(
   // labeled runtime switch is user-facing evidence even when its implementation is buried in
   // a large shared subsystem. Gate paths carry ownership evidence; the declaration path is a
   // last-resort anchor for declared-but-ungated flags.
+  const flagHubs = flagHubPaths(input.featureFlags);
   for (const flag of [...(input.featureFlags ?? [])].sort((a, b) => cmp(a.id, b.id))) {
     if (!productFacingFlag(flag)) continue;
     const stem = normalizeFeatureFlagStem(flag.key, alias);
     if (!stem) continue;
-    const hubs = flagHubPaths(input.featureFlags);
-    const gatePaths = sorted((flag.gates ?? []).map((gate) => gate.path).filter((path) => !index.structuralHub(path) && !hubs.has(path)));
-    const declarationFallback = (gatePaths.length === 0 || !index.structuralHub(flag.source.path)) && !hubs.has(flag.source.path) ? [flag.source.path] : [];
+    const gatePaths = sorted((flag.gates ?? []).map((gate) => gate.path).filter((path) => !index.structuralHub(path) && !flagHubs.has(path)));
+    const declarationFallback = (gatePaths.length === 0 || !index.structuralHub(flag.source.path)) && !flagHubs.has(flag.source.path) ? [flag.source.path] : [];
     const seed = addSeed("feature-flag", stem, flag.source, undefined, sorted([...gatePaths, ...declarationFallback]), 4);
     if (!seed) continue;
     seed.value = flag.key;
@@ -1030,7 +1030,7 @@ function attachFlagSeedEntities(
       }
       const flagWorkspaces = new Set<Id>();
       if (flag.workspace) flagWorkspaces.add(flag.workspace);
-      for (const path of anchors) {
+      for (const path of [flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)]) {
         const workspace = input.workspaceOf(path)?.id;
         if (workspace) flagWorkspaces.add(workspace);
       }
@@ -1317,6 +1317,7 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
       const machine = input.stateMachines.find((candidate) => candidate.id === id);
       if (machine?.workspace) assembly.workspaces.add(machine.workspace);
     }
+    for (const ws of seedWorkspaces) assembly.workspaces.add(ws);
 
     const kinds = new Set([...entityIds].map((id) => entitiesById.get(id)?.kind).filter((kind): kind is RefEntity["kind"] => kind !== undefined));
     assembly.protocolCount = [...entityIds].filter((id) => {
@@ -1495,7 +1496,10 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
 
 function normalizeVisualRoute(route: string): string {
   const withoutQuery = route.split(/[?#]/, 1)[0] ?? route;
-  const parts = withoutQuery.split("/").filter(Boolean).filter((part) => !part.startsWith(":") && !part.startsWith("$") && !(part.startsWith("[") && part.endsWith("]")));
+  const parts = withoutQuery
+    .split("/")
+    .filter(Boolean)
+    .map((part) => (part.startsWith(":") || part.startsWith("$") || (part.startsWith("[") && part.endsWith("]")) ? "*" : part));
   return `/${parts.join("/")}`.replace(/\/+$/, "") || "/";
 }
 

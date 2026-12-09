@@ -711,7 +711,7 @@ describe("product feature flags, visuals, tiers, and summaries", () => {
         src("apps/server/src/orchestration/tools.ts", 12),
       ],
     };
-    const groupFlow: Flow = { id: makeEntityId("flow", "board-group-tool"), title: "Inspect a board group", pinned: false, trigger: { kind: "mcp", label: "Thread group", entity: groupTool.id }, steps: [] };
+    const groupFlow: Flow = { id: makeEntityId("flow", "board-group-tool"), title: "Inspect a board group", pinned: false, trigger: { kind: "mcp", label: "Board group", entity: groupTool.id }, steps: [] };
     const result = harness(entities, links, [], [groupFlow], [], [], [], [flag]);
     const group = result.features.find((feature) => feature.slug === "board-group");
     const orchestration = result.features.find((feature) => feature.slug === "orchestration");
@@ -731,6 +731,65 @@ describe("product feature flags, visuals, tiers, and summaries", () => {
     const assembled = buildFeatureChangelog({ history, features: result.features, files: result.files, changeLog: [{ sha: "b".repeat(40), subject: history.commits[0]!.subject, date: history.commits[0]!.date, body: "", files: ["apps/server/src/orchestration/tools.ts"] }] });
     expect(assembled.commits[0]?.features).toContain(group?.id);
     expect(assembled.changelog[0]?.groups.find((entry) => entry.featureId === group?.id)?.tier).toBe("product");
+  });
+
+  it("still seeds a standalone product feature when a maturity flag is declared and gated only inside flag-hub files", () => {
+    const groupSchema: RefEntity = {
+      id: makeEntityId("schema", "BoardGroup"),
+      kind: "schema",
+      name: "BoardGroup",
+      source: src("packages/contracts/src/orchestration.ts", 20),
+      workspace: makeEntityId("workspace", "@acme/contracts"),
+      shape,
+      shapeHash: computeShapeHash(shape),
+    };
+    const groupTool: RefEntity = {
+      id: makeEntityId("mcp-tool", "acme_board_group"),
+      kind: "mcp-tool",
+      name: "acme_board_group",
+      source: src("apps/server/src/mcp/tools.ts", 10),
+      workspace: makeEntityId("workspace", "@acme/server"),
+    };
+    const exportRpc = rpc("export.run", "packages/contracts/src/export.ts");
+    const reportRpc = rpc("report.run", "packages/contracts/src/report.ts");
+    const entities: RefEntity[] = [groupSchema, groupTool, exportRpc, reportRpc];
+    const links: ResolvedLink[] = [
+      link(exportRpc.id, "define", "packages/contracts/src/export.ts"),
+      link(exportRpc.id, "handle", "apps/server/src/export/handler.ts"),
+      link(reportRpc.id, "define", "packages/contracts/src/report.ts"),
+      link(reportRpc.id, "handle", "apps/server/src/report/handler.ts"),
+      link(groupTool.id, "define", "apps/server/src/mcp/tools.ts"),
+    ];
+    // Four flags declared in settings.ts and three gated in McpServer.ts -> both files are flag hubs!
+    const flags: FeatureFlag[] = [
+      { id: makeEntityId("feature-flag", "boardGroupsEnabled"), key: "boardGroupsEnabled", label: "Board groups", description: "Group related boards in the sidebar.", maturity: "beta", kind: "setting", source: src("packages/contracts/src/settings.ts", 5), workspace: makeEntityId("workspace", "@acme/contracts"), gates: [src("apps/server/src/mcp/McpServer.ts", 20)] },
+      { id: makeEntityId("feature-flag", "exportEnabled"), key: "exportEnabled", label: "Export", maturity: "beta", kind: "setting", source: src("packages/contracts/src/settings.ts", 10), workspace: makeEntityId("workspace", "@acme/contracts"), gates: [src("apps/server/src/mcp/McpServer.ts", 21)] },
+      { id: makeEntityId("feature-flag", "reportEnabled"), key: "reportEnabled", label: "Report", maturity: "beta", kind: "setting", source: src("packages/contracts/src/settings.ts", 15), workspace: makeEntityId("workspace", "@acme/contracts"), gates: [src("apps/server/src/mcp/McpServer.ts", 22)] },
+      { id: makeEntityId("feature-flag", "remoteHostsEnabled"), key: "remoteHostsEnabled", label: "Remote hosts", description: "Lease remote device hosts.", maturity: "alpha", kind: "setting", source: src("packages/contracts/src/settings.ts", 20), workspace: makeEntityId("workspace", "@acme/contracts") },
+    ];
+    const result = harness(entities, links, [], [], [], [], [], flags);
+    const boardGroup = result.features.find((feature) => feature.slug === "board-group");
+    const remoteHost = result.features.find((feature) => feature.slug === "remote-host");
+    const exportFeature = result.features.find((feature) => feature.slug === "export");
+    expect(boardGroup).toBeDefined();
+    expect(boardGroup?.tier).toBe("product");
+    expect(boardGroup?.title).toBe("Board groups");
+    expect(boardGroup?.summary).toBe("Group related boards in the sidebar.");
+    expect(boardGroup?.flags).toEqual([makeEntityId("feature-flag", "boardGroupsEnabled")]);
+    expect(boardGroup?.entities).toEqual(expect.arrayContaining([groupSchema.id, groupTool.id]));
+    expect(remoteHost).toBeDefined();
+    expect(remoteHost?.tier).toBe("product");
+    expect(remoteHost?.flags).toEqual([makeEntityId("feature-flag", "remoteHostsEnabled")]);
+    expect(exportFeature?.flags).toEqual([makeEntityId("feature-flag", "exportEnabled")]);
+    expect(exportFeature?.flags).not.toContain(makeEntityId("feature-flag", "boardGroupsEnabled"));
+  });
+
+  it("does not collapse dynamic child routes like /settings/$section onto the parent /settings visual step", () => {
+    const dynRoute: RefEntity = { id: makeEntityId("route", "/settings/$section"), kind: "route", name: "/settings/$section", path: "/settings/$section", source: src("apps/web/src/routes/settings.$section.tsx", 1) };
+    const feature: Feature = { id: makeEntityId("feature", "custom-section"), slug: "custom-section", title: "Custom Section", tier: "product", seeds: [{ kind: "route-prefix", value: "settings" }], workspaces: [], modules: [], entities: [dynRoute.id], flows: [] };
+    const visualFlows: VisualFlow[] = [{ id: "settings", title: "Settings", source: "capture", steps: [{ id: "root", title: "Settings home", route: "/settings", images: {} }] }];
+    const [linked] = linkFeatureVisuals({ features: [feature], visualFlows, entities: [dynRoute] });
+    expect(linked?.visuals).toBeUndefined();
   });
 
   it("prefers a human flag label for an owned workflow feature", () => {

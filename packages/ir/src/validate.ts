@@ -998,6 +998,7 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
       }
       const step = snapshot.visualFlows?.find((flow) => flow.id === visual.flowId)?.steps.find((candidate) => candidate.id === visual.stepId);
       if (step && visual.title !== step.title) ctx.fail(`$.features[${i}].visuals[${j}].title`, "invalid-value", `visual title "${visual.title}" does not match referenced step title "${step.title}"`);
+      if (step && visual.description !== undefined && visual.description !== step.caption) ctx.fail(`$.features[${i}].visuals[${j}].description`, "invalid-value", `visual description does not match referenced step caption`);
       if (step && visual.route !== undefined && visual.route !== step.route) ctx.fail(`$.features[${i}].visuals[${j}].route`, "invalid-value", `visual route "${visual.route}" does not match referenced step route`);
     });
     feature.tables?.forEach((id, j) => {
