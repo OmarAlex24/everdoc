@@ -225,6 +225,43 @@ describe("Effect packs", () => {
     expect(entities.get("external-process:git")).toMatchObject({ args: ["status", "--short"] });
   });
 
+  it("preserves optionality and descriptions on Zod raw-shape MCP tool inputSchema fields", async () => {
+    const { entities } = await run(
+      {
+        "mcp.ts": `
+          import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+          import { z } from "zod";
+          const server = new McpServer({ name: "acme", version: "1.0.0" });
+          const TIERS = ["product", "internal"] as const;
+          server.registerTool(
+            "list_items",
+            {
+              description: "List items",
+              inputSchema: {
+                id: z.string().min(1),
+                tier: z.enum(TIERS).optional().describe("Only one tier."),
+              },
+            },
+            async () => ({ content: [] }),
+          );
+        `,
+      },
+      [schemasExtractor, mcpExtractor],
+    );
+    const tool = entities.get("mcp-tool:list_items");
+    expect(tool).toMatchObject({
+      description: "List items",
+      input: {
+        kind: "object",
+        fields: [
+          { name: "id" },
+          { name: "tier", optional: true, description: "Only one tier." },
+        ],
+      },
+    });
+    expect((tool as { input?: { kind: string; fields?: Array<{ name: string; optional?: boolean }> } })?.input?.fields?.[0]?.optional).toBeUndefined();
+  });
+
   it("pairs Electron webContents.ipc handlers with ipcRenderer callers", async () => {
     const { entities, linkCount } = await run(
       {

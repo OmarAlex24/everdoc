@@ -1,8 +1,7 @@
-import { REF_ENTITY_KINDS, type RefEntityKind } from "@everdoc/ir";
+import { rankFeatures, REF_ENTITY_KINDS, type RefEntityKind } from "@everdoc/ir";
 import { channelDataFiles, channelDataPath } from "./channel-data.js";
 import { channelContext, comparePair, type ChannelContext } from "./context.js";
 import type { SiteData } from "./data.js";
-import { hasFeatures, rankFeatures } from "./features.js";
 
 export type RouteKind =
   | "root"
@@ -84,9 +83,10 @@ export function channelRoutes(ctx: ChannelContext): SiteRoute[] {
   add("flows", "flows");
   for (const flow of snapshot.flows) if (plan.flowPages.has(flow.id)) add(`flows/${plan.flows.get(flow.id)}`, "flow", plan.flows.get(flow.id));
   // Vertical features only exist on snapshots that have them: zero-feature repositories get no index and no sidebar entry.
-  if (hasFeatures(snapshot)) {
+  const features = rankFeatures(snapshot.features);
+  if (features.length > 0) {
     add("features", "features");
-    for (const feature of rankFeatures(snapshot.features)) {
+    for (const feature of features) {
       const name = plan.features.get(feature.id);
       if (name) add(`features/${name}`, "feature", name);
     }

@@ -24,6 +24,38 @@ for (const button of document.querySelectorAll("[data-open-llms]")) {
   });
 }
 
+/** The element ID a fragment (`#id`, percent-encoded or not) names; empty for a malformed one such as `#%`. */
+const fragmentId = (hash: string): string => {
+  try {
+    return decodeURIComponent(hash.replace(/^#/, ""));
+  } catch {
+    return "";
+  }
+};
+
+// A fragment link into a closed disclosure (a feature's technical reference, or a section inside it)
+// opens the disclosure and its ancestors first, then scrolls to the target. Same-page links run it
+// on click too: following a link to the hash already in the URL fires no `hashchange`, so a
+// reference closed by hand would otherwise stay closed.
+const reveal = (hash: string) => {
+  const id = fragmentId(hash);
+  const target = id ? document.getElementById(id) : null;
+  let opened = false;
+  for (let node: Element | null = target; node; node = node.parentElement) {
+    if (node instanceof HTMLDetailsElement && !node.open) {
+      node.open = true;
+      opened = true;
+    }
+  }
+  if (opened) target?.scrollIntoView();
+};
+reveal(window.location.hash);
+window.addEventListener("hashchange", () => reveal(window.location.hash));
+document.addEventListener("click", (event) => {
+  const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#"]') : null;
+  if (link) reveal(link.getAttribute("href") ?? "");
+});
+
 // Copy buttons on rendered code blocks: in the language header when there is one.
 const COPY_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
 const CHECK_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
@@ -58,7 +90,7 @@ window.addEventListener("everdoc:toc", (event) => {
   for (const link of toc?.querySelectorAll<HTMLAnchorElement>("a") ?? []) link.dataset["active"] = String(link.getAttribute("href") === `#${id}`);
 });
 if (toc && "IntersectionObserver" in window) {
-  const fragment = (link: Element) => decodeURIComponent((link.getAttribute("href") ?? "").slice(1));
+  const fragment = (link: Element) => fragmentId(link.getAttribute("href") ?? "");
   const links = [...toc.querySelectorAll<HTMLAnchorElement>("a")];
   const targets = links.map((link) => (fragment(link) ? document.getElementById(fragment(link)) : null)).filter((target): target is HTMLElement => target !== null);
   const visible = new Set<Element>();

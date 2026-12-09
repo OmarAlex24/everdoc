@@ -1,4 +1,4 @@
-import { computeBlastRadius, entityShapes, formatTypeShape, makeEntityId, rankFeatures, shapeReferences, refEntityKindLabel, resolveFeatureFlags, FINDING_TIERS, type FindingTier, type Hotspot, type RuleCategory, type Flow, type GraphEdge, type GraphNode, type RefEntity, type Snapshot, type SourceRef, type TypeShape, type Workspace } from "@everdoc/ir";
+import { computeBlastRadius, entityShapes, FEATURE_TIERS, formatTypeShape, makeEntityId, rankFeatures, shapeReferences, refEntityKindLabel, resolveFeatureFlags, FINDING_TIERS, type FindingTier, type Hotspot, type RuleCategory, type Flow, type GraphEdge, type GraphNode, type RefEntity, type Snapshot, type SourceRef, type TypeShape, type Workspace } from "@everdoc/ir";
 import { flowDocPath, permalink, planPages } from "@everdoc/llms";
 
 export const SEARCH_TYPES = ["entity", "workspace", "flow", "doc"] as const;
@@ -450,9 +450,9 @@ export function rulesOf(snapshot: Snapshot, category?: RuleCategory) {
 }
 
 /** Feature index ranked by structural score, with counts and docs links. */
-export function featuresOf(snapshot: Snapshot, channel: string, options: { limit?: number; offset?: number } = {}) {
+export function featuresOf(snapshot: Snapshot, channel: string, options: { limit?: number; offset?: number; tier?: (typeof FEATURE_TIERS)[number] } = {}) {
   const plan = planPages(snapshot);
-  const all = rankFeatures(snapshot.features);
+  const all = rankFeatures(snapshot.features).filter((feature) => !options.tier || (feature.tier ?? "product") === options.tier);
   const start = options.offset ?? 0;
   const limit = options.limit ?? 50;
   return {
@@ -465,6 +465,8 @@ export function featuresOf(snapshot: Snapshot, channel: string, options: { limit
       slug: feature.slug,
       title: feature.title,
       summary: feature.summary,
+      tier: feature.tier ?? "product",
+      visuals: feature.visuals ?? [],
       score: feature.score,
       workspaces: feature.workspaces.length,
       entities: feature.entities.length,
@@ -500,6 +502,8 @@ export function featureDetails(snapshot: Snapshot, channel: string, query: strin
   return {
     channel,
     ...featureWithoutFlagIds,
+    tier: feature.tier ?? "product",
+    visuals: (feature.visuals ?? []).map((visual) => ({ ...visual, docs: `docs://${channel}/walkthroughs/${visual.flowId}.md#${visual.stepId}` })),
     ...(flagIds?.length ? { flags: resolveFeatureFlags(snapshot, feature) } : {}),
     workspaces: feature.workspaces.map((id) => ({ id, name: workspaces.get(id)?.name ?? id, path: workspaces.get(id)?.path ?? "" })),
     entities: feature.entities.map((id) => {

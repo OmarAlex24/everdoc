@@ -42,7 +42,7 @@ import { detectFamilies } from "./families.js";
 import { traceFlows, type FlowLink } from "./flows.js";
 import { commitDate } from "./git.js";
 import { buildFeatureChangelog } from "./changelog.js";
-import { buildFeatures } from "./features.js";
+import { buildFeatures, linkFeatureVisuals } from "./features.js";
 import { buildGraph, type FileImport, type ResolvedLink } from "./graph.js";
 import { collectHistory, collectReleaseMembership, lastModified, readChangeLog } from "./history.js";
 import { analyzeChanges, CODE_FILE, computeInsights, INSIGHTS_WINDOW_COMMITS } from "./insights.js";
@@ -603,6 +603,21 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   time("insights-history");
 
   const allFlows = [...flows, ...extraFlows];
+
+  // 12c. Visual walkthroughs (static images and `everdoc capture` screenshots). They are
+  // loaded before feature history assembly so direct screen matches participate in tiers.
+  const visualFlows = await ingestVisualFlows({
+    flows: config.visualFlows,
+    channel: lock.name,
+    commit: lock.commit,
+    repoDir: tree.repoDir,
+    configDir: config.configDir ?? process.cwd(),
+    workDir: options.workDir,
+    entities: sortedEntities,
+    report: (diagnostic) => diagnostics.push(diagnostic),
+  });
+  time("visuals");
+
   const featureBuild = buildFeatures({
     config,
     workspaces,
@@ -617,7 +632,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
     files: trackedPaths,
     workspaceOf: workspaceOfPath,
   });
-  let featureList = featureBuild.features;
+  let featureList = linkFeatureVisuals({ features: featureBuild.features, visualFlows, entities: sortedEntities, featureFlags, stateMachines });
   if (history) {
     const releaseMembership = collectReleaseMembership(tree.repoDir, history.releases ?? []);
     const assembled = buildFeatureChangelog({ history, features: featureList, files: featureBuild.files, changeLog, releaseMembership });
@@ -625,19 +640,6 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
     history = { ...history, commits: assembled.commits, changelog: assembled.changelog };
   }
   time("features");
-
-  // 12c. Visual walkthroughs (static images and `everdoc capture` screenshots).
-  const visualFlows = await ingestVisualFlows({
-    flows: config.visualFlows,
-    channel: lock.name,
-    commit: lock.commit,
-    repoDir: tree.repoDir,
-    configDir: config.configDir ?? process.cwd(),
-    workDir: options.workDir,
-    entities: sortedEntities,
-    report: (diagnostic) => diagnostics.push(diagnostic),
-  });
-  time("visuals");
 
   // 13. Diagnostics for unresolved sink keys (aggregated per sink).
   const unresolved = new Map<string, { count: number; first: SourceRef; fact: string }>();

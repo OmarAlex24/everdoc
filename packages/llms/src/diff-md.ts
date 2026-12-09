@@ -1,4 +1,4 @@
-import { REF_ENTITY_KINDS, refEntityKindLabel, repoWebUrl, type CommitEvidence, type EntityChange, type NoteItem, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
+import { compareFeatureTiers, REF_ENTITY_KINDS, refEntityKindLabel, repoWebUrl, type CommitEvidence, type EntityChange, type NoteItem, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
 import { capitalize, code, shortSha, table } from "./plan.js";
 
 export interface DiffMarkdownOptions {
@@ -56,7 +56,7 @@ export function renderDiffMarkdown(diff: SnapshotDiff, options: DiffMarkdownOpti
   const { severity, graph, flows, docs } = diff.summary;
   lines.push(`Severity: **${severity.breaking} breaking**, ${severity.notable} notable, ${severity.patch} patch. Graph: +${graph.nodesAdded}/-${graph.nodesRemoved} nodes, +${graph.edgesAdded}/-${graph.edgesRemoved} edges, ${graph.layerViolationsIntroduced} new layer violations. Flows: +${flows.added}/-${flows.removed}, ${flows.modified} changed. Docs: ${docs.becameStale} became stale, ${docs.fixed} fixed.`, "");
 
-  const featureDiffs = diff.features ?? [];
+  const featureDiffs = [...(diff.features ?? [])].sort((a, b) => compareFeatureTiers(a.tier, b.tier));
   if (featureDiffs.length > 0) {
     const updated = featureDiffs.filter((feature) => feature.status !== "removed");
     const removed = featureDiffs.filter((feature) => feature.status === "removed");

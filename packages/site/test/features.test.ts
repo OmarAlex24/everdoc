@@ -10,7 +10,7 @@ import { sidebarGroups } from "../src/lib/sidebar.js";
 import { drawableStateMachine, labelBox, layoutStateMachine, MAX_DIAGRAM_STATES, mergedEventLabel, overlaps, type StateLayout } from "../src/lib/state-diagram.js";
 import { MAX_EMPTY_QUERY_FEATURES } from "../src/lib/search-query.js";
 import { CompareFeatures } from "../src/views/compare.js";
-import { FeatureBody, FeatureSummary, FeaturesIndex, featureModel, MAX_FEATURE_MODULES, MAX_FEATURE_ROWS, MAX_FEATURE_SCHEMAS, MAX_FLAG_GATES } from "../src/views/features.js";
+import { FeatureBody, FeatureHero, FeaturesIndex, featureModel, MAX_FEATURE_MODULES, MAX_FEATURE_ROWS, MAX_FEATURE_SCHEMAS, MAX_FLAG_GATES } from "../src/views/features.js";
 import { HomeBody, HomeHero } from "../src/views/home.js";
 import { ChangesView } from "../src/views/project.js";
 
@@ -269,24 +269,27 @@ describe("feature view model", () => {
 });
 
 describe("feature pages", () => {
-  it("renders the index ranked by score with facts and diff badges", () => {
+  it("renders the index ranked by score as showcase cards with a description, diff pills, and a quiet footer", () => {
     const markup = html(createElement(FeaturesIndex, { ctx: channelContext(twoChannels(), "nightly") }));
     expect(markup.indexOf(">Workflow<")).toBeLessThan(markup.indexOf(">Billing<"));
     expect(markup).toContain('href="/nightly/features/workflow"');
-    expect(markup).toContain("Expanded since Stable");
-    expect(markup).toContain("New since Stable");
-    expect(markup).toContain('<code class="ui-site-2">workflows</code> RPCs');
-    expect(markup).toMatch(/<strong>2<\/strong>RPCs/);
-    expect(markup).toContain("2 workspaces: server · web");
+    expect(markup).toContain('title="Expanded since Stable: +1 entity · +1 table"');
+    expect(markup).toContain('title="New since Stable: feature added"');
+    // The extracted summary is the description; the footer names where the feature starts and its API count.
+    expect(markup).toContain('<p class="ft-pdesc">2 workspaces · 7 entities · 4 protocol entries · 1 table · 1 state machine · 1 flow</p>');
+    expect(markup).toContain('<p class="ft-pfoot"><code>/workflows/$id</code><span>3 APIs</span></p>');
+    // Billing has no summary: it is described by what it was clustered from.
+    expect(markup).toContain('Clustered from <code class="ui-site-2">billing</code> RPCs.');
     expect(markup).toContain('href="/compare/stable...nightly#features"');
   });
 
   it("renders the vertical slice: routes, API, tables with reader/writer context, an SVG state machine, config, flows, docs, and changes", () => {
     const ctx = channelContext(twoChannels(), "nightly");
     const model = featureModel(ctx, workflow);
-    expect(model.sections.map((section) => section.id)).toEqual(["slice", "entrypoints", "api", "implementation", "persistence", "state-machines", "configuration", "flows", "related", "changes"]);
-    const markup = html(createElement("div", null, createElement(FeatureSummary, { ctx, model }), createElement(FeatureBody, { ctx, model, md: "nightly/features/workflow.md" })));
-    expect(markup).toContain('<h2 id="api"');
+    expect(model.sections.map((section) => section.id)).toEqual(["enable", "slice", "state-machines", "changes", "technical-reference"]);
+    expect(model.technical.map((section) => section.id)).toEqual(["entrypoints", "api", "persistence", "flows", "implementation", "configuration", "related", "seeds"]);
+    const markup = html(createElement("div", null, createElement(FeatureHero, { ctx, model }), createElement(FeatureBody, { ctx, model, md: "nightly/features/workflow.md" })));
+    expect(markup).toContain('<h3 id="api"');
     expect(markup).toContain("/workflows/$id");
     expect(markup).toContain("workflows.create");
     expect(markup).toContain("2 columns · 2 readers · 1 writer · sqlite");
@@ -340,7 +343,7 @@ describe("feature page honesty", () => {
     const markup = html(createElement(FeatureBody, { ctx, model, md: "stable/features/jobs.md" }));
     const markdown = renderMarkdownPages(snapshot)["features/jobs.md"] as string;
     // Each "+N more … in the Markdown page" belongs to a section; that section's every entry is in the Markdown page.
-    const claims = [...markup.matchAll(/the Markdown page<\/a>/g)].map((match) => [...markup.slice(0, match.index).matchAll(/<h2 id="([^"]+)"/g)].at(-1)?.[1]);
+    const claims = [...markup.matchAll(/the Markdown page<\/a>/g)].map((match) => [...markup.slice(0, match.index).matchAll(/<h[23] id="([^"]+)"/g)].at(-1)?.[1]);
     expect(claims).toEqual(["api"]);
     const listed: Record<string, string[]> = { entrypoints: model.facts.routes.map((entity) => entity.name), api: model.facts.endpoints.map((entity) => entity.name), persistence: model.facts.tableEntities.map((entity) => entity.name), configuration: model.facts.config.map((entity) => entity.name), flows: model.flows.map((flow) => flow.title) };
     for (const section of claims) for (const name of listed[section as string] ?? ["(unlisted section)"]) expect(markdown, `${section}: ${name}`).toContain(name);
@@ -351,14 +354,19 @@ describe("feature page honesty", () => {
     expect(markdown).not.toContain("JobShape20");
   });
 
-  it("leaves the How it works overview, and its outline entry, out of an empty feature", () => {
+  it("leaves the How it works schematic, and its outline entry, out of an empty feature", () => {
     const empty: Feature = { id: makeEntityId("feature", "empty"), slug: "empty", title: "Empty", seeds: [], workspaces: [], modules: [], entities: [], flows: [] };
     const snapshot = featured({ features: [empty, workflow] });
     const ctx = channelContext(site([{ name: "stable", label: "Stable", snapshot }]), "stable");
     const model = featureModel(ctx, empty);
-    expect(model.sections).toEqual([]);
-    expect(html(createElement(FeatureBody, { ctx, model }))).not.toContain('id="slice"');
-    expect(featureModel(ctx, workflow).sections[0]).toEqual({ id: "slice", label: "How it works" });
+    // Only the (empty) technical reference remains, so the hero's jump link still has a target.
+    expect(model.sections).toEqual([{ id: "technical-reference", label: "Technical reference" }]);
+    expect(model.technical).toEqual([]);
+    const markup = html(createElement(FeatureBody, { ctx, model }));
+    expect(markup).not.toContain('id="slice"');
+    expect(markup).not.toContain("<svg");
+    expect(markup).toContain('id="technical-reference"');
+    expect(featureModel(ctx, workflow).sections.map((section) => section.id)).toContain("slice");
   });
 });
 
@@ -394,11 +402,10 @@ describe("feature flags and AI summaries", () => {
   it("renders Activation & feature flags with label, key, maturity, kind, default, description, source, and gates", () => {
     const { snapshot, ctx } = flagged();
     const model = featureModel(ctx, snapshot.features?.[1] as Feature);
-    expect(model.sections.map((section) => section.id)).toContain("flags");
-    expect(model.sections.find((section) => section.id === "flags")).toEqual({ id: "flags", label: "Activation & feature flags" });
-    expect(model.sections.map((section) => section.id).indexOf("flags")).toBe(model.sections.map((section) => section.id).indexOf("configuration") + 1);
-    const markup = html(createElement("div", null, createElement(FeatureSummary, { ctx, model }), createElement(FeatureBody, { ctx, model, md: "stable/features/workflow.md" })));
-    expect(markup).toContain('<h2 id="flags"');
+    expect(model.technical.find((section) => section.id === "flags")).toEqual({ id: "flags", label: "Feature flags" });
+    expect(model.technical.map((section) => section.id).indexOf("flags")).toBe(model.technical.map((section) => section.id).indexOf("configuration") + 1);
+    const markup = html(createElement("div", null, createElement(FeatureHero, { ctx, model }), createElement(FeatureBody, { ctx, model, md: "stable/features/workflow.md" })));
+    expect(markup).toContain('<h3 id="flags"');
     expect(markup).toContain('<span class="ff-label">Workflow builder</span>');
     expect(markup).toContain('<code class="ff-key">workflowBuilder</code>');
     expect(markup).toContain('<code class="ff-key">WORKFLOW_RUNNER</code>');
@@ -413,16 +420,17 @@ describe("feature flags and AI summaries", () => {
     expect(markup).toContain("apps/web/src/workflows/gate0.tsx:4");
     expect(markup).toContain(`apps/web/src/workflows/gate${MAX_FLAG_GATES - 1}.tsx`);
     expect(markup).not.toContain(`apps/web/src/workflows/gate${MAX_FLAG_GATES}.tsx`);
-    // The header links the section with the declared maturity.
-    expect(markup).toContain('href="#flags">Gated by 2 feature flags, declared beta in source</a>');
-    // The rows are sorted by key: the runner (no label) before the builder.
-    expect(markup.indexOf("WORKFLOW_RUNNER")).toBeLessThan(markup.indexOf("workflowBuilder"));
+    // The hero carries the declared maturity.
+    expect(markup).toContain('<span class="ft-mat" data-maturity="beta" title="Gated by 2 feature flags, declared beta in source">Beta</span>');
+    // The technical rows are sorted by key: the runner (no label) before the builder.
+    const rows = markup.slice(markup.indexOf('<h3 id="flags"'));
+    expect(rows.indexOf("WORKFLOW_RUNNER")).toBeLessThan(rows.indexOf("workflowBuilder"));
   });
 
   it("counts gates past the inline cap while the Markdown page lists every gate", () => {
     const { snapshot, ctx } = flagged();
     const markup = html(createElement(FeatureBody, { ctx, model: featureModel(ctx, snapshot.features?.[1] as Feature), md: "stable/features/workflow.md" }));
-    const flagsSection = markup.slice(markup.indexOf('<h2 id="flags"'), markup.indexOf('<h2 id="flows"'));
+    const flagsSection = markup.slice(markup.indexOf('<h3 id="flags"'), markup.indexOf('<h3 id="related"'));
     expect(flagsSection).toContain("<span>+2 more</span>");
     expect(flagsSection).not.toContain("Markdown page");
     const markdown = renderMarkdownPages(snapshot)["features/workflow.md"] as string;
@@ -435,27 +443,33 @@ describe("feature flags and AI summaries", () => {
     for (const { snapshot, ctx } of [flagged([], []), flagged([builder], [makeEntityId("feature-flag", "ghost")])]) {
       const feature = snapshot.features?.[1] as Feature;
       const model = featureModel(ctx, feature);
-      expect(model.sections.map((section) => section.id)).not.toContain("flags");
-      const markup = html(createElement("div", null, createElement(FeatureSummary, { ctx, model }), createElement(FeatureBody, { ctx, model })));
+      expect(model.technical.map((section) => section.id)).not.toContain("flags");
+      const markup = html(createElement("div", null, createElement(FeatureHero, { ctx, model }), createElement(FeatureBody, { ctx, model })));
       expect(markup).not.toContain('id="flags"');
       expect(markup).not.toContain("ft-mat");
       expect(markup).not.toContain("feature flag");
     }
   });
 
-  it("renders the cached AI summary of the feature under the header only when the overlay has one", () => {
+  it("leads the hero with the cached AI summary only when the overlay has one, keeping the extracted summary beside it", () => {
     const { snapshot, ctx } = flagged();
     const feature = snapshot.features?.[1] as Feature;
     const withSummary = { ...ctx, summaries: { contentHash: snapshot.contentHash, workspaces: {}, flows: {}, features: { [feature.id]: { text: "Workflow lets users chain steps and run them on a schedule.", hash: "h" } } }, summaryModel: "anthropic claude-haiku-5-5" };
-    const markup = html(createElement(FeatureSummary, { ctx: withSummary, model: featureModel(withSummary, feature) }));
-    expect(markup).toContain('aria-label="AI summary"');
-    expect(markup).toContain("Workflow lets users chain steps and run them on a schedule.");
-    expect(markup).toContain("Written by anthropic claude-haiku-5-5");
-    expect(markup.indexOf('aria-label="AI summary"')).toBeLessThan(markup.indexOf("Clustered from"));
+    const markup = html(createElement(FeatureHero, { ctx: withSummary, model: featureModel(withSummary, feature) }));
+    expect(markup).toContain("Workflow lets users chain steps and run them on a schedule.</p>");
+    expect(markup).toContain('<p class="ft-hero-ai" title="Written by anthropic claude-haiku-5-5');
+    expect(markup).toContain("AI summary · cached");
+    // The deterministic summary says something else, so it follows the AI one.
+    expect(markup.indexOf("Workflow lets users chain")).toBeLessThan(markup.indexOf(`<p class="ft-hero-second">${feature.summary}</p>`));
+    // An AI summary identical to the extracted one is not repeated.
+    const same = { ...withSummary, summaries: { ...withSummary.summaries, features: { [feature.id]: { text: `${feature.summary}.`, hash: "h" } } } };
+    expect(html(createElement(FeatureHero, { ctx: same, model: featureModel(same, feature) }))).not.toContain("ft-hero-second");
     // Absent overlay, an overlay without features, or one for another feature: nothing.
     for (const summaries of [undefined, { contentHash: snapshot.contentHash, workspaces: {}, flows: {} }, { contentHash: snapshot.contentHash, workspaces: {}, flows: {}, features: { [ids.billing]: { text: "Billing.", hash: "h" } } }]) {
       const other = { ...ctx, ...(summaries ? { summaries } : {}) };
-      expect(html(createElement(FeatureSummary, { ctx: other, model: featureModel(other, feature) }))).not.toContain("AI summary");
+      const plainHero = html(createElement(FeatureHero, { ctx: other, model: featureModel(other, feature) }));
+      expect(plainHero).not.toContain("AI summary");
+      expect(plainHero).toContain(`>${feature.summary}</p>`);
     }
   });
 
@@ -467,7 +481,7 @@ describe("feature flags and AI summaries", () => {
 
     const { ctx } = flagged();
     const index = html(createElement(FeaturesIndex, { ctx }));
-    expect(index).toContain('<span class="ft-tags"><span class="ft-mat" data-maturity="beta" title="Gated by 2 feature flags, declared beta in source">Beta</span></span>');
+    expect(index).toContain('<span class="ft-tags"><span class="ft-mat" data-maturity="beta" title="Declared beta in source">Beta</span></span>');
     expect(index.match(/class="ft-mat"/g)).toHaveLength(1);
     // Billing has no flags: its card is byte-identical to the unflagged index.
     const card = (markup: string, title: string) => markup.slice(markup.lastIndexOf("<li", markup.indexOf(`>${title}<`)), markup.indexOf("</li>", markup.indexOf(`>${title}<`)));
@@ -479,7 +493,7 @@ describe("feature flags and AI summaries", () => {
 
     // Flags without a declared maturity: "Flagged" on the card, nothing in the changelog.
     const { ctx: undeclared } = flagged([runner], [flagIds.env]);
-    expect(html(createElement(FeaturesIndex, { ctx: undeclared }))).toContain('data-maturity="flagged" title="Gated by 1 feature flag">Flagged</span>');
+    expect(html(createElement(FeaturesIndex, { ctx: undeclared }))).toContain('data-maturity="flagged" title="Behind a feature flag">Flagged</span>');
     expect(html(createElement(ChangesView, { ctx: undeclared }))).not.toContain("ft-mat");
   });
 });
@@ -566,7 +580,9 @@ describe("feature changelog", () => {
     expect(markup).toContain(">1 breaking<");
     expect(markup).toContain('href="/nightly/features/workflow">How it works →</a>');
     expect(markup).toContain('data-sec="breaking"');
-    expect(markup).toContain('<details class="cl-platform ft-details"><summary>Platform / cross-cutting · 1 commit</summary>');
+    // Cross-cutting commits fold under the product cards; closed, since the bucket changed a product feature.
+    expect(markup).toContain('<details class="cl-internal ft-details"><summary>Internal &amp; platform changes (1 commit)</summary>');
+    expect(markup).toContain("Platform / cross-cutting");
     // Releases stay listed below; commits by subsystem give way to the changelog.
     expect(markup.indexOf('id="changelog"')).toBeLessThan(markup.indexOf('id="releases"'));
     expect(markup).not.toContain('id="commits"');
@@ -612,11 +628,12 @@ describe("search", () => {
     ];
     const results = searchItems(items, "PORT");
     expect(results[0]).toMatchObject({ t: "e", n: "PORT" });
-    const groups = groupSearchResults(results, "PORT");
+    const groups = groupSearchResults(results);
     expect(groups[0]?.t).toBe("e");
     expect(groups[0]?.items[0]?.n).toBe("PORT");
-    // A partial query keeps Features first.
-    expect(groupSearchResults(searchItems(items, "port"), "por")[0]?.t).toBe("ft");
+    // A partial query: the prefix match on the shorter reference name leads, the product feature right after it.
+    expect(searchItems(items, "por").map((item) => item.n)).toEqual(["PORT", "Port Forward List", "ports.list"]);
+    expect(groupSearchResults(searchItems(items, "por"))[0]?.t).toBe("e");
   });
 
   it("samples every type in the empty palette, listing only the first features", () => {
@@ -628,13 +645,13 @@ describe("search", () => {
     expect(searchItems(items, "feature ", 60).filter((item) => item.t === "ft")).toHaveLength(50);
   });
 
-  it("keeps Features above Reference even when a reference entry matches better, and pages first when they win", () => {
+  it("orders groups by their best result, so a better reference match leads and pages come first when they win", () => {
     const grouped = groupSearchResults([
       { t: "e", k: "schema", n: "workflow_runs", h: "a" },
       { t: "p", k: "page", n: "Flows", h: "b" },
       { t: "ft", k: "feature", n: "Workflow", h: "c" },
     ]).map((group) => group.t);
-    expect(grouped).toEqual(["ft", "e", "p"]);
+    expect(grouped).toEqual(["e", "p", "ft"]);
     expect(groupSearchResults([{ t: "p", k: "page", n: "Flows", h: "b" }, { t: "ft", k: "feature", n: "Workflow", h: "c" }]).map((group) => group.t)).toEqual(["p", "ft"]);
   });
 });

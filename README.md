@@ -156,11 +156,12 @@ export default defineConfig({
 ```
 
 **Vertical features.** Everdoc clusters cross-workspace protocol, database, state-machine, flow, and
-documentation evidence into deterministic vertical features — no LLM involved. They render as `features.md`
-plus one page per feature (`features/<slug>.md`: API surface, configuration, tables, state machines, flows,
-docs, and recent attributed commits), and `changes.md` groups each release or rolling week's commits under the
-feature they touched (cross-cutting work stays under "Platform"). The same data powers the MCP tools
-`list_features`, `get_feature`, and `get_changelog`. Tune clustering with `features.exclude` (drop noise stems;
+documentation evidence into deterministic vertical features — no LLM involved. They render as `features.md`,
+grouped into "Product features" and "Internal subsystems" from each feature's deterministic `tier`, plus one page
+per feature (`features/<slug>.md`: API surface, configuration, tables, state machines, flows, docs, matched
+walkthrough screens in `visuals`, and recent attributed commits). `changes.md` groups each release or rolling
+week's commits under the feature they touched (cross-cutting work stays under "Platform"). The same data powers
+the MCP tools `list_features` (including its optional `tier` filter), `get_feature`, and `get_changelog`. Tune clustering with `features.exclude` (drop noise stems;
 entries are matched against both the stem and the final slug) and `features.alias` (fold spelling variants into
 one canonical stem). Feature activation is extracted with the same deterministic pass: standard feature-flag SDK calls, env-backed booleans, and typed settings/preferences/flags schemas become snapshot `featureFlags` with literal metadata and gate source references; they are attached to a vertical feature only when concentrated gates or a stem-plus-path connection support it. Feature pages and MCP `get_feature` expose those flags without inventing descriptions or defaults.
 
@@ -267,12 +268,12 @@ comes from `everdoc.json`, `<channel>/snapshot.json`, and `compare/<a>...<b>/dif
 | `/{channel}/insights` | Bug hotspots (files, workspaces, entities; fixes, reverts, fix-of-fix follow-ups, PRs), hidden co-change coupling, orphan contracts, layer violations |
 | `/{channel}/rules` | Suggested engineering rules by category with evidence, and one-click `AGENTS.md`, `SKILL.md`, and `.cursor/rules` exports |
 | `/{channel}/walkthroughs/<flow>` | Screenshot storyboards: each screen framed on a muted backdrop with a Zoom pill and a caption (light/dark, `←`/`→`, filmstrip, steps in the right rail, stable vs nightly side by side) |
-| `/{channel}/features`, `/features/<feature>` | Vertical features ranked by structural evidence (only when the snapshot has any); each feature's slice from UI routes and API surface down to workspaces, modules, tables, state machines (static SVG plus Mermaid source), configuration, key flows, and recent commits |
+| `/{channel}/features`, `/features/<feature>` | Vertical features (only when the snapshot has any): product features as a visual showcase (walkthrough screenshot, else a static SVG schematic drawn from the feature's own names) with internal subsystems folded below; each feature page leads with screenshots, how to enable and use it (settings toggles, screens, commands), a "How it works" schematic and its state machines, and recent changes, with the full technical reference (API surface, tables, flows, modules, configuration, flags, schemas, detection seeds) collapsed under "Under the hood" (open for internal subsystems) |
 | `/{channel}/flows`, `/flows/<flow>` | Ranked, filterable flows with a complete/partial legend; step-through sequence diagrams (`←`/`→`) with source permalinks |
 | `/{channel}/reference/...` | CLI; env grouped by name prefix or owner (runtime vs build-time, required); RPC and HTTP by namespace (with blast radius); IPC; MCP; UI routes; processes by workspace; schemas by workspace |
 | `/{channel}/guides/<doc>` | Repository Markdown rendered with Shiki (code blocks with a language header and a copy button), with a fresh/stale/broken drift banner |
-| `/{channel}/changes`, `/{channel}/about/coverage` | A feature changelog by release or week (commits grouped by feature, cross-cutting work folded), else commits by subsystem; releases; extractor coverage, pairing, and diagnostics |
-| `/compare/<base>...<head>` | New, expanded, and removed features; structural diff explorer (severity, kind, subsystem, text), graph and doc drift, release notes |
+| `/{channel}/changes`, `/{channel}/about/coverage` | A product-first changelog by release or week (product features as release-note cards, internal subsystems and cross-cutting work folded), else commits by subsystem; releases; extractor coverage, pairing, and diagnostics |
+| `/compare/<base>...<head>` | New, expanded, and removed features (product features first, as cards); structural diff explorer (severity, kind, subsystem, text), graph and doc drift, release notes |
 
 **Page weight.** Pages ship a server-rendered outline and the interactive islands fetch their datasets on demand
 from `/{channel}/data/*.json`: the architecture maps load `graph-system.json`, `graph-workspaces.json`, or
@@ -365,7 +366,7 @@ is the base. `--site-url` (default `site.baseUrl`) sets canonical links, `og:ima
 | `workspaces` | 1–2 sentences per workspace and collapsed package family | Workspace pages, architecture tables and family cards |
 | `flows` | 1–2 sentences per key flow (top 12) | Above each key flow's sequence diagram |
 | `compare` | TL;DR of each channel diff | Top of `/compare/<base>...<head>` |
-| `features` | 1–2 sentences per top vertical feature (top 16), from structural slices whose flag data is limited to key, kind, and maturity | Feature pages |
+| `features` | 2–3 sentences per top vertical feature (up to 24, product tier first), from structural slices whose flag data is limited to key, kind, and maturity | Feature pages |
 
 Each summary is keyed by `hash(normalized IR slice + prompt version + provider:model)` in
 `.everdoc/cache/summaries.json`, so a slice that did not change costs zero tokens, and the result is written to

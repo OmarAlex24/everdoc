@@ -1,4 +1,4 @@
-import type { SnapshotDiff } from "@everdoc/ir";
+import type { FeatureDiff, SnapshotDiff } from "@everdoc/ir";
 import { ArrowRightIcon, FileTextIcon, FileWarningIcon, GitCommitHorizontalIcon, ShieldAlertIcon, TriangleAlertIcon } from "lucide-react";
 import { DiffBadge, EvidenceLink, MoreLink, PageHeader, SectionHeader, StatGrid, TextLink, Ticks, externalRender } from "../components/site.js";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert.js";
@@ -12,6 +12,7 @@ import type { ChannelContext } from "../lib/context.js";
 import { commitUrl, prUrl } from "../lib/diff.js";
 import { splitFeatureDiffs } from "../lib/features.js";
 import { countFindings, diffFindings, groupFindings, isPrimary } from "../lib/findings.js";
+import { FeatureStage, featureCardModel, MaturityPill } from "./feature-visuals.js";
 import { FeatureStatus } from "./features.js";
 import { Src } from "./findings.js";
 
@@ -137,12 +138,21 @@ export function CompareSummary({ diff, head, base, md, pair }: CompareProps) {
   );
 }
 
-/** Vertical features added, expanded, modified, and removed between the two channels, each linked to its "How it works" page. */
+/**
+ * Vertical features added, expanded, modified, and removed between the two channels, product
+ * features first as highlight cards (screenshot or schematic, status, maturity, what changed),
+ * then internal subsystems as compact rows, then removed features; each linked to its page.
+ */
 export function CompareFeatures({ diff, head, base }: CompareProps) {
   const { updated, removed } = splitFeatureDiffs(diff);
   if (updated.length + removed.length === 0) return null;
   const repo = head.repoUrl;
-  const rows = (changes: typeof updated, ctx: ChannelContext) =>
+  const headFeatures = new Map((head.snapshot.features ?? []).map((feature) => [feature.id, feature]));
+  const product = updated.filter((change) => change.tier !== "internal");
+  const internal = updated.filter((change) => change.tier === "internal");
+  const evidence = (change: FeatureDiff) =>
+    change.evidence.slice(0, 3).map((item) => <EvidenceLink key={item.sha} href={item.pr !== undefined ? prUrl(repo, item.pr) : commitUrl(repo, item.sha)} sha={item.sha} {...(item.pr !== undefined ? { pr: item.pr } : {})} title={item.subject} />);
+  const rows = (changes: readonly FeatureDiff[], ctx: ChannelContext) =>
     changes.map((change) => {
       const href = ctx.featureHref(change.id) ?? ctx.featureHref(change.slug);
       return (
@@ -157,9 +167,7 @@ export function CompareFeatures({ diff, head, base }: CompareProps) {
           )}
           <span className="ft-meta">{change.headline}</span>
           <span className="ft-end">
-            {change.evidence.slice(0, 3).map((evidence) => (
-              <EvidenceLink key={evidence.sha} href={evidence.pr !== undefined ? prUrl(repo, evidence.pr) : commitUrl(repo, evidence.sha)} sha={evidence.sha} {...(evidence.pr !== undefined ? { pr: evidence.pr } : {})} title={evidence.subject} />
-            ))}
+            {evidence(change)}
             {href && change.status !== "removed" ? (
               <a className="cl-how" href={href}>
                 How it works →
@@ -172,14 +180,52 @@ export function CompareFeatures({ diff, head, base }: CompareProps) {
   return (
     <section className="flex flex-col gap-4">
       <SectionHeader id="features" title="Features" description={[updated.length > 0 ? `${updated.length} new and updated in ${head.label}` : undefined, removed.length > 0 ? `${removed.length} removed` : undefined].filter(Boolean).join(" · ")} />
-      {updated.length > 0 ? (
-        <Frame>
-          <FramePanel className="p-0">
-            <ul className="ft-rows" aria-label="New and updated features">
-              {rows(updated, head)}
-            </ul>
-          </FramePanel>
-        </Frame>
+      {product.length > 0 ? (
+        <ul className="cmp-features" aria-label="New and updated product features">
+          {product.map((change) => {
+            const feature = headFeatures.get(change.id);
+            const href = head.featureHref(change.id) ?? head.featureHref(change.slug);
+            const model = feature ? featureCardModel(head, feature) : undefined;
+            return (
+              <li key={`${change.status}-${change.id}`} className="cmp-feature">
+                {model ? <FeatureStage ctx={head} model={model} lite /> : null}
+                <div className="cmp-feature-b">
+                  <p className="cmp-feature-h">
+                    <FeatureStatus status={change.status} />
+                    {href ? <a href={href}>{change.title}</a> : <span>{change.title}</span>}
+                    {model?.flagged ? <MaturityPill maturity={model.maturity} title={model.maturity ? `Declared ${model.maturity} in source` : "Behind a feature flag"} /> : null}
+                  </p>
+                  {model ? (
+                    <p className="cmp-feature-d">
+                      <Ticks text={model.description} />
+                    </p>
+                  ) : null}
+                  <p className="cmp-feature-f">
+                    <span>{change.headline}</span>
+                    {evidence(change)}
+                    {href ? (
+                      <a className="cl-how" href={href}>
+                        How it works →
+                      </a>
+                    ) : null}
+                  </p>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      {internal.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          {product.length > 0 ? <p className="font-medium text-muted-foreground text-sm">Internal subsystems</p> : null}
+          <Frame>
+            <FramePanel className="p-0">
+              <ul className="ft-rows" aria-label="New and updated internal subsystems">
+                {rows(internal, head)}
+              </ul>
+            </FramePanel>
+          </Frame>
+        </div>
       ) : null}
       {removed.length > 0 ? (
         <div className="flex flex-col gap-2">

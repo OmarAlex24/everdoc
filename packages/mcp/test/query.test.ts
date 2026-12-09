@@ -1,7 +1,7 @@
 import { makeEntityId, type ChangelogBucket, type Feature, type Snapshot } from "@everdoc/ir";
 import { describe, expect, it } from "vitest";
 import { buildSnapshot } from "../../ir/test/fixture.js";
-import { changelogOf, findFeature } from "../src/query.js";
+import { changelogOf, featureDetails, featuresOf, findFeature } from "../src/query.js";
 
 function feature(slug: string, title?: string): Feature {
   return { id: makeEntityId("feature", slug), slug, title: title ?? slug, seeds: [], workspaces: [], modules: [], entities: [], flows: [] };
@@ -65,5 +65,31 @@ describe("findFeature unique partial matching", () => {
 
   it("returns undefined when nothing matches", () => {
     expect(findFeature(snapshot(), "nonexistent-xyz")).toBeUndefined();
+  });
+});
+
+describe("feature tier and visuals exposure", () => {
+  it("returns tiers/visuals and filters list_features by tier", () => {
+    const snap = snapshot();
+    snap.features = [
+      { ...feature("workflow", "Workflow"), tier: "product", visuals: [{ flowId: "product-tour", stepId: "workflow", title: "Workflow", route: "/workflows" }] },
+      { ...feature("projection", "Projection"), tier: "internal" },
+    ];
+    const all = featuresOf(snap, "stable");
+    expect(all.features.find((item) => item.slug === "workflow")).toMatchObject({ tier: "product", visuals: [expect.objectContaining({ stepId: "workflow" })] });
+    const product = featuresOf(snap, "stable", { tier: "product" });
+    expect(product.total).toBe(1);
+    expect(product.features.map((item) => item.slug)).toEqual(["workflow"]);
+    const internal = featuresOf(snap, "stable", { tier: "internal" });
+    expect(internal.total).toBe(1);
+    expect(internal.features.map((item) => item.slug)).toEqual(["projection"]);
+  });
+
+  it("embeds tier, visuals, and stable walkthrough docs links in get_feature", () => {
+    const snap = snapshot();
+    snap.features = [{ ...feature("workflow", "Workflow"), tier: "product", visuals: [{ flowId: "product-tour", stepId: "workflow", title: "Workflow", route: "/workflows" }] }];
+    const detail = featureDetails(snap, "stable", "workflow");
+    expect(detail.tier).toBe("product");
+    expect(detail.visuals[0]).toMatchObject({ stepId: "workflow", docs: "docs://stable/walkthroughs/product-tour.md#workflow" });
   });
 });

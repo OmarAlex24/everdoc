@@ -246,7 +246,8 @@ export interface StoryboardFlow {
   steps: StoryboardStep[];
 }
 
-const imageView = (ctx: ChannelContext, channel: string, image: VisualImage | undefined): StoryboardImage | undefined =>
+/** A walkthrough screenshot as a URL under the site base (so sites served from a subpath work), with its size. */
+export const imageView = (ctx: ChannelContext, channel: string, image: VisualImage | undefined): StoryboardImage | undefined =>
   image ? { url: ctx.siteUrl(visualAssetPath(channel, image.path)), ...(image.width ? { width: image.width } : {}), ...(image.height ? { height: image.height } : {}) } : undefined;
 
 /**

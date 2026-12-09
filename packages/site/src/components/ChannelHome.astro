@@ -3,7 +3,8 @@ import ArchitectureMap from "../islands/ArchitectureMap.tsx";
 import { channelDataPath, mapSources } from "../lib/channel-data.js";
 import type { ChannelContext } from "../lib/context.js";
 import { cliQuickstart } from "../lib/quickstart.js";
-import { FeaturedWalkthrough, HomeBody, HomeHero, Quickstart } from "../views/home.tsx";
+import { FeaturedWalkthrough, HomeBody, HomeFeatures, HomeHero, Quickstart } from "../views/home.tsx";
+import { splitFeaturesByTier } from "../lib/features.js";
 import { InsightLinkCards, StartHere } from "../views/insights.tsx";
 import Layout from "./Layout.astro";
 
@@ -17,8 +18,10 @@ const system = mapSources(ctx, ["system"])[0];
 const quickstart = cliQuickstart(ctx.snapshot);
 const startHere = (ctx.snapshot.insights?.readingOrder.length ?? 0) > 0;
 const walkthroughs = (ctx.snapshot.visualFlows ?? []).some((flow) => flow.steps.some((step) => step.images.light || step.images.dark));
+const productFeatures = splitFeaturesByTier(ctx.snapshot.features).product.length > 0;
 const toc = [
   ...(walkthroughs ? [{ href: "#walkthroughs", label: "Walkthroughs" }] : []),
+  ...(productFeatures ? [{ href: "#features", label: "Features" }] : []),
   ...(startHere ? [{ href: "#start-here", label: "Start here" }] : []),
   ...(quickstart ? [{ href: "#quickstart", label: "Quickstart" }] : []),
   ...(system ? [{ href: "#system-map", label: "System architecture" }] : []),
@@ -31,6 +34,7 @@ const toc = [
   <div class="flex flex-col gap-14">
     <HomeHero ctx={ctx} />
     <FeaturedWalkthrough ctx={ctx} />
+    <HomeFeatures ctx={ctx} />
     {
       startHere || quickstart ? (
         <div class="grid grid-cols-1 gap-x-12 gap-y-14 lg:grid-cols-2">

@@ -133,6 +133,90 @@ describe("validateSnapshot", () => {
   });
 
 
+
+  it("accepts feature tiers, feature-flag seeds, and resolved visual references", () => {
+    const result = validateMutated((s) => {
+      s.visualFlows = [{
+        id: "product-tour",
+        title: "Product tour",
+        source: "capture",
+        steps: [{ id: "workflows", title: "Workflows", route: "/workflows", images: {} }],
+      }];
+      s.features = [{
+        id: "feature:workflow",
+        slug: "workflow",
+        title: "Workflows",
+        seeds: [{ kind: "feature-flag", value: "workflowsEnabled" }],
+        workspaces: [],
+        modules: [],
+        entities: [],
+        flows: [],
+        tier: "product",
+        visuals: [{ flowId: "product-tour", stepId: "workflows", title: "Workflows", route: "/workflows" }],
+      }];
+    });
+    expect(errorsOf(result)).toEqual([]);
+  });
+
+  it("rejects invalid tiers and dangling visual references", () => {
+    const result = validateMutated((s) => {
+      s.visualFlows = [{
+        id: "product-tour",
+        title: "Product tour",
+        source: "capture",
+        steps: [{ id: "workflows", title: "Workflows", route: "/workflows", images: {} }],
+      }];
+      s.features = [{
+        id: "feature:workflow",
+        slug: "workflow",
+        title: "Workflows",
+        seeds: [],
+        workspaces: [],
+        modules: [],
+        entities: [],
+        flows: [],
+        tier: "product",
+        visuals: [
+          { flowId: "missing", stepId: "workflows", title: "Workflows" },
+          { flowId: "product-tour", stepId: "missing", title: "Missing" },
+        ],
+      }];
+    });
+    expect(errorsOf(result)).toEqual(expect.arrayContaining([
+      "dangling-reference $.features[0].visuals[0].flowId",
+      "dangling-reference $.features[0].visuals[1].stepId",
+    ]));
+  });
+
+
+
+  it("rejects duplicate, unmatched, orphaned, and excessive visual references", () => {
+    const result = validateMutated((s) => {
+      s.visualFlows = [{ id: "tour", title: "Tour", source: "capture", steps: [{ id: "one", title: "One", route: "/one", images: {} }] }];
+      const visual = { flowId: "tour", stepId: "one", title: "Wrong", route: "/wrong" };
+      s.features = [{ id: "feature:workflow", slug: "workflow", title: "Workflows", seeds: [], workspaces: [], modules: [], entities: [], flows: [], visuals: [visual, visual, { ...visual, stepId: "two", title: "Two" }, { flowId: "tour", stepId: "one", title: "One" }, { flowId: "tour", stepId: "one", title: "One" }] }];
+    });
+    expect(errorsOf(result)).toEqual(expect.arrayContaining([
+      "invalid-value $.features[0].visuals",
+      "duplicate-id $.features[0].visuals[1]",
+      "invalid-value $.features[0].visuals[0].title",
+      "invalid-value $.features[0].visuals[0].route",
+      "dangling-reference $.features[0].visuals[2].stepId",
+    ]));
+    const absent = validateMutated((s) => {
+      delete s.visualFlows;
+      s.features = [{ id: "feature:workflow", slug: "workflow", title: "Workflows", seeds: [], workspaces: [], modules: [], entities: [], flows: [], visuals: [{ flowId: "tour", stepId: "one", title: "One" }] }];
+    });
+    expect(errorsOf(absent)).toContain("dangling-reference $.features[0].visuals");
+  });
+
+  it("rejects invalid feature tiers", () => {
+    const result = validateMutated((s) => {
+      s.features = [{ id: "feature:workflow", slug: "workflow", title: "Workflows", seeds: [], workspaces: [], modules: [], entities: [], flows: [], tier: "customer" }];
+    });
+    expect(errorsOf(result)).toEqual(["invalid-value $.features[0].tier"]);
+  });
+
   it("resolves feature flags deterministically and formats literal defaults centrally", () => {
     const base = buildSnapshot();
     const beta = { id: "feature-flag:zeta", key: "zeta", kind: "setting" as const, defaultValue: "dark", source: { path: "src/settings.ts", line: 2 } };

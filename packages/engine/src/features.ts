@@ -6,10 +6,13 @@ import {
   type FeatureFlag,
   type FeatureSeed,
   type FeatureSeedKind,
+  type FeatureTier,
+  type FeatureVisualRef,
   type Flow,
   type Id,
   type RefEntity,
   type StateMachine,
+  type VisualFlow,
   type Workspace,
 } from "@everdoc/ir";
 import type { ResolvedConfig } from "@everdoc/sdk";
@@ -21,8 +24,21 @@ const NOISE = new Set([
 
 /** Generic action/CRUD verbs: never a domain stem, even when they lead a tool or channel name. */
 const VERBS = new Set([
-  "get", "list", "create", "update", "delete", "remove", "set", "add", "find", "search", "read", "write", "check", "run", "start", "stop", "open", "close", "fetch", "load", "save", "send", "handle", "on", "is", "has", "use", "to", "from", "with", "by", "for",
-  "subscribe", "unsubscribe", "authenticate", "login", "logout", "sign", "verify", "validate", "parse", "format", "render", "emit", "dispatch", "publish", "pull", "push", "sync", "reset", "clear", "init", "setup", "configure", "register", "resolve", "connect", "disconnect", "ping", "health",
+  "get", "list", "create", "update", "delete", "remove", "set", "add", "find", "search", "read", "write", "check", "run", "start", "stop", "open", "close", "fetch", "load", "save", "send", "handle", "on", "is", "has", "can", "should", "use", "to", "from", "with", "by", "for",
+  "subscribe", "unsubscribe", "authenticate", "login", "logout", "sign", "verify", "validate", "parse", "format", "render", "emit", "dispatch", "publish", "pull", "push", "sync", "reset", "restore", "clear", "init", "setup", "configure", "register", "resolve", "connect", "disconnect", "ping", "health",
+  "ensure", "toggle", "enable", "disable", "apply", "build", "make", "compute", "normalize", "serialize", "deserialize",
+]);
+
+/**
+ * Boolean/action predicates that describe helpers, not product domains. A compound beginning
+ * with one of these words never seeds a standalone feature (`is-custom-theme` is a helper
+ * predicate, while `frontend` may still be seeded by independent domain evidence).
+ */
+const LEADING_PREDICATES = new Set(["is", "has", "can", "should", "get", "set", "restore", "ensure"]);
+
+/** Stems that name implementation plumbing rather than a user-facing product surface. */
+const INTERNAL_PLUMBING_STEMS = new Set([
+  "infra", "internal", "runtime", "projection", "toolkit", "middleware", "transport", "telemetry", "metrics", "health", "migration", "bootstrap", "lifecycle", "common", "shared", "util", "utils", "helper", "helpers", "core", "base", "kernel", "rpc", "http", "ipc", "ws", "socket", "store", "storage", "cache", "queue", "worker", "logger", "logging", "error", "errors", "schema", "schemas", "types", "protocol", "codec", "bridge", "adapter", "proxy", "policy", "relay", "driver", "registry", "loader", "parser", "renderer", "compiler", "bundler", "fixture", "mock",
 ]);
 
 const PROTOCOL = new Set<RefEntity["kind"]>(["rpc", "http-route", "ipc-channel", "mcp-tool", "mcp-resource", "mcp-prompt", "route"]);
@@ -66,6 +82,8 @@ export interface FeatureBuildResult {
 interface Seed extends FeatureSeed {
   stem: string;
   entity?: Id;
+  /** Backing flag for `feature-flag` seeds (internal evidence; never serialized as part of the seed). */
+  flag?: FeatureFlag;
   workspace?: Id;
   paths: Set<string>;
   weight: number;
@@ -93,13 +111,24 @@ import { singularizeDomainStem } from "@everdoc/sdk";
 
 export { singularizeDomainStem };
 
+function isLeadingPredicate(raw: string, alias: Record<string, string>): boolean {
+  let stem = featureSlug(raw).replace(/^-+|-+$/g, "");
+  if (stem.length < 3 || NOISE.has(stem) || VERSIONED.test(stem) || VERBS.has(stem)) return false;
+  stem = alias[stem] ?? stem;
+  stem = singularizeDomainStem(stem);
+  stem = alias[stem] ?? stem;
+  const leading = stem.split("-", 1)[0] ?? "";
+  return LEADING_PREDICATES.has(leading);
+}
+
 function stemOf(raw: string, alias: Record<string, string>): string | undefined {
   let stem = featureSlug(raw).replace(/^-+|-+$/g, "");
   if (stem.length < 3 || NOISE.has(stem) || VERSIONED.test(stem) || VERBS.has(stem)) return undefined;
   stem = alias[stem] ?? stem;
   stem = singularizeDomainStem(stem);
   stem = alias[stem] ?? stem;
-  return stem.length >= 3 && !NOISE.has(stem) && !VERBS.has(stem) ? stem : undefined;
+  const leading = stem.split("-", 1)[0] ?? "";
+  return stem.length >= 3 && !NOISE.has(stem) && !VERBS.has(stem) && !LEADING_PREDICATES.has(leading) ? stem : undefined;
 }
 
 function titleOf(stem: string): string {
@@ -126,6 +155,52 @@ function routeStem(path: string): string | undefined {
     if (clean && !NOISE.has(clean) && !VERBS.has(clean)) return clean;
   }
   return undefined;
+}
+
+/**
+ * Product stem of a feature-flag key: camel/snake case is normalized, activation decorations
+ * (`Enabled`, `Flag`, `Mode`, `Setting`) fall away, and ordinary plural/gerund endings are
+ * canonicalized (`boardGroupsEnabled` → `board-group`).
+ */
+export function normalizeFeatureFlagStem(key: string, alias: Record<string, string> = {}): string | undefined {
+  const decorations = new Set(["enable", "enabled", "flag", "mode", "setting", "settings", "beta", "experimental"]);
+  const parts = featureSlug(key).split("-").filter(Boolean);
+  while (parts.length > 1 && decorations.has(parts[0] as string)) parts.shift();
+  while (parts.length > 1 && decorations.has(parts[parts.length - 1] as string)) parts.pop();
+  return parts.length > 0 ? stemOf(parts.join("-"), alias) : undefined;
+}
+
+/** A maturity-tagged flag is explicit pre-release product evidence worth seeding. */
+function productFacingFlag(flag: FeatureFlag): boolean {
+  return flag.maturity !== undefined;
+}
+
+/**
+ * Files that declare or gate at least three distinct flag families are shared control surfaces,
+ * not single-feature evidence. Flags whose normalized stem extends another stem in the same
+ * file (`feature-flash` under `feature`) belong to one family.
+ */
+function flagHubPaths(flags: readonly FeatureFlag[] | undefined, alias: Record<string, string>): ReadonlySet<string> {
+  const uses = new Map<string, Set<string>>();
+  for (const flag of flags ?? []) {
+    const family = normalizeFeatureFlagStem(flag.key, alias) ?? featureSlug(flag.key);
+    for (const path of [flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)]) {
+      let set = uses.get(path);
+      if (!set) uses.set(path, (set = new Set()));
+      set.add(family);
+    }
+  }
+  const hubs = new Set<string>();
+  for (const [path, stems] of uses) {
+    const ordered = [...stems].sort((a, b) => a.length - b.length || cmp(a, b));
+    const roots: string[] = [];
+    for (const stem of ordered) {
+      if (roots.some((root) => stem === root || stem.startsWith(`${root}-`))) continue;
+      roots.push(stem);
+    }
+    if (roots.length >= 3) hubs.add(path);
+  }
+  return hubs;
 }
 
 /** Tokens of a channel/tool/method name in original case: snake, kebab, dot, colon, slash, and camel boundaries. */
@@ -385,26 +460,50 @@ function collectSeeds(
   alias: Record<string, string>,
   workspaceById: Map<Id, Workspace>,
   workspaceSlug: (workspace: Workspace | undefined) => string | undefined,
-): Seed[] {
+  flagHubs: ReadonlySet<string>,
+): { seeds: Seed[]; predicateRejectedEntityIds: Set<Id> } {
   const seeds: Seed[] = [];
-  const addSeed = (kind: FeatureSeedKind, raw: string | undefined, source: RefEntity["source"] | undefined, entity?: RefEntity, extraPaths: readonly string[] = [], weight = 2) => {
-    if (!raw) return;
+  const predicateRejectedEntityIds = new Set<Id>();
+  const addSeed = (kind: FeatureSeedKind, raw: string | undefined, source: RefEntity["source"] | undefined, entity?: RefEntity, extraPaths: readonly string[] = [], weight = 2): Seed | undefined => {
+    if (!raw) return undefined;
     const stem = stemOf(raw, alias);
-    if (!stem) return;
+    if (!stem) {
+      if (entity && isLeadingPredicate(raw, alias)) predicateRejectedEntityIds.add(entity.id);
+      return undefined;
+    }
     const paths = new Set(extraPaths);
     if (entity) {
       if (!index.structuralHub(entity.source.path)) paths.add(entity.source.path);
       for (const link of index.linksByEntity.get(entity.id) ?? []) if (!index.structuralHub(link.source.path)) paths.add(link.source.path);
-    } else if (source && !index.structuralHub(source.path)) paths.add(source.path);
-    if (paths.size === 0 && !entity) return;
+    } else if (kind !== "feature-flag" && source && !index.structuralHub(source.path)) paths.add(source.path);
+    if (paths.size === 0 && !entity && kind !== "feature-flag") return undefined;
     if (paths.size > SEED_PATH_CAP) {
       const keep = new Set([...paths].sort(cmp).slice(0, SEED_PATH_CAP));
       paths.clear();
       for (const path of keep) paths.add(path);
     }
     const workspace = entity?.workspace ?? (source ? input.workspaceOf(source.path)?.id : undefined);
-    seeds.push({ kind, value: raw, stem, ...(source ? { source } : {}), ...(entity ? { entity: entity.id } : {}), ...(workspace ? { workspace } : {}), paths, weight });
+    const seed: Seed = { kind, value: raw, stem, ...(source ? { source } : {}), ...(entity ? { entity: entity.id } : {}), ...(workspace ? { workspace } : {}), paths, weight };
+    seeds.push(seed);
+    return seed;
   };
+
+  // Product-facing flags are first-class seeds before clustering: a maturity-tagged or
+  // labeled runtime switch is user-facing evidence even when its implementation is buried in
+  // a large shared subsystem. Gate paths carry ownership evidence; the declaration path is a
+  // last-resort anchor for declared-but-ungated flags.
+  for (const flag of [...(input.featureFlags ?? [])].sort((a, b) => cmp(a.id, b.id))) {
+    if (!productFacingFlag(flag)) continue;
+    const stem = normalizeFeatureFlagStem(flag.key, alias);
+    if (!stem) continue;
+    const gatePaths = sorted((flag.gates ?? []).map((gate) => gate.path).filter((path) => !index.structuralHub(path) && !flagHubs.has(path)));
+    const declarationFallback = (gatePaths.length === 0 || !index.structuralHub(flag.source.path)) && !flagHubs.has(flag.source.path) ? [flag.source.path] : [];
+    const seed = addSeed("feature-flag", stem, flag.source, undefined, sorted([...gatePaths, ...declarationFallback]), 4);
+    if (!seed) continue;
+    seed.value = flag.key;
+    seed.flag = flag;
+    seed.workspace ??= flag.workspace;
+  }
 
   const mcpPrefixes = new Map<string, RefEntity[]>();
   const mcpTools: RefEntity[] = [];
@@ -507,7 +606,7 @@ function collectSeeds(
     cmp(a.source?.path ?? "", b.source?.path ?? "") ||
     cmp([...a.paths].sort(cmp).join("\0"), [...b.paths].sort(cmp).join("\0")),
   );
-  return seeds;
+  return { seeds, predicateRejectedEntityIds };
 }
 
 /** Union-find clustering of seeds by stem equality, graph affinity, and guarded prefix aliases. */
@@ -515,6 +614,7 @@ function clusterSeeds(
   seeds: Seed[],
   index: GraphIndex,
   workspaceRelated: (a: Id | undefined, b: Id | undefined) => boolean,
+  flagHubs: ReadonlySet<string>,
 ): number[][] {
   const moduleNeutralAffinityKeys = (seed: Seed, cache: WeakMap<Seed, Set<string>>): Set<string> => {
     let keys = cache.get(seed);
@@ -545,6 +645,52 @@ function clusterSeeds(
     list.push(index_);
     byStem.set(seed.stem, list);
   });
+
+  // A flag whose runtime gates are concentrated in an existing vertical surface belongs to
+  // that surface even when its key uses a different product name. Ownership evidence is
+  // deliberately strict: exact gate/seed path overlaps dominate, adjacency is only supporting
+  // evidence, and an ambiguous tie leaves the flag seed isolated rather than leaking it onto
+  // an unrelated feature.
+  interface FlagOwnership { exact: number; near: number; ratio: number }
+  const ownershipEvidence = (flagSeed: Seed, target: Seed): FlagOwnership | undefined => {
+    const flag = flagSeed.flag;
+    if (!flag || target.kind === "feature-flag" || target.kind === "directory" || target.kind === "config") return undefined;
+    const gates = sorted((flag.gates ?? []).map((gate) => gate.path).filter((path) => !index.structuralHub(path) && !flagHubs.has(path)));
+    if (gates.length === 0) return undefined;
+    let exact = 0;
+    let adjacent = 0;
+    for (const gate of gates) {
+      if (target.paths.has(gate)) {
+        exact++;
+        continue;
+      }
+      if ([...(index.adjacency.get(gate) ?? [])].some((neighbor) => target.paths.has(neighbor))) adjacent++;
+    }
+    const near = exact + adjacent;
+    const ratio = near / gates.length;
+    if (exact > 0 && ratio >= 0.6) return { exact, near, ratio };
+    return undefined;
+  };
+  const ownershipRank = (a: FlagOwnership, b: FlagOwnership): number => b.exact - a.exact || b.near - a.near || b.ratio - a.ratio;
+  for (const [flagIndex, flagSeed] of seeds.entries()) {
+    if (flagSeed.kind !== "feature-flag") continue;
+    const candidates = new Map<string, FlagOwnership>();
+    seeds.forEach((target, targetIndex) => {
+      if (targetIndex === flagIndex || target.stem === flagSeed.stem) return;
+      const evidence = ownershipEvidence(flagSeed, target);
+      if (!evidence) return;
+      const existing = candidates.get(target.stem);
+      if (!existing || ownershipRank(evidence, existing) < 0) candidates.set(target.stem, evidence);
+    });
+    const ranked = [...candidates.entries()].sort((a, b) => ownershipRank(a[1], b[1]) || cmp(a[0], b[0]));
+    const best = ranked[0];
+    const second = ranked[1]?.[1];
+    if (!best) continue;
+    const clear = second === undefined || best[1].exact > second.exact || best[1].near >= Math.max(2, second.near * 2);
+    if (!clear) continue;
+    for (const targetIndex of byStem.get(best[0]) ?? []) dsu.union(String(flagIndex), String(targetIndex));
+  }
+
   for (const list of byStem.values()) {
     for (let i = 0; i < list.length; i++) {
       for (let j = i + 1; j < list.length; j++) {
@@ -566,7 +712,28 @@ function clusterSeeds(
     }
   }
 
-  const strongSeed = new Set<FeatureSeedKind>(["rpc-namespace", "http-prefix", "ipc-prefix", "mcp-prefix", "db-prefix"]);
+  // Exact flag/product stem ownership is strong evidence, but only when it is unambiguous.
+  // If disconnected same-stem homonyms remain in separate components, attaching the global flag
+  // to all of them would leak it onto unrelated features; in that case the seed stays isolated.
+  const strongSeed = new Set<FeatureSeedKind>(["rpc-namespace", "http-prefix", "ipc-prefix", "mcp-prefix", "db-prefix", "feature-flag"]);
+  for (const list of byStem.values()) {
+    const flagIndexes = list.filter((seedIndex) => seeds[seedIndex]!.kind === "feature-flag");
+    if (flagIndexes.length === 0) continue;
+    const groups = new Map<string, number[]>();
+    for (const seedIndex of list) {
+      if (seeds[seedIndex]!.kind === "feature-flag") continue;
+      const root = dsu.find(String(seedIndex));
+      const group = groups.get(root) ?? [];
+      group.push(seedIndex);
+      groups.set(root, group);
+    }
+    if (groups.size === 0) continue;
+    const strongGroups = [...groups.values()].filter((group) => group.some((seedIndex) => strongSeed.has(seeds[seedIndex]!.kind)));
+    const owner = strongGroups.length === 1 ? strongGroups[0] : groups.size === 1 ? [...groups.values()][0] : undefined;
+    if (!owner) continue;
+    for (const flagIndex of flagIndexes) dsu.union(String(flagIndex), String(owner[0]));
+  }
+
   const initialComponents = new Map<string, number[]>();
   seeds.forEach((_, seedIndex) => {
     const root = dsu.find(String(seedIndex));
@@ -752,6 +919,7 @@ function expandClusterEntities(
   seeds: readonly Seed[],
   entitiesById: Map<Id, RefEntity>,
   seededEntityIds: ReadonlySet<Id>,
+  predicateRejectedEntityIds: ReadonlySet<Id>,
   expansion: ExpansionIndex,
 ): Array<Set<Id>> {
   const clusterPathsOf = assemblies.map((assembly) => assembly.clusterPaths);
@@ -785,8 +953,10 @@ function expandClusterEntities(
       const clusteredSeed = assemblies[cluster]!.seedIndexes.some((seedIndex) => seeds[seedIndex]!.entity === entity.id);
       // A foreign protocol/route surface needs co-location with feature evidence (for
       // example a route file calling the feature RPC). Import-only proximity is too weak:
-      // implementation services often import across domain boundaries.
-      const foreignSeed = independentlySeeded && !clusteredSeed;
+      // implementation services often import across domain boundaries. Entities whose own
+      // seed was dropped by the leading-predicate filter keep the same strict co-location
+      // guard so helper channels (e.g. `get-client-settings`) never bleed into neighbors.
+      const foreignSeed = (independentlySeeded || predicateRejectedEntityIds.has(entity.id)) && !clusteredSeed;
       let attached = foreignSeed ? paths.some((path) => clusterPathsOf[cluster]!.has(path)) : paths.some((path) => clusterPathsOf[cluster]!.has(path) || expansion.neighborPathClusters.get(path)?.has(cluster));
       if (isTable(entity) || isEnvOrConfig(entity)) attached = concentratedAccess(entity, links, clusterPathsOf[cluster]!, assemblies[cluster]!.domainDirectories);
       if (attached) attach(entity, cluster);
@@ -837,6 +1007,220 @@ function expandClusterEntities(
   return entityIdsOf;
 }
 
+/** True when normalized tokens contain the stem as a contiguous phrase. */
+export function containsTokenPhrase(tokens: readonly string[], stem: string): boolean {
+  const wanted = stem.split("-").filter(Boolean);
+  if (wanted.length === 0) return false;
+  for (let start = 0; start + wanted.length <= tokens.length; start++) {
+    if (wanted.every((token, index) => singularizeDomainStem(tokens[start + index] ?? "") === token)) return true;
+  }
+  return false;
+}
+
+/** True when `text` contains the flag stem as a contiguous normalized token phrase. */
+function containsStemPhrase(text: string, stem: string): boolean {
+  const tokens = nameTokens(text).map((token) => featureSlug(token)).filter(Boolean);
+  return containsTokenPhrase(tokens, stem) || singularizeDomainStem(featureSlug(text)) === stem;
+}
+
+/**
+ * Attaches lexically exact multi-token flag matches to flag-seeded clusters. Unlike generic
+ * path expansion this can recover a first-class product feature whose schema and tools live in
+ * a large shared subsystem: the lexical phrase must match exactly, and the entity must be
+ * connected to the flag's runtime gates (directly or within two import/reference hops) or to
+ * one of their workspaces. The lexical requirement is what keeps this rescue narrow.
+ */
+function attachFlagSeedEntities(
+  input: FeatureBuildInput,
+  index: GraphIndex,
+  assemblies: readonly ClusterAssembly[],
+  seeds: readonly Seed[],
+  entityIdsOf: Array<Set<Id>>,
+  flagHubs: ReadonlySet<string>,
+): void {
+  const rescued = new Map<number, Map<Id, string>>();
+  assemblies.forEach((assembly, cluster) => {
+    const flagSeeds = assembly.seedIndexes.map((seedIndex) => seeds[seedIndex]!).filter((seed) => seed.kind === "feature-flag" && seed.flag !== undefined);
+    for (const seed of flagSeeds) {
+      const flag = seed.flag as FeatureFlag;
+      const stemParts = seed.stem.split("-").filter(Boolean);
+      if (stemParts.length < 2) continue;
+      const anchors = new Set([flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)].filter((path) => !flagHubs.has(path)));
+      const connectedPaths = new Set(anchors);
+      let frontier = [...anchors];
+      for (let depth = 0; depth < 2 && frontier.length > 0; depth++) {
+        const next = new Set<string>();
+        for (const path of frontier) {
+          for (const neighbor of [...(index.adjacency.get(path) ?? []), ...(index.rawAdjacency.get(path) ?? [])]) {
+            if (connectedPaths.has(neighbor)) continue;
+            connectedPaths.add(neighbor);
+            next.add(neighbor);
+          }
+        }
+        frontier = [...next];
+      }
+      const flagWorkspaces = new Set<Id>();
+      if (flag.workspace) flagWorkspaces.add(flag.workspace);
+      for (const path of [flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)]) {
+        const workspace = input.workspaceOf(path)?.id;
+        if (workspace) flagWorkspaces.add(workspace);
+      }
+      for (const entity of input.entities) {
+        const surfaces = [entity.name];
+        if (entity.kind === "rpc") surfaces.push(entity.method);
+        else if (entity.kind === "http-route" || entity.kind === "route") surfaces.push(entity.path);
+        else if (entity.kind === "ipc-channel") surfaces.push(entity.channel);
+        if (!surfaces.some((surface) => containsStemPhrase(surface, seed.stem))) continue;
+        const paths = [entity.source.path, ...(index.linksByEntity.get(entity.id) ?? []).map((link) => link.source.path)];
+        const connected = paths.some((path) => connectedPaths.has(path));
+        const sameWorkspace = (entity.workspace !== undefined && flagWorkspaces.has(entity.workspace)) || paths.some((path) => {
+          const workspace = input.workspaceOf(path)?.id;
+          return workspace !== undefined && flagWorkspaces.has(workspace);
+        });
+        if (connected || sameWorkspace) {
+          entityIdsOf[cluster]!.add(entity.id);
+          let matches = rescued.get(cluster);
+          if (!matches) rescued.set(cluster, (matches = new Map()));
+          matches.set(entity.id, seed.stem);
+        }
+      }
+    }
+  });
+  // A precisely rescued multi-token entity is stronger evidence than the coarse directory or
+  // subsystem expansion that may have swallowed it. Keep shared-type overlap elsewhere intact,
+  // but remove these exact lexical matches from clusters with no matching flag seed.
+  for (const [owner, matches] of rescued) {
+    entityIdsOf.forEach((entityIds, cluster) => {
+      if (cluster === owner) return;
+      const flagStems = new Set(assemblies[cluster]!.seedIndexes.map((seedIndex) => seeds[seedIndex]!).filter((seed) => seed.kind === "feature-flag").map((seed) => seed.stem));
+      for (const [id, stem] of matches) {
+        if (!flagStems.has(stem)) entityIds.delete(id);
+      }
+    });
+  }
+}
+
+function pluralPhrase(count: number, singular: string, plural?: string): string {
+  const pluralized = plural ?? (/[^aeiou]y$/.test(singular) ? `${singular.slice(0, -1)}ies` : `${singular}s`);
+  return `${count} ${count === 1 ? singular : pluralized}`;
+}
+
+function sentenceList(items: readonly string[]): string {
+  if (items.length <= 1) return items.join("");
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+}
+
+/** Normalizes a literal source description into one clean sentence without changing its facts. */
+function cleanLiteralSentence(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  let out = text.replace(/\s+/g, " ").replace(/\s@[a-zA-Z][^\n]*/g, "").trim();
+  if (out === "") return undefined;
+  out = out.replace(/:([.!?])$/, "$1");
+  if (/^[a-z]+$/.test(out.split(" ", 1)[0] ?? "")) out = out.charAt(0).toUpperCase() + out.slice(1);
+  if (!/[.!?]$/.test(out)) out += ".";
+  return out;
+}
+
+/** Human label usable as a concise product title, preserved in source casing. */
+function labelTitle(label: string | undefined): string | undefined {
+  if (!label) return undefined;
+  const cleaned = label.replace(/\s+/g, " ").trim();
+  if (cleaned === "" || cleaned.length > 48 || cleaned.split(" ").length > 6 || /[.!?]/.test(cleaned)) return undefined;
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+function compareFlags(a: FeatureFlag, b: FeatureFlag): number {
+  return cmp(a.key, b.key) || cmp(a.id, b.id);
+}
+
+/** Deterministic primary flag: exact stem ownership first, then key order. */
+function primaryFlag(flags: readonly FeatureFlag[], stem: string, slug: string): FeatureFlag | undefined {
+  const ordered = [...flags].sort(compareFlags);
+  return ordered.find((flag) => {
+    const flagStem = normalizeFeatureFlagStem(flag.key);
+    return flagStem === stem || flagStem === slug;
+  }) ?? ordered[0];
+}
+
+interface FeatureSummaryFacts {
+  workspaceCount: number;
+  moduleCount: number;
+  entityCount: number;
+  entities: readonly RefEntity[];
+  flags: readonly FeatureFlag[];
+  tableCount: number;
+  stateMachines: readonly StateMachine[];
+  flowCount: number;
+  visuals?: readonly FeatureVisualRef[];
+}
+
+/** Factual human-first feature summary, preferring literal source descriptions over structure. */
+function humanFeatureSummary(facts: FeatureSummaryFacts): string {
+  for (const flag of [...facts.flags].sort(compareFlags)) {
+    const sentence = cleanLiteralSentence(flag.description);
+    if (sentence) return sentence;
+  }
+  const countKind = (kind: RefEntity["kind"]) => facts.entities.filter((entity) => entity.kind === kind).length;
+  const facets: string[] = [];
+  const add = (count: number, singular: string, plural?: string) => {
+    if (count > 0) facets.push(pluralPhrase(count, singular, plural));
+  };
+  add(countKind("rpc"), "RPC action");
+  add(countKind("http-route"), "HTTP route");
+  add(countKind("ipc-channel"), "IPC channel");
+  add(countKind("mcp-tool"), "MCP tool");
+  add(countKind("mcp-resource"), "MCP resource");
+  add(countKind("mcp-prompt"), "MCP prompt");
+  add(countKind("cli-command"), "CLI command");
+  add(countKind("route"), "UI route");
+  add(facts.tableCount, "database table");
+  if (facts.stateMachines.length === 1) {
+    const stateCount = facts.stateMachines[0]!.states.length;
+    facets.push(`a ${pluralPhrase(stateCount, "state")} lifecycle`.replace(/^a 1 state/, "a 1-state").replace(/^a (\d+) states/, "a $1-state"));
+  } else {
+    add(facts.stateMachines.length, "state machine");
+  }
+  add(facts.flowCount, "traced flow");
+
+  const spans = facts.workspaceCount > 0 ? `Spans ${pluralPhrase(facts.workspaceCount, "workspace")}` : "Spans implementation structure";
+  if (facets.length > 0) return `${spans} with ${sentenceList(facets)}.`;
+  if (facts.moduleCount > 0) return `${spans} across ${pluralPhrase(facts.moduleCount, "module")}.`;
+  return `${spans} with ${pluralPhrase(facts.entityCount, "entity")}.`;
+}
+
+/** True when a stem consists solely of implementation-plumbing vocabulary. */
+function plumbingStem(stem: string): boolean {
+  const parts = stem.split("-").filter(Boolean);
+  return INTERNAL_PLUMBING_STEMS.has(stem) || (parts.length > 0 && parts.every((part) => INTERNAL_PLUMBING_STEMS.has(part)));
+}
+
+interface FeatureTierFacts {
+  stem: string;
+  slug: string;
+  entities: readonly RefEntity[];
+  flags: readonly FeatureFlag[];
+  directVisual: boolean;
+}
+
+/** Deterministic user-facing/internal classification from statically evidenced surface only. */
+function classifyFeatureTier(facts: FeatureTierFacts): FeatureTier {
+  const generic = plumbingStem(facts.stem) || plumbingStem(facts.slug);
+  const maturitySeeded = facts.flags.some((flag) => flag.maturity !== undefined);
+  const realRoute = facts.entities.some((entity) => entity.kind === "route" && entity.layout !== true);
+  if (generic && !maturitySeeded && !realRoute) return "internal";
+  if (facts.flags.some((flag) => flag.maturity !== undefined || flag.label !== undefined || flag.kind === "setting" || flag.kind === "sdk")) return "product";
+  if (realRoute) return "product";
+  if (facts.directVisual) return "product";
+  if (!generic && facts.entities.some((entity) => entity.kind === "cli-command")) return "product";
+  const nonIpcProtocol = facts.entities.filter((entity) => entity.kind === "rpc" || entity.kind === "http-route" || entity.kind === "mcp-tool" || entity.kind === "mcp-resource" || entity.kind === "mcp-prompt").length;
+  const ipcOperations = facts.entities.filter((entity) => entity.kind === "ipc-channel").length;
+  const leadingToken = facts.stem.split("-", 1)[0] ?? "";
+  if (!generic && nonIpcProtocol >= 2) return "product";
+  if (!generic && nonIpcProtocol + ipcOperations >= 2 && !(nonIpcProtocol === 0 && VERBS.has(leadingToken))) return "product";
+  return "internal";
+}
+
 /** Builds deterministic vertical feature clusters from graph-anchored high-signal seeds. */
 export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
   const alias = input.config.features.alias;
@@ -855,8 +1239,9 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
     return (aa?.dependencies.includes(b) ?? false) || (bb?.dependencies.includes(a) ?? false);
   };
   const index = buildGraphIndex(input, entitiesById, alias);
-  const seeds = collectSeeds(input, index, alias, workspaceById, workspaceSlug);
-  const components = clusterSeeds(seeds, index, workspaceRelated);
+  const flagHubs = flagHubPaths(input.featureFlags, alias);
+  const { seeds, predicateRejectedEntityIds } = collectSeeds(input, index, alias, workspaceById, workspaceSlug, flagHubs);
+  const components = clusterSeeds(seeds, index, workspaceRelated, flagHubs);
   const seededEntityIds = new Set(seeds.map((seed) => seed.entity).filter((id): id is Id => id !== undefined));
   const moduleOf = (path: string) => input.graph.moduleNodeOf(path);
 
@@ -867,15 +1252,15 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
     return false;
   };
   const concentratedFlagGates = (flag: FeatureFlag, assembly: ClusterAssembly): boolean => {
-    const paths = new Set((flag.gates ?? []).map((gate) => gate.path));
+    const paths = new Set((flag.gates ?? []).map((gate) => gate.path).filter((path) => !flagHubs.has(path)));
     if (paths.size === 0) return false;
     let near = 0;
     for (const path of paths) if (nearAssemblyPath(assembly, path) && !index.structuralHub(path)) near++;
     const ratio = near / paths.size;
-    return near > 0 && (ratio >= TABLE_RATIO_STRONG || (near >= 2 && ratio >= TABLE_RATIO_WEAK));
+    return near > 0 && ratio >= 0.6;
   };
   const flagPathConnection = (flag: FeatureFlag, assembly: ClusterAssembly): boolean => {
-    const paths = [flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)];
+    const paths = [flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)].filter((path) => !flagHubs.has(path));
     for (const path of paths) {
       if (nearAssemblyPath(assembly, path)) return true;
       for (const neighbor of index.adjacency.get(path) ?? []) {
@@ -884,16 +1269,12 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
     }
     return false;
   };
-  const normalizedFlagStem = (key: string): string | undefined => {
-    const decorations = new Set(["enable", "enabled", "flag", "beta", "experimental"]);
-    const parts = featureSlug(key).split("-").filter(Boolean);
-    while (parts.length > 1 && decorations.has(parts[0] as string)) parts.shift();
-    while (parts.length > 1 && decorations.has(parts[parts.length - 1] as string)) parts.pop();
-    return parts.length > 0 ? stemOf(parts.join("-"), alias) : undefined;
-  };
+  const normalizedFlagStem = (key: string): string | undefined => normalizeFeatureFlagStem(key, alias);
   const flagsFor = (assembly: ClusterAssembly, slug: string): Id[] => {
     const stem = assembly.stem;
+    const seededKeys = new Set(assembly.seedIndexes.map((seedIndex) => seeds[seedIndex]!).filter((seed) => seed.kind === "feature-flag").map((seed) => seed.value));
     return sorted((input.featureFlags ?? []).filter((flag) => {
+      if (seededKeys.has(flag.key)) return true;
       const flagStem = normalizedFlagStem(flag.key);
       if (flagStem !== undefined && flagStem !== stem && byStem.has(flagStem)) return false;
       if (concentratedFlagGates(flag, assembly)) return true;
@@ -921,8 +1302,10 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
     }
   });
 
-  // --- Pass 2: per-entity expansion driven by the inverted indexes.
-  const entityIdsOf = expandClusterEntities(input, index, assemblies, seeds, entitiesById, seededEntityIds, { exactPathClusters, neighborPathClusters });
+  // --- Pass 2: per-entity expansion driven by the inverted indexes, then the narrow lexical
+  // rescue for product-facing flags whose implementation hides inside a shared subsystem.
+  const entityIdsOf = expandClusterEntities(input, index, assemblies, seeds, entitiesById, seededEntityIds, predicateRejectedEntityIds, { exactPathClusters, neighborPathClusters });
+  attachFlagSeedEntities(input, index, assemblies, seeds, entityIdsOf, flagHubs);
   // --- Pass 3: per-cluster rollup of flows, machines, workspaces, score.
   const results: ClusterAssembly[] = [];
   assemblies.forEach((assembly, cluster) => {
@@ -968,6 +1351,7 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
       const machine = input.stateMachines.find((candidate) => candidate.id === id);
       if (machine?.workspace) assembly.workspaces.add(machine.workspace);
     }
+    for (const ws of seedWorkspaces) assembly.workspaces.add(ws);
 
     const kinds = new Set([...entityIds].map((id) => entitiesById.get(id)?.kind).filter((kind): kind is RefEntity["kind"] => kind !== undefined));
     assembly.protocolCount = [...entityIds].filter((id) => {
@@ -979,7 +1363,8 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
       return entity && isTable(entity);
     }));
     assembly.entityCount = entityIds.size;
-    assembly.passes = (assembly.entityCount >= 2 && kinds.size >= 2) || (assembly.protocolCount >= 1 && (assembly.tableIds.length + assembly.machineIds.size + assembly.flowIds.size > 0 || [...entityIds].some((id) => (index.linksByEntity.get(id) ?? []).some((link) => link.role === "handle" || link.role === "read" || link.role === "write")))) || (assembly.workspaces.size >= 2 && assembly.entityCount >= 2);
+    const flagSeeded = clusterSeeds.some((seed) => seed.kind === "feature-flag");
+    assembly.passes = flagSeeded || (assembly.entityCount >= 2 && kinds.size >= 2) || (assembly.protocolCount >= 1 && (assembly.tableIds.length + assembly.machineIds.size + assembly.flowIds.size > 0 || [...entityIds].some((id) => (index.linksByEntity.get(id) ?? []).some((link) => link.role === "handle" || link.role === "read" || link.role === "write")))) || (assembly.workspaces.size >= 2 && assembly.entityCount >= 2);
     if (!assembly.passes) return;
     assembly.docs = sorted(input.docs.filter((page) => page.mentions.some((mention) => entityIds.has(mention.entity))).map((page) => page.id));
     const workspaceFactor = Math.min(8, assembly.workspaces.size * 2);
@@ -1029,7 +1414,7 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
     const clusterSeeds = assembly.seedIndexes.map((seedIndex) => seeds[seedIndex]!).sort((a, b) => cmp(a.kind, b.kind) || cmp(a.value, b.value));
     const titleBase = titleOf(assembly.stem);
     const stemSlug = featureSlug(assembly.stem);
-    const title = slug.startsWith(`${stemSlug}-`) && slug !== stemSlug ? `${titleBase} (${titleOf(slug.slice(stemSlug.length + 1))})` : titleBase;
+    const structuralTitle = slug.startsWith(`${stemSlug}-`) && slug !== stemSlug ? `${titleBase} (${titleOf(slug.slice(stemSlug.length + 1))})` : titleBase;
     const seedOutMap = new Map<string, FeatureSeed>();
     for (const seed of clusterSeeds) {
       const out: FeatureSeed = { kind: seed.kind, value: seed.value, ...(seed.source ? { source: seed.source } : {}) };
@@ -1038,27 +1423,39 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
     }
     const seedsOut = [...seedOutMap.values()].sort((a, b) => cmp(a.kind, b.kind) || cmp(a.value, b.value) || cmp(a.source?.path ?? "", b.source?.path ?? ""));
     const entityList = sorted(assembly.entityIds);
-    const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-    const summaryParts = [
-      plural(assembly.workspaces.size, "workspace", "workspaces"),
-      plural(assembly.entityCount, "entity", "entities"),
-      ...(assembly.protocolCount > 0 ? [plural(assembly.protocolCount, "protocol entry", "protocol entries")] : []),
-      ...(assembly.tableIds.length > 0 ? [plural(assembly.tableIds.length, "table", "tables")] : []),
-      ...(assembly.machineIds.size > 0 ? [plural(assembly.machineIds.size, "state machine", "state machines")] : []),
-      ...(assembly.flowIds.size > 0 ? [plural(assembly.flowIds.size, "flow", "flows")] : []),
-    ];
     const attachedFlags = flagsFor(assembly, slug);
+    const flagById = new Map((input.featureFlags ?? []).map((flag) => [flag.id, flag]));
+    const machineById = new Map(input.stateMachines.map((machine) => [machine.id, machine]));
+    const featureEntities = entityList.map((id) => entitiesById.get(id)).filter((entity): entity is RefEntity => entity !== undefined);
+    const featureFlags = attachedFlags.map((id) => flagById.get(id)).filter((flag): flag is FeatureFlag => flag !== undefined);
+    const featureMachines = sorted(assembly.machineIds).map((id) => machineById.get(id)).filter((machine): machine is StateMachine => machine !== undefined);
+    const seededFlagKeys = new Set(clusterSeeds.filter((seed) => seed.kind === "feature-flag").map((seed) => seed.value));
+    const owningFlags = featureFlags.filter((flag) => seededFlagKeys.has(flag.key) || normalizeFeatureFlagStem(flag.key, alias) === assembly.stem || normalizeFeatureFlagStem(flag.key, alias) === slug);
+    const primary = primaryFlag(owningFlags, assembly.stem, slug);
+    const title = labelTitle(primary?.label) ?? structuralTitle;
+    const summary = humanFeatureSummary({
+      workspaceCount: assembly.workspaces.size,
+      moduleCount: assembly.modules.size,
+      entityCount: assembly.entityCount,
+      entities: featureEntities,
+      flags: owningFlags,
+      tableCount: assembly.tableIds.length,
+      stateMachines: featureMachines,
+      flowCount: assembly.flowIds.size,
+    });
+    const tier = classifyFeatureTier({ stem: assembly.stem, slug, entities: featureEntities, flags: featureFlags, directVisual: false });
     const feature: Feature = {
       id: makeEntityId("feature", slug),
       slug,
       title,
-      summary: summaryParts.join(" · "),
+      summary,
       seeds: seedsOut,
       workspaces: sorted(assembly.workspaces),
       modules: sorted(assembly.modules),
       entities: entityList,
       flows: sorted(assembly.flowIds),
       ...(attachedFlags.length > 0 ? { flags: attachedFlags } : {}),
+      tier,
       ...(assembly.tableIds.length > 0 ? { tables: assembly.tableIds } : {}),
       ...(assembly.machineIds.size > 0 ? { stateMachines: sorted(assembly.machineIds) } : {}),
       ...(assembly.docs.length > 0 ? { docs: assembly.docs } : {}),
@@ -1129,4 +1526,95 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
 
   features.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || cmp(a.slug, b.slug));
   return { features, files };
+}
+
+function normalizeVisualRoute(route: string): string {
+  const withoutQuery = route.split(/[?#]/, 1)[0] ?? route;
+  const parts = withoutQuery
+    .split("/")
+    .filter(Boolean)
+    .map((part) => (part.startsWith(":") || part.startsWith("$") || (part.startsWith("[") && part.endsWith("]")) ? "*" : part));
+  return `/${parts.join("/")}`.replace(/\/+$/, "") || "/";
+}
+
+function visualStem(text: string): string {
+  return singularizeDomainStem(featureSlug(text));
+}
+
+export interface LinkFeatureVisualsInput {
+  features: readonly Feature[];
+  visualFlows: readonly VisualFlow[];
+  entities: readonly RefEntity[];
+  featureFlags?: readonly FeatureFlag[];
+  stateMachines?: readonly StateMachine[];
+}
+
+/**
+ * Deterministically links walkthrough screens to features. Direct UI-route matches outrank
+ * exact slug/label-stem matches; a labs/beta screen is only a fallback for maturity-flagged
+ * features and never by itself proves a product tier.
+ */
+export function linkFeatureVisuals(input: LinkFeatureVisualsInput): Feature[] {
+  const entitiesById = new Map(input.entities.map((entity) => [entity.id, entity]));
+  const flagsById = new Map((input.featureFlags ?? []).map((flag) => [flag.id, flag]));
+  const machinesById = new Map((input.stateMachines ?? []).map((machine) => [machine.id, machine]));
+  return input.features.map((feature) => {
+    const featureEntities = feature.entities.map((id) => entitiesById.get(id)).filter((entity): entity is RefEntity => entity !== undefined);
+    const featureFlags = (feature.flags ?? []).map((id) => flagsById.get(id)).filter((flag): flag is FeatureFlag => flag !== undefined);
+    const routePaths = featureEntities.filter((entity): entity is Extract<RefEntity, { kind: "route" }> => entity.kind === "route" && entity.layout !== true).map((entity) => entity.path);
+    const seededFlagKeys = new Set(feature.seeds.filter((seed) => seed.kind === "feature-flag").map((seed) => seed.value));
+    const owningFlags = featureFlags.filter((flag) => seededFlagKeys.has(flag.key) || normalizeFeatureFlagStem(flag.key) === feature.slug);
+    const labelStems = new Set(owningFlags.flatMap((flag) => flag.label ? [visualStem(flag.label)] : []));
+    interface Match { strength: number; flowId: string; stepId: string; title: string; description?: string; route?: string }
+    const matches: Match[] = [];
+    for (const flow of input.visualFlows) {
+      for (const step of flow.steps) {
+        if (step.route !== undefined && normalizeVisualRoute(step.route) === "/") continue;
+        let strength = 0;
+        if (step.route) {
+          const visualRoute = normalizeVisualRoute(step.route);
+          for (const route of routePaths) {
+            const featureRoute = normalizeVisualRoute(route);
+            if (featureRoute === "/") continue;
+            if (visualRoute === featureRoute) strength = Math.max(strength, 3);
+          }
+        }
+        const stepStems = new Set([visualStem(step.id), visualStem(step.title)]);
+        if ([...stepStems].some((stem) => stem === feature.slug || labelStems.has(stem))) strength = Math.max(strength, 2);
+        if (strength > 0) {
+          matches.push({
+            strength,
+            flowId: flow.id,
+            stepId: step.id,
+            title: step.title,
+            ...(step.caption ? { description: step.caption } : {}),
+            ...(step.route ? { route: step.route } : {}),
+          });
+        }
+      }
+    }
+    if (matches.length === 0 && featureFlags.some((flag) => flag.maturity !== undefined)) {
+      const fallback = input.visualFlows.flatMap((flow) => flow.steps.flatMap((step) => {
+        if (!step.route) return [];
+        const route = normalizeVisualRoute(step.route);
+        return ["labs", "beta", "experimental"].includes(route.split("/").filter(Boolean).at(-1) ?? "") || ["labs", "beta", "experimental"].includes(step.id) ? [{ strength: 1, flowId: flow.id, stepId: step.id, title: step.title, ...(step.caption ? { description: step.caption } : {}), route: step.route }] : [];
+      }));
+      matches.push(...fallback);
+    }
+    matches.sort((a, b) => b.strength - a.strength || cmp(a.flowId, b.flowId) || cmp(a.stepId, b.stepId));
+    const seen = new Set<string>();
+    const visuals: FeatureVisualRef[] = [];
+    for (const match of matches) {
+      const key = `${match.flowId}\0${match.stepId}`;
+      if (seen.has(key) || visuals.length >= 4) continue;
+      seen.add(key);
+      visuals.push({ flowId: match.flowId, stepId: match.stepId, title: match.title, ...(match.description ? { description: match.description } : {}), ...(match.route ? { route: match.route } : {}) });
+    }
+    const directVisual = matches.some((match) => match.strength >= 2);
+    const next: Feature = { ...feature };
+    if (directVisual && feature.tier !== "product" && !plumbingStem(feature.slug)) next.tier = "product";
+    if (visuals.length > 0) next.visuals = visuals;
+    else delete next.visuals;
+    return next;
+  });
 }

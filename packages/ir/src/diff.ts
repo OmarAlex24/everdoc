@@ -1,6 +1,7 @@
 import type { Hash, Id, Role, SchemaVersion, SourceRef } from "./core.js";
 import type { DocDrift, DocStatus } from "./docs.js";
 import type { RefEntityKind } from "./entities.js";
+import type { FeatureTier } from "./features.js";
 import type { Finding } from "./findings.js";
 
 export const DIFF_SEVERITIES = ["breaking", "notable", "patch"] as const;
@@ -192,6 +193,8 @@ export interface FeatureDiff {
   id: Id;
   slug: string;
   title: string;
+  /** Tier of the backing feature when either snapshot records one. */
+  tier?: FeatureTier;
   status: FeatureDiffStatus;
   addedEntities: Id[];
   removedEntities: Id[];

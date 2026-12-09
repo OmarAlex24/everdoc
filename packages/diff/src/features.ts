@@ -1,3 +1,4 @@
+import { compareFeatureTiers } from "@everdoc/ir";
 import type { CommitEvidence, Feature, FeatureDiff, FeatureDiffStatus, Id, Snapshot } from "@everdoc/ir";
 import { newestFirst, type EvidenceCommit, type EvidenceIndex } from "./evidence.js";
 
@@ -139,6 +140,7 @@ export function diffFeatures(base: Snapshot, head: Snapshot, index: EvidenceInde
       id: feature.id,
       slug: feature.slug,
       title: feature.title,
+      ...((pair.head?.tier ?? pair.base?.tier) ? { tier: pair.head?.tier ?? pair.base?.tier } : {}),
       status,
       addedEntities,
       removedEntities,
@@ -150,5 +152,5 @@ export function diffFeatures(base: Snapshot, head: Snapshot, index: EvidenceInde
     });
   }
   const rank: Record<FeatureDiffStatus, number> = { added: 0, expanded: 1, modified: 2, removed: 3 };
-  return out.sort((a, b) => rank[a.status] - rank[b.status] || cmp(a.slug, b.slug));
+  return out.sort((a, b) => compareFeatureTiers(a.tier, b.tier) || rank[a.status] - rank[b.status] || cmp(a.slug, b.slug));
 }

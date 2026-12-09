@@ -1,6 +1,6 @@
 import { rankFlows } from "@everdoc/llms";
 import type { ChannelContext } from "./context.js";
-import { featureDetail, featureFacts, rankFeatures } from "./features.js";
+import { featureDetail, featureFacts, featureFlags, flagsMaturity, splitFeaturesByTier } from "./features.js";
 import { REFERENCE_SECTIONS } from "./routes.js";
 import { defaultSearchAnchor } from "./search-query.js";
 import type { PackedSearchIndex, SearchIndex, SearchItem } from "./types.js";
@@ -24,7 +24,7 @@ export function packSearchIndex(index: SearchIndex): PackedSearchIndex {
     const at = item.h.indexOf("#");
     const path = at < 0 ? item.h : item.h.slice(0, at);
     const anchor = at < 0 ? null : item.h.slice(at + 1) === defaultSearchAnchor(item.k, item.n) ? 0 : item.h.slice(at + 1);
-    const row: PackedSearchIndex["i"][number] = [ref(`${item.t}:${item.k}`), item.n, ref(path)];
+    const row: PackedSearchIndex["i"][number] = [ref(`${item.t}:${item.k}${item.r ? `;${item.r}` : ""}${item.m ? `;${item.m}` : ""}`), item.n, ref(path)];
     if (item.d !== undefined) row.push(anchor, ref(item.d));
     else if (anchor !== null) row.push(anchor);
     return row;
@@ -35,7 +35,9 @@ export function packSearchIndex(index: SearchIndex): PackedSearchIndex {
 /** Compact search index of a channel: vertical features, entities, workspaces, flows, docs, and section pages. */
 export function buildSearchIndex(ctx: ChannelContext): SearchIndex {
   const items: SearchItem[] = [];
-  const features = rankFeatures(ctx.snapshot.features);
+  // Product features first (the palette lists the first few before anything is typed), then internal subsystems.
+  const { product, internal } = splitFeaturesByTier(ctx.snapshot.features);
+  const features = [...product, ...internal];
   if (features.length > 0) items.push({ t: "p", k: "page", n: "Features", h: ctx.url("features"), d: `${features.length} vertical features` });
   for (const section of REFERENCE_SECTIONS) {
     if (section.kinds.some((kind) => ctx.snapshot.entities.some((entity) => entity.kind === kind))) items.push({ t: "p", k: "reference", n: section.label, h: ctx.url(section.sub), d: "Reference" });
@@ -49,7 +51,8 @@ export function buildSearchIndex(ctx: ChannelContext): SearchIndex {
   );
   for (const feature of features) {
     const href = ctx.featureHref(feature.id);
-    if (href) items.push({ t: "ft", k: "feature", n: feature.title, h: href, d: featureDetail(featureFacts(feature, ctx.entities, ctx.snapshot)) });
+    const maturity = flagsMaturity(featureFlags(feature, ctx.snapshot));
+    if (href) items.push({ t: "ft", k: "feature", n: feature.title, h: href, d: featureDetail(featureFacts(feature, ctx.entities, ctx.snapshot)), ...(feature.tier ? { r: feature.tier } : {}), ...(maturity ? { m: maturity } : {}) });
   }
   for (const workspace of [...ctx.snapshot.workspaces].sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const href = ctx.workspaceHref(workspace.id);

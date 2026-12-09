@@ -10,11 +10,7 @@ const MCP_SDK = ["@modelcontextprotocol/sdk"];
 function inputShape(shapes: ShapeContext, program: ProgramView, value: StaticValue | undefined): TypeShape | undefined {
   if (!value) return undefined;
   const resolved = program.deref(value);
-  if (resolved.kind === "object") {
-    const fields: Field[] = resolved.entries.filter((item) => !item.key.startsWith("[")).map((item) => ({ name: item.key, type: toShape(shapes, item.value) }));
-    return { kind: "object", fields };
-  }
-  return toShape(shapes, value);
+  return toShape(shapes, resolved.kind === "object" ? resolved : value);
 }
 
 /**

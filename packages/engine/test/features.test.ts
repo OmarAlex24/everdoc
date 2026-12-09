@@ -1,8 +1,8 @@
-import { computeShapeHash, makeEntityId, type CommitInfo, type Feature, type FeatureFlag, type Flow, type History, type Id, type RefEntity, type StateMachine, type Workspace } from "@everdoc/ir";
+import { canonicalStringify, computeShapeHash, makeEntityId, type CommitInfo, type Feature, type FeatureFlag, type FeatureVisualRef, type Flow, type History, type Id, type RefEntity, type StateMachine, type VisualFlow, type Workspace } from "@everdoc/ir";
 import { resolveConfig } from "@everdoc/sdk";
 import { describe, expect, it } from "vitest";
 import { buildFeatureChangelog, isoWeek, isSemverTag } from "../src/changelog.js";
-import { buildFeatures, singularizeDomainStem } from "../src/features.js";
+import { buildFeatures, linkFeatureVisuals, normalizeFeatureFlagStem, singularizeDomainStem } from "../src/features.js";
 import type { BuiltGraph, ResolvedLink } from "../src/graph.js";
 
 const ws = {
@@ -91,7 +91,7 @@ describe("buildFeatures", () => {
     expect(feature?.flows).toEqual([fixture.flow.id]);
     expect(feature?.docs).toEqual(fixture.docs.map((doc) => doc.id));
     expect(feature?.workspaces).toEqual(expect.arrayContaining([ws.web, ws.server]));
-    expect(feature?.summary).toContain("state machine");
+    expect(feature?.summary).toContain("lifecycle");
   });
 
   it("does not merge disconnected same-name workflow homonyms across packages", () => {
@@ -656,5 +656,329 @@ describe("buildFeatureChangelog", () => {
     expect(isSemverTag("1.2.3")).toBe(true);
     expect(isSemverTag("build-2026-01-01")).toBe(false);
     expect(isSemverTag("nightly")).toBe(false);
+  });
+});
+
+describe("product feature flags, visuals, tiers, and summaries", () => {
+  it("normalizes product flag stems without seeding low-level UI preferences", () => {
+    expect(normalizeFeatureFlagStem("boardGroupsEnabled")).toBe("board-group");
+    expect(normalizeFeatureFlagStem("nextActionHintsEnabled")).toBe("next-action-hint");
+    expect(normalizeFeatureFlagStem("remoteRunnerHostsEnabled")).toBe("remote-runner-host");
+    expect(normalizeFeatureFlagStem("workflowsEnabled")).toBe("workflow");
+    expect(normalizeFeatureFlagStem("linkedEnvironmentsEnabled")).toBe("linked-environment");
+    expect(normalizeFeatureFlagStem("mcpGatewayEnabled")).toBe("mcp-gateway");
+    expect(normalizeFeatureFlagStem("auditMode")).toBe("audit");
+
+    const fixture = productFixture();
+    const flag = (key: string, label: string): FeatureFlag => ({
+      id: makeEntityId("feature-flag", key),
+      key,
+      label,
+      kind: "setting",
+      source: src("apps/server/src/settings.ts", 2),
+      gates: [src("apps/web/src/workflows/client.ts", 8)],
+    });
+    const result = harness(fixture.entities, fixture.links, [fixture.machine], [fixture.flow], fixture.docs, [], [], [
+      flag("hideSidebar", "Hide sidebar"),
+      flag("plainPanelEnabled", "Plain panel"),
+      flag("confirmBeforeClose", "Confirm before close"),
+    ]);
+    expect(result.features.some((feature) => feature.seeds.some((seed) => seed.kind === "feature-flag"))).toBe(false);
+  });
+
+  it("creates an isolated product feature from a beta flag, matching lexical entities, flow, and commit phrase", () => {
+    const orchestrationRpc = rpc("orchestration.start", "packages/contracts/src/orchestration.ts");
+    const groupSchema = schema("BoardGroup", "apps/server/src/orchestration/tools.ts", ws.server);
+    const groupTool: RefEntity = { id: makeEntityId("mcp-tool", "acme_board_group"), kind: "mcp-tool", name: "acme_board_group", source: src("apps/server/src/orchestration/tools.ts", 9), workspace: ws.server, input: shape, output: shape };
+    const orchestrationSchema = schema("OrchestrationRun", "apps/server/src/orchestration/service.ts", ws.server);
+    const entities = [orchestrationRpc, orchestrationSchema, groupSchema, groupTool];
+    const links = [
+      link(orchestrationRpc.id, "define", "packages/contracts/src/orchestration.ts"),
+      link(orchestrationRpc.id, "handle", "apps/server/src/orchestration/service.ts"),
+      link(orchestrationRpc.id, "call", "apps/web/src/orchestration/client.ts"),
+      link(groupTool.id, "define", "apps/server/src/orchestration/tools.ts"),
+    ];
+    const flag: FeatureFlag = {
+      id: makeEntityId("feature-flag", "boardGroupsEnabled"),
+      key: "boardGroupsEnabled",
+      label: "Board groups",
+      description: "grouped conversations for people and agents. Off hides group controls.",
+      maturity: "beta",
+      kind: "setting",
+      source: src("apps/server/src/settings.ts", 4),
+      gates: [
+        src("apps/web/src/orchestration/panel.tsx", 7),
+        src("apps/server/src/orchestration/tools.ts", 12),
+      ],
+    };
+    const groupFlow: Flow = { id: makeEntityId("flow", "board-group-tool"), title: "Inspect a board group", pinned: false, trigger: { kind: "mcp", label: "Board group", entity: groupTool.id }, steps: [] };
+    const result = harness(entities, links, [], [groupFlow], [], [], [], [flag]);
+    const group = result.features.find((feature) => feature.slug === "board-group");
+    const orchestration = result.features.find((feature) => feature.slug === "orchestration");
+    expect(group).toBeDefined();
+    expect(group?.tier).toBe("product");
+    expect(group?.title).toBe("Board groups");
+    expect(group?.summary).toBe("Grouped conversations for people and agents. Off hides group controls.");
+    expect(group?.seeds).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "feature-flag", value: "boardGroupsEnabled" })]));
+    expect(group?.flags).toEqual([flag.id]);
+    expect(group?.entities).toEqual(expect.arrayContaining([groupSchema.id, groupTool.id]));
+    expect(group?.flows).toEqual([groupFlow.id]);
+    expect(orchestration).toBeDefined();
+    expect(orchestration?.flags ?? []).not.toContain(flag.id);
+    expect(orchestration?.entities ?? []).not.toContain(groupSchema.id);
+
+    const history: History = { releases: [], commits: [{ sha: "b".repeat(40), subject: "feat: add board group administration", date: "2026-01-05T00:00:00Z", type: "feat" }] };
+    const assembled = buildFeatureChangelog({ history, features: result.features, files: result.files, changeLog: [{ sha: "b".repeat(40), subject: history.commits[0]!.subject, date: history.commits[0]!.date, body: "", files: ["apps/server/src/orchestration/tools.ts"] }] });
+    expect(assembled.commits[0]?.features).toContain(group?.id);
+    expect(assembled.changelog[0]?.groups.find((entry) => entry.featureId === group?.id)?.tier).toBe("product");
+  });
+
+  it("still seeds a standalone product feature when a maturity flag is declared and gated only inside flag-hub files", () => {
+    const groupSchema: RefEntity = {
+      id: makeEntityId("schema", "BoardGroup"),
+      kind: "schema",
+      name: "BoardGroup",
+      source: src("packages/contracts/src/orchestration.ts", 20),
+      workspace: makeEntityId("workspace", "@acme/contracts"),
+      shape,
+      shapeHash: computeShapeHash(shape),
+    };
+    const groupTool: RefEntity = {
+      id: makeEntityId("mcp-tool", "acme_board_group"),
+      kind: "mcp-tool",
+      name: "acme_board_group",
+      source: src("apps/server/src/mcp/tools.ts", 10),
+      workspace: makeEntityId("workspace", "@acme/server"),
+    };
+    const exportRpc = rpc("export.run", "packages/contracts/src/export.ts");
+    const reportRpc = rpc("report.run", "packages/contracts/src/report.ts");
+    const entities: RefEntity[] = [groupSchema, groupTool, exportRpc, reportRpc];
+    const links: ResolvedLink[] = [
+      link(exportRpc.id, "define", "packages/contracts/src/export.ts"),
+      link(exportRpc.id, "handle", "apps/server/src/export/handler.ts"),
+      link(reportRpc.id, "define", "packages/contracts/src/report.ts"),
+      link(reportRpc.id, "handle", "apps/server/src/report/handler.ts"),
+      link(groupTool.id, "define", "apps/server/src/mcp/tools.ts"),
+    ];
+    // Four flags declared in settings.ts and three gated in McpServer.ts -> both files are flag hubs!
+    const flags: FeatureFlag[] = [
+      { id: makeEntityId("feature-flag", "boardGroupsEnabled"), key: "boardGroupsEnabled", label: "Board groups", description: "Group related boards in the sidebar.", maturity: "beta", kind: "setting", source: src("packages/contracts/src/settings.ts", 5), workspace: makeEntityId("workspace", "@acme/contracts"), gates: [src("apps/server/src/mcp/McpServer.ts", 20)] },
+      { id: makeEntityId("feature-flag", "exportEnabled"), key: "exportEnabled", label: "Export", maturity: "beta", kind: "setting", source: src("packages/contracts/src/settings.ts", 10), workspace: makeEntityId("workspace", "@acme/contracts"), gates: [src("apps/server/src/mcp/McpServer.ts", 21)] },
+      { id: makeEntityId("feature-flag", "reportEnabled"), key: "reportEnabled", label: "Report", maturity: "beta", kind: "setting", source: src("packages/contracts/src/settings.ts", 15), workspace: makeEntityId("workspace", "@acme/contracts"), gates: [src("apps/server/src/mcp/McpServer.ts", 22)] },
+      { id: makeEntityId("feature-flag", "remoteHostsEnabled"), key: "remoteHostsEnabled", label: "Remote hosts", description: "Lease remote device hosts.", maturity: "alpha", kind: "setting", source: src("packages/contracts/src/settings.ts", 20), workspace: makeEntityId("workspace", "@acme/contracts") },
+    ];
+    const result = harness(entities, links, [], [], [], [], [], flags);
+    const boardGroup = result.features.find((feature) => feature.slug === "board-group");
+    const remoteHost = result.features.find((feature) => feature.slug === "remote-host");
+    const exportFeature = result.features.find((feature) => feature.slug === "export");
+    expect(boardGroup).toBeDefined();
+    expect(boardGroup?.tier).toBe("product");
+    expect(boardGroup?.title).toBe("Board groups");
+    expect(boardGroup?.summary).toBe("Group related boards in the sidebar.");
+    expect(boardGroup?.flags).toEqual([makeEntityId("feature-flag", "boardGroupsEnabled")]);
+    expect(boardGroup?.entities).toEqual(expect.arrayContaining([groupSchema.id, groupTool.id]));
+    expect(remoteHost).toBeDefined();
+    expect(remoteHost?.tier).toBe("product");
+    expect(remoteHost?.flags).toEqual([makeEntityId("feature-flag", "remoteHostsEnabled")]);
+    expect(exportFeature?.flags).toEqual([makeEntityId("feature-flag", "exportEnabled")]);
+    expect(exportFeature?.flags).not.toContain(makeEntityId("feature-flag", "boardGroupsEnabled"));
+  });
+
+  it("does not collapse dynamic child routes like /settings/$section onto the parent /settings visual step", () => {
+    const dynRoute: RefEntity = { id: makeEntityId("route", "/settings/$section"), kind: "route", name: "/settings/$section", path: "/settings/$section", source: src("apps/web/src/routes/settings.$section.tsx", 1) };
+    const feature: Feature = { id: makeEntityId("feature", "custom-section"), slug: "custom-section", title: "Custom Section", tier: "product", seeds: [{ kind: "route-prefix", value: "settings" }], workspaces: [], modules: [], entities: [dynRoute.id], flows: [] };
+    const visualFlows: VisualFlow[] = [{ id: "settings", title: "Settings", source: "capture", steps: [{ id: "root", title: "Settings home", route: "/settings", images: {} }] }];
+    const [linked] = linkFeatureVisuals({ features: [feature], visualFlows, entities: [dynRoute] });
+    expect(linked?.visuals).toBeUndefined();
+  });
+
+  it("prefers a human flag label for an owned workflow feature", () => {
+    const fixture = productFixture();
+    const flag: FeatureFlag = {
+      id: makeEntityId("feature-flag", "workflowsEnabled"),
+      key: "workflowsEnabled",
+      label: "Workflows",
+      maturity: "beta",
+      kind: "setting",
+      source: src("apps/server/src/settings.ts", 4),
+      gates: [src("apps/server/src/settings/runtime.ts", 8)],
+    };
+    const result = harness(fixture.entities, fixture.links, [fixture.machine], [fixture.flow], fixture.docs, [], [], [flag]);
+    const workflow = result.features.find((feature) => feature.slug === "workflow");
+    expect(workflow?.title).toBe("Workflows");
+    expect(workflow?.tier).toBe("product");
+    expect(workflow?.flags).toEqual([flag.id]);
+  });
+
+  it("merges a differently named product flag into the feature that concentrates its gates", () => {
+    const fixture = productFixture();
+    const flag: FeatureFlag = {
+      id: makeEntityId("feature-flag", "linkedEnvironmentsEnabled"),
+      key: "linkedEnvironmentsEnabled",
+      label: "Linked environments",
+      maturity: "beta",
+      kind: "setting",
+      source: src("apps/server/src/settings.ts", 4),
+      gates: [src("apps/server/src/workflows/handlers.ts", 8), src("apps/web/src/workflows/client.ts", 9)],
+    };
+    const result = harness(fixture.entities, fixture.links, [fixture.machine], [fixture.flow], fixture.docs, [], [], [flag]);
+    const workflow = result.features.find((feature) => feature.slug === "workflow");
+    expect(workflow).toBeDefined();
+    expect(workflow?.title).toBe("Linked environments");
+    expect(workflow?.flags).toEqual([flag.id]);
+    expect(result.features.some((feature) => feature.slug === "linked-environment")).toBe(false);
+  });
+
+  it("never seeds standalone helper predicates", () => {
+    const route = (path: string, file: string): RefEntity => ({ id: makeEntityId("route", path), kind: "route", name: path, path, source: src(file, 1), workspace: ws.web });
+    const entities = [route("/is-custom-theme", "apps/web/src/routes/is-custom.tsx"), route("/restore-bundled-theme", "apps/web/src/routes/restore.tsx")];
+    const links = entities.map((entity) => link(entity.id, "define", entity.source.path));
+    const result = harness(entities, links, [], []);
+    expect(result.features.map((feature) => feature.slug)).not.toEqual(expect.arrayContaining(["is-custom-theme", "restore-bundled-theme"]));
+    expect(result.features).toEqual([]);
+  });
+
+  it("keeps predicate-rejected IPC helpers from bleeding into import-adjacent features", () => {
+    const captureChannel: RefEntity = { id: makeEntityId("ipc-channel", "desktop:capture-frame"), kind: "ipc-channel", name: "desktop:capture-frame", channel: "desktop:capture-frame", direction: "renderer-to-main", source: src("apps/desktop/src/captureFrame.ts", 5), workspace: ws.server };
+    const settingsSchema = schema("ClientThemeConfig", "packages/contracts/src/settings.ts", ws.vcs);
+    const getSettings: RefEntity = { id: makeEntityId("ipc-channel", "desktop:get-client-settings"), kind: "ipc-channel", name: "desktop:get-client-settings", channel: "desktop:get-client-settings", direction: "renderer-to-main", response: { kind: "ref", target: settingsSchema.id, name: "ClientThemeConfig" }, source: src("apps/desktop/src/clientSettings.ts", 5), workspace: ws.server };
+    const setSettings: RefEntity = { id: makeEntityId("ipc-channel", "desktop:set-client-settings"), kind: "ipc-channel", name: "desktop:set-client-settings", channel: "desktop:set-client-settings", direction: "renderer-to-main", source: src("apps/desktop/src/clientSettings.ts", 12), workspace: ws.server };
+    const entities = [captureChannel, getSettings, setSettings, settingsSchema];
+    const links = [
+      link(captureChannel.id, "define", "apps/desktop/src/captureFrame.ts"),
+      link(captureChannel.id, "handle", "apps/desktop/src/captureFrame.ts"),
+      link(getSettings.id, "define", "apps/desktop/src/clientSettings.ts"),
+      link(setSettings.id, "define", "apps/desktop/src/clientSettings.ts"),
+    ];
+    const imports = [{ from: "apps/desktop/src/captureFrame.ts", to: "apps/desktop/src/clientSettings.ts", line: 1 }];
+    const result = harness(entities, links, [], [], [], [], imports);
+    const capture = result.features.find((feature) => feature.slug === "capture-frame");
+    expect(capture).toBeDefined();
+    expect(capture?.entities).not.toContain(getSettings.id);
+    expect(capture?.entities).not.toContain(setSettings.id);
+    expect(capture?.entities).not.toContain(settingsSchema.id);
+  });
+
+  it("treats same-family flags in one file as one family instead of a multi-feature flag hub", () => {
+    const captureChannel: RefEntity = { id: makeEntityId("ipc-channel", "desktop:capture-frame"), kind: "ipc-channel", name: "desktop:capture-frame", channel: "desktop:capture-frame", direction: "renderer-to-main", source: src("apps/desktop/src/captureFrame.ts", 5), workspace: ws.server };
+    const captureState: RefEntity = { id: makeEntityId("ipc-channel", "desktop:get-capture-frame-state"), kind: "ipc-channel", name: "desktop:get-capture-frame-state", channel: "desktop:get-capture-frame-state", direction: "renderer-to-main", source: src("apps/desktop/src/captureFrame.ts", 15), workspace: ws.server };
+    const captureFlags: FeatureFlag[] = [
+      { id: makeEntityId("feature-flag", "captureFrameEnabled"), key: "captureFrameEnabled", label: "Capture frame", kind: "setting", source: src("packages/contracts/src/settings.ts", 1), gates: [src("apps/desktop/src/captureFrame.ts", 20)] },
+      { id: makeEntityId("feature-flag", "captureFrameAnimations"), key: "captureFrameAnimations", kind: "setting", source: src("packages/contracts/src/settings.ts", 2), gates: [src("apps/desktop/src/captureFrame.ts", 25)] },
+      { id: makeEntityId("feature-flag", "captureFrameFlash"), key: "captureFrameFlash", kind: "setting", source: src("packages/contracts/src/settings.ts", 3), gates: [src("apps/desktop/src/captureFrame.ts", 30)] },
+      { id: makeEntityId("feature-flag", "captureFrameAudio"), key: "captureFrameAudio", kind: "setting", source: src("packages/contracts/src/settings.ts", 4), gates: [src("apps/desktop/src/captureFrame.ts", 35)] },
+    ];
+    // Two unrelated settings flags make settings.ts a real 3-family flag hub while captureFrame.ts stays 1 family.
+    const unrelatedFlags: FeatureFlag[] = [
+      { id: makeEntityId("feature-flag", "wordWrap"), key: "wordWrap", kind: "setting", source: src("packages/contracts/src/settings.ts", 10) },
+      { id: makeEntityId("feature-flag", "fontSmoothing"), key: "fontSmoothing", kind: "setting", source: src("packages/contracts/src/settings.ts", 11) },
+    ];
+    const links = [
+      link(captureChannel.id, "define", "apps/desktop/src/captureFrame.ts"),
+      link(captureChannel.id, "handle", "apps/desktop/src/captureFrame.ts"),
+      link(captureState.id, "define", "apps/desktop/src/captureFrame.ts"),
+    ];
+    const result = harness([captureChannel, captureState], links, [], [], [], [], [], [...captureFlags, ...unrelatedFlags]);
+    const capture = result.features.find((feature) => feature.slug === "capture-frame");
+    expect(capture).toBeDefined();
+    expect(capture?.flags).toEqual(expect.arrayContaining(captureFlags.map((flag) => flag.id)));
+    expect(capture?.flags).not.toContain(unrelatedFlags[0]!.id);
+    // Co-located predicate-rejected channel in the feature's own file still attaches.
+    expect(capture?.entities).toContain(captureState.id);
+  });
+
+  it("keeps verb-leading IPC-only helpers internal while promoting noun-leading IPC features", () => {
+    const startDrag: RefEntity = { id: makeEntityId("ipc-channel", "desktop:start-file-drag"), kind: "ipc-channel", name: "desktop:start-file-drag", channel: "desktop:start-file-drag", direction: "renderer-to-main", source: src("apps/desktop/src/drag.ts", 5), workspace: ws.server };
+    const endDrag: RefEntity = { id: makeEntityId("ipc-channel", "desktop:end-file-drag"), kind: "ipc-channel", name: "desktop:end-file-drag", channel: "desktop:end-file-drag", direction: "renderer-to-main", source: src("apps/desktop/src/drag.ts", 12), workspace: ws.server };
+    const clipRead: RefEntity = { id: makeEntityId("ipc-channel", "clipboard:read"), kind: "ipc-channel", name: "clipboard:read", channel: "clipboard:read", direction: "renderer-to-main", source: src("apps/desktop/src/clipboard.ts", 5), workspace: ws.server };
+    const clipWrite: RefEntity = { id: makeEntityId("ipc-channel", "clipboard:write"), kind: "ipc-channel", name: "clipboard:write", channel: "clipboard:write", direction: "renderer-to-main", source: src("apps/desktop/src/clipboard.ts", 12), workspace: ws.server };
+    const links = [
+      link(startDrag.id, "define", "apps/desktop/src/drag.ts"),
+      link(startDrag.id, "handle", "apps/desktop/src/drag.ts"),
+      link(endDrag.id, "define", "apps/desktop/src/drag.ts"),
+      link(clipRead.id, "define", "apps/desktop/src/clipboard.ts"),
+      link(clipRead.id, "handle", "apps/desktop/src/clipboard.ts"),
+      link(clipWrite.id, "define", "apps/desktop/src/clipboard.ts"),
+    ];
+    const result = harness([startDrag, endDrag, clipRead, clipWrite], links, [], []);
+    expect(result.features.find((feature) => feature.slug === "start-file-drag")?.tier).toBe("internal");
+    expect(result.features.find((feature) => feature.slug === "clipboard")?.tier).toBe("product");
+  });
+
+  it("links walkthroughs by routes and exact stems, uses labs only as fallback, and ignores non-matching onboarding screens", () => {
+    const route = (path: string): RefEntity => ({ id: makeEntityId("route", path), kind: "route", name: path, path, source: src("apps/web/src/routes.tsx", 1), workspace: ws.web });
+    const workflowRoute = route("/workflows/$id");
+    const betaFlag: FeatureFlag = { id: makeEntityId("feature-flag", "mediaEnabled"), key: "mediaEnabled", maturity: "beta", kind: "setting", source: src("apps/server/src/settings.ts", 2) };
+    const bare = (slug: string, entities: Id[] = [], flags: Id[] = []): Feature => ({ id: makeEntityId("feature", slug), slug, title: slug, seeds: [], workspaces: [], modules: [], entities, flows: [], ...(flags.length ? { flags } : {}), tier: "internal" });
+    const features = [bare("workflow", [workflowRoute.id]), bare("voice"), bare("media", [], [betaFlag.id]), bare("unrelated")];
+    const step = (id: string, title: string, routePath?: string) => ({ id, title, ...(routePath ? { route: routePath } : {}), images: {} });
+    const visualFlows: VisualFlow[] = [{ id: "product-tour", title: "Product tour", source: "capture", steps: [step("workflows", "Workflows", "/workflows"), step("voice", "Voice"), step("labs", "Labs", "/settings/labs"), step("onboarding", "Onboarding", "/onboarding"), step("root", "Root", "/")] }];
+    const linked = linkFeatureVisuals({ features, visualFlows, entities: [workflowRoute], featureFlags: [betaFlag] });
+    const bySlug = new Map(linked.map((feature) => [feature.slug, feature]));
+    expect(bySlug.get("workflow")?.visuals?.[0]).toMatchObject({ flowId: "product-tour", stepId: "workflows", route: "/workflows" });
+    expect(bySlug.get("workflow")?.tier).toBe("product");
+    expect(bySlug.get("voice")?.visuals?.map((visual) => visual.stepId)).toEqual(["voice"]);
+    expect(bySlug.get("voice")?.tier).toBe("product");
+    expect(bySlug.get("media")?.visuals?.map((visual) => visual.stepId)).toEqual(["labs"]);
+    expect(bySlug.get("unrelated")?.visuals).toBeUndefined();
+    expect(bySlug.get("unrelated")?.visuals?.some((visual) => visual.stepId === "root")).not.toBe(true);
+  });
+
+  it("is deterministic with canonical serialization across reversed inputs", () => {
+    const fixture = productFixture();
+    const flag: FeatureFlag = { id: makeEntityId("feature-flag", "workflowsEnabled"), key: "workflowsEnabled", label: "Workflows", maturity: "beta", kind: "setting", source: src("apps/server/src/settings.ts", 2), gates: [src("apps/server/src/workflows/handlers.ts", 8)] };
+    const forward = harness(fixture.entities, fixture.links, [fixture.machine], [fixture.flow], fixture.docs, [], [], [flag]).features;
+    const reverse = harness([...fixture.entities].reverse(), [...fixture.links].reverse(), [fixture.machine], [fixture.flow], fixture.docs, [], [], [flag]).features;
+    expect(canonicalStringify(reverse)).toBe(canonicalStringify(forward));
+  });
+
+  it("serializes visual links deterministically across repeated and reversed runs", () => {
+    const routeEntity: RefEntity = { id: makeEntityId("route", "/workflows"), kind: "route", name: "Workflows", path: "/workflows", source: src("apps/web/src/routes.tsx", 1), workspace: ws.web };
+    const feature: Feature = { id: makeEntityId("feature", "workflow"), slug: "workflow", title: "Workflows", seeds: [], workspaces: [], modules: [], entities: [routeEntity.id], flows: [], tier: "internal" };
+    const visualFlows: VisualFlow[] = [{ id: "product-tour", title: "Product tour", source: "capture", steps: [{ id: "workflows", title: "Workflows", route: "/workflows", images: {} }] }];
+    const first = linkFeatureVisuals({ features: [feature], visualFlows, entities: [routeEntity] });
+    const second = linkFeatureVisuals({ features: [feature], visualFlows, entities: [routeEntity] });
+    expect(canonicalStringify(second)).toBe(canonicalStringify(first));
+    const reversed = linkFeatureVisuals({ features: [feature], visualFlows: [{ ...visualFlows[0]!, steps: [...visualFlows[0]!.steps].reverse() }], entities: [routeEntity] });
+    expect(canonicalStringify(reversed)).toBe(canonicalStringify(first));
+  });
+});
+
+describe("adversarial flag, visual, and predicate regressions", () => {
+  it("drops only getter/setter/boolean helper predicates while preserving product domains", () => {
+    const names = ["reset-password.create", "build-cache.refresh", "update-channel.publish", "get-wsl-state.read", "set-wsl-only.write", "is-custom-theme.check"];
+    const entities = names.map((name) => rpc(name, `packages/contracts/src/${name}.ts`));
+    const links = entities.flatMap((entity) => [link(entity.id, "define", entity.source.path), link(entity.id, "handle", `apps/server/src/${entity.name}.ts`)]);
+    const result = harness(entities, links, [], []);
+    const slugs = result.features.map((feature) => feature.slug);
+    expect(slugs).toEqual(expect.arrayContaining(["reset-password", "build-cache", "update-channel"]));
+    expect(slugs).not.toEqual(expect.arrayContaining(["get-wsl-state", "set-wsl-only", "is-custom-theme"]));
+  });
+
+  it("does not retitle or re-summarize a feature from an incidental mismatched flag", () => {
+    const fixture = productFixture();
+    const flag: FeatureFlag = { id: makeEntityId("feature-flag", "alphaPanel"), key: "alphaPanel", label: "Alpha panel", description: "incidental alpha panel copy.", kind: "setting", source: src("apps/server/src/settings.ts", 2), gates: [src("apps/server/src/workflows/handlers.ts", 8), src("apps/web/src/workflows/client.ts", 9)] };
+    const result = harness(fixture.entities, fixture.links, [fixture.machine], [fixture.flow], fixture.docs, [], [], [flag]);
+    const workflow = result.features.find((feature) => feature.slug === "workflow");
+    expect(workflow?.flags).toEqual([flag.id]);
+    expect(workflow?.title).toBe("Workflow");
+    expect(workflow?.summary).not.toContain("alpha panel");
+  });
+
+  it("keeps shared flag hubs out of seed evidence and prevents cross-flag leakage", () => {
+    const shared = "apps/web/src/settings-panel.tsx";
+    const flag = (key: string, own: string): FeatureFlag => ({ id: makeEntityId("feature-flag", key), key, maturity: "beta", kind: "setting", source: src("apps/server/src/settings.ts", 2), gates: [src(shared, 1), src(own, 2)] });
+    const flags = [flag("alphaBoardsEnabled", "apps/web/src/alpha.tsx"), flag("betaBoardsEnabled", "apps/web/src/beta.tsx"), flag("gammaBoardsEnabled", "apps/web/src/gamma.tsx")];
+    const result = harness([], [], [], [], [], [], [], flags);
+    for (const feature of result.features) expect(feature.flags ?? []).toHaveLength(1);
+    expect(result.features.flatMap((feature) => feature.flags ?? [])).toHaveLength(3);
+  });
+
+  it("does not use parent layout routes as visual prefix evidence", () => {
+    const layout: RefEntity = { id: makeEntityId("route", "/settings"), kind: "route", name: "Settings", path: "/settings", layout: true, source: src("apps/web/src/settings.tsx", 1), workspace: ws.web };
+    const feature: Feature = { id: makeEntityId("feature", "voice"), slug: "voice", title: "Voice", seeds: [], workspaces: [], modules: [], entities: [layout.id], flows: [], tier: "internal" };
+    const visualFlows: VisualFlow[] = [{ id: "tour", title: "Tour", source: "capture", steps: [{ id: "screen", title: "Settings screen", route: "/settings/voice", images: {} }] }];
+    const linked = linkFeatureVisuals({ features: [feature], visualFlows, entities: [layout] });
+    expect(linked[0]?.visuals).toBeUndefined();
   });
 });

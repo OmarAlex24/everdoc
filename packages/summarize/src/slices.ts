@@ -3,7 +3,7 @@
  * hold only names, roles, counts, and relationships (never source code), so prompts stay small
  * and a slice's hash changes only when what it describes changes.
  */
-import { rankFeatures, refEntityKindLabel, resolveFeatureFlags, type Flow, type GraphNode, type Id, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
+import { rankFeatures, splitFeaturesByTier, compareFeatureTiers, refEntityKindLabel, resolveFeatureFlags, type Flow, type GraphNode, type Id, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
 import { isKeyFlow, rankFlows } from "@everdoc/llms";
 
 export type SummarySlot = "overview" | "workspace" | "family" | "flow" | "feature" | "compare";
@@ -20,13 +20,13 @@ export interface SummaryJob {
 }
 
 /** Bumped whenever prompts or slices change shape, so every cached summary is rewritten once. */
-export const PROMPT_VERSION = 2;
+export const PROMPT_VERSION = 3;
 
 /** Key flows summarized per channel. */
 export const MAX_FLOW_SUMMARIES = 12;
 
 /** Top-ranked vertical features summarized per channel. */
-export const MAX_FEATURE_SUMMARIES = 16;
+export const MAX_FEATURE_SUMMARIES = 24;
 
 export const SYSTEM_PROMPT = [
   "You summarize software architecture for a documentation site.",
@@ -40,7 +40,7 @@ export const INSTRUCTIONS: Record<SummarySlot, string> = {
   workspace: "In 1-2 sentences, explain what this workspace does and how it fits into the system: who uses it, and what it depends on or serves.",
   family: "In 1-2 sentences, explain what this family of packages has in common and how it fits into the system.",
   flow: "In 1-2 sentences, narrate what this flow does end to end, from its trigger to where it ends. If it is partial, say where static tracing stops.",
-  feature: "In 1-2 sentences, explain what this product feature does, which apps or services participate, and how it is activated or gated. Use only the supplied flags, API surface, tables, state machines, and flows.",
+  feature: "In 2-3 clear sentences for a human reader, explain what this feature lets users do, how they enable or interact with it, and how it works behind the scenes.",
   compare: "In 2-4 sentences, give an executive TL;DR of what changed from base to head: lead with product feature additions, expansions, and removals, then breaking changes, notable additions, and the overall scale of the change.",
 };
 
@@ -185,7 +185,8 @@ export function channelJobs(channel: string, snapshot: Snapshot): SummaryJob[] {
 
   const machinesById = new Map((snapshot.stateMachines ?? []).map((machine) => [machine.id, machine]));
   const apiKinds = new Set(["rpc", "http-route", "ipc-channel", "mcp-tool", "mcp-resource", "mcp-prompt", "route"]);
-  for (const feature of rankFeatures(snapshot.features).slice(0, MAX_FEATURE_SUMMARIES)) {
+  const featureRanking = splitFeaturesByTier(snapshot.features);
+  for (const feature of [...featureRanking.product, ...featureRanking.internal].slice(0, MAX_FEATURE_SUMMARIES)) {
     const apiSurface = feature.entities
       .map((id) => entities.get(id))
       .filter((entity): entity is NonNullable<typeof entity> => entity !== undefined && apiKinds.has(entity.kind))
@@ -218,8 +219,10 @@ export function channelJobs(channel: string, snapshot: Snapshot): SummaryJob[] {
       slice: {
         repository: repo.name,
         title: feature.title,
+        tier: feature.tier ?? "product",
         workspaces: feature.workspaces.map(name).sort(byName),
         flags,
+        visuals: (feature.visuals ?? []).slice(0, 4).map((visual) => ({ title: visual.title, ...(visual.route ? { route: visual.route } : {}) })),
         apiSurface,
         tables,
         stateMachines,
@@ -254,7 +257,7 @@ export function compareJob(diff: SnapshotDiff): SummaryJob {
       flows: diff.summary.flows,
       commits: diff.commits.total,
       changes: changes.map((change) => ({ kind: refEntityKindLabel(change.kind), name: change.name, op: change.op, severity: change.severity, ...(change.subsystem ? { subsystem: change.subsystem } : {}), reasons: change.reasons.slice(0, 2) })),
-      features: (diff.features ?? []).filter((feature) => feature.status === "added" || feature.status === "expanded" || feature.status === "removed").slice(0, 12).map((feature) => ({ status: feature.status, title: feature.title, headline: feature.headline })),
+      features: [...(diff.features ?? [])].sort((a, b) => compareFeatureTiers(a.tier, b.tier)).filter((feature) => feature.status === "added" || feature.status === "expanded" || feature.status === "removed").slice(0, 12).map((feature) => ({ status: feature.status, title: feature.title, tier: feature.tier ?? "product", headline: feature.headline })),
       subsystems: diff.notes.slice(0, 12).map((note) => `${note.title}: ${note.headline}`),
     },
   };

@@ -421,37 +421,472 @@
   .fd-more[open] > summary {
     @apply mb-4;
   }
-  /* Vertical features: index cards, the slice overview, entity rows, and the feature changelog. One class per part, not utility strings per row. */
-  .ft-grid {
-    @apply grid grid-cols-1 gap-3 lg:grid-cols-2;
-  }
-  .ft-card {
-    @apply relative flex min-w-0 flex-col gap-3 rounded-xl border bg-background p-4 shadow-xs/5 transition-colors hover:bg-[color-mix(in_srgb,var(--background),var(--color-black)_2%)] sm:p-5 dark:hover:bg-[color-mix(in_srgb,var(--background),var(--color-white)_3%)];
-  }
+  /* Vertical features: showcase cards, entity rows, and the feature changelog. One class per part, not utility strings per row. */
   .ft-head {
     @apply flex min-w-0 items-start justify-between gap-3;
   }
   .ft-title {
     @apply min-w-0 font-heading font-semibold text-base leading-snug tracking-tight;
   }
+  /*
+   * Human-first features. The stage is a drawing sheet: the screenshot backdrop (warm and cool light
+   * on the stage base) under a faint dot grid, holding either a captured app window or a schematic
+   * drawn from the feature's own names. Cards, hero, toggles, and the technical disclosure share it.
+   */
+  .ft-showcase {
+    @apply grid grid-cols-1 gap-4 sm:grid-cols-2 2xl:grid-cols-3;
+  }
+  .ft-showcase[data-home] {
+    @apply lg:grid-cols-3;
+  }
+  .ft-pcard {
+    @apply relative flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-card shadow-xs/5 transition-shadow hover:shadow-md/5;
+  }
   /* The title link covers the card, so the whole card opens the feature. */
-  .ft-card .ft-title > a {
-    @apply after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring;
+  .ft-pcard .ft-title > a {
+    @apply after:absolute after:inset-0 after:rounded-2xl after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring;
   }
-  .ft-from {
-    @apply text-muted-foreground text-sm leading-6 text-pretty;
+  .ft-stage {
+    @apply relative aspect-[16/10] overflow-hidden border-b;
+    background:
+      radial-gradient(circle at 1px 1px, var(--grid-dot) 1px, transparent 1.25px) 0 0 / 14px 14px,
+      radial-gradient(120% 90% at 0% 0%, var(--stage-warm), transparent 62%),
+      radial-gradient(110% 85% at 100% 100%, var(--stage-cool), transparent 64%),
+      var(--stage-base);
   }
-  .ft-metrics {
-    @apply flex flex-wrap items-center gap-x-4 gap-y-1.5 text-muted-foreground text-xs tabular-nums;
+  .ft-stage > .fs-svg {
+    @apply absolute inset-0 size-full;
   }
-  .ft-metrics > span {
-    @apply inline-flex items-center gap-1.5 whitespace-nowrap;
+  .ft-shot {
+    @apply absolute inset-x-[9%] top-[12%] bottom-0 overflow-hidden rounded-t-lg border border-b-0 border-black/10 bg-background dark:border-white/10;
+    box-shadow: var(--stage-shadow);
   }
-  .ft-metrics strong {
-    @apply font-semibold text-foreground;
+  /* The window shows the top-left of the app (navigation and page title), the part people recognize. */
+  .ft-shot img {
+    @apply block size-full object-cover object-left-top;
   }
-  .ft-ws {
-    @apply truncate border-t border-dashed pt-3 font-mono text-[0.75rem] text-muted-foreground;
+  /* The light stage: an app window in HTML, its address bar and a few literal names, no SVG. */
+  .ft-lite {
+    @apply absolute inset-x-[12%] top-[14%] bottom-0 flex flex-col items-start gap-1.5 overflow-hidden rounded-t-lg border border-b-0 border-black/10 bg-background px-4 pt-9 dark:border-white/10;
+    box-shadow: var(--stage-shadow);
+  }
+  .ft-lite > code {
+    @apply absolute inset-x-0 top-0 truncate border-b bg-muted/56 px-3 py-1.5 text-center font-mono text-[0.6875rem] text-muted-foreground;
+  }
+  .ft-lite > span {
+    @apply max-w-full truncate rounded-md border bg-card px-2 py-0.5 font-mono text-[0.6875rem] text-foreground/80 shadow-xs/5;
+  }
+  .ft-pbody {
+    @apply flex min-w-0 flex-1 flex-col gap-2 p-5;
+  }
+  .ft-pcard[data-compact] .ft-pbody {
+    @apply gap-1.5 p-4;
+  }
+  .ft-pdesc {
+    @apply line-clamp-3 text-pretty text-muted-foreground text-sm leading-6;
+  }
+  .ft-pcard[data-compact] .ft-pdesc {
+    @apply line-clamp-2;
+  }
+  .ft-pfoot {
+    @apply mt-auto flex min-w-0 items-center justify-between gap-3 pt-2 text-muted-foreground text-xs;
+  }
+  .ft-pfoot > code {
+    @apply min-w-0 truncate font-mono text-[0.75rem] text-foreground/72;
+  }
+  .ft-pfoot > span:last-child {
+    @apply shrink-0 tabular-nums;
+  }
+  /* Internal subsystems: one quiet disclosure under the product grid, a compact row per subsystem. */
+  .ft-internal-disclosure {
+    @apply scroll-m-20 rounded-2xl border bg-background;
+  }
+  .ft-internal-disclosure > summary {
+    @apply grid cursor-pointer list-none grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5 rounded-2xl px-5 py-4 outline-none focus-visible:ring-2 focus-visible:ring-ring;
+  }
+  .ft-internal-disclosure > summary::-webkit-details-marker {
+    display: none;
+  }
+  .ft-internal-disclosure > summary::before,
+  .ft-tech-details > summary::before {
+    @apply row-span-2 size-2 -rotate-45 border-e-2 border-b-2 border-muted-foreground transition-transform content-[''];
+  }
+  .ft-internal-disclosure[open] > summary::before,
+  .ft-tech-details[open] > summary::before {
+    @apply rotate-45;
+  }
+  .ft-internal-t {
+    @apply font-heading font-semibold text-base tracking-tight;
+  }
+  .ft-internal-t > span {
+    @apply font-normal text-muted-foreground tabular-nums;
+  }
+  .ft-internal-d {
+    @apply text-muted-foreground text-sm;
+  }
+  .ft-internal-disclosure[open] > summary {
+    @apply rounded-b-none border-b;
+  }
+  .ft-irow {
+    @apply flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5 px-5 py-2.5 text-sm md:flex-nowrap;
+  }
+  .ft-iname {
+    @apply shrink-0 font-medium underline decoration-foreground/16 underline-offset-4 hover:decoration-foreground/64;
+  }
+  .ft-idesc {
+    @apply order-last w-full min-w-0 truncate text-muted-foreground md:order-none md:w-auto md:flex-1;
+  }
+  .ft-icount {
+    @apply shrink-0 text-muted-foreground text-xs tabular-nums md:ms-auto;
+  }
+  /* Feature page hero. */
+  .ft-hero-tags {
+    @apply flex flex-wrap items-center gap-1.5;
+  }
+  .ft-tier {
+    @apply inline-flex h-5 items-center rounded-md border border-dashed px-1.5 font-medium text-muted-foreground text-xs;
+  }
+  .ft-hero-ai {
+    @apply inline-flex w-fit cursor-help items-center gap-1.5 text-muted-foreground text-xs;
+  }
+  .ft-hero-ai > svg {
+    @apply size-3.5;
+  }
+  .ft-hero-second {
+    @apply max-w-3xl text-pretty text-muted-foreground text-sm leading-6;
+  }
+  .ft-hero-actions {
+    @apply flex flex-wrap items-center gap-2 pt-1;
+  }
+  .ft-jump,
+  .ft-agent {
+    @apply inline-flex h-8 items-center gap-1.5 rounded-full px-3 font-medium text-[0.8125rem] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring;
+  }
+  .ft-jump {
+    @apply border bg-background shadow-xs/5 hover:bg-accent;
+  }
+  .ft-agent {
+    @apply text-muted-foreground hover:bg-accent hover:text-foreground;
+  }
+  .ft-jump > svg,
+  .ft-agent > svg {
+    @apply size-3.5;
+  }
+  .ft-hero-meta {
+    @apply font-mono text-muted-foreground text-xs sm:ms-auto;
+  }
+  .showcase-cta {
+    @apply shrink-0 font-normal text-muted-foreground text-xs transition-colors group-hover:text-foreground;
+  }
+  /* More screenshots under the hero one. */
+  .ft-shots {
+    @apply grid grid-cols-2 gap-3 sm:grid-cols-4;
+  }
+  .ft-thumb {
+    @apply flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card shadow-xs/5 transition-shadow hover:shadow-md/5;
+  }
+  .ft-thumb-img {
+    @apply block aspect-[16/10] overflow-hidden border-b bg-(--stage-base);
+  }
+  .ft-thumb-img > img {
+    @apply size-full object-cover object-top;
+  }
+  .ft-thumb-t {
+    @apply truncate px-3 pt-2 font-medium text-[0.8125rem];
+  }
+  .ft-thumb-r {
+    @apply truncate px-3 pb-2.5 font-mono text-[0.6875rem] text-muted-foreground;
+  }
+  /* "How to enable & use": settings toggle previews, other switches, and entry points. */
+  .ft-enable {
+    @apply flex flex-col gap-6;
+  }
+  .ft-toggles {
+    @apply grid max-w-2xl gap-3;
+  }
+  .ft-toggle {
+    @apply overflow-hidden rounded-xl border bg-card shadow-xs/5;
+  }
+  .ft-toggle-row {
+    @apply flex items-start justify-between gap-6 px-5 py-4;
+  }
+  .ft-toggle-l {
+    @apply flex flex-wrap items-center gap-2 font-medium text-[0.9375rem];
+  }
+  .ft-toggle-d {
+    @apply mt-1 text-pretty text-muted-foreground text-sm leading-6;
+  }
+  .ft-switch {
+    @apply relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full bg-input p-0.5 shadow-inner;
+  }
+  .ft-switch[data-on] {
+    @apply bg-primary;
+  }
+  .ft-switch > span {
+    @apply size-5 rounded-full bg-background shadow-xs/10 transition-transform;
+  }
+  .ft-switch[data-on] > span {
+    @apply translate-x-5;
+  }
+  .ft-toggle-f {
+    @apply flex flex-wrap items-center gap-x-3 gap-y-1 border-t bg-muted/56 px-5 py-2 text-muted-foreground text-xs;
+  }
+  .ft-toggle-f > code,
+  .ft-switches code {
+    @apply font-mono text-foreground/80;
+  }
+  .ft-switches {
+    @apply flex flex-col gap-1.5 text-muted-foreground text-sm;
+  }
+  .ft-switches > li {
+    @apply flex flex-wrap items-center gap-x-2.5;
+  }
+  .ft-entry {
+    @apply flex min-w-0 flex-col gap-2;
+  }
+  .ft-entry-h {
+    @apply font-medium text-sm;
+  }
+  .ft-entry-chips {
+    @apply flex flex-wrap gap-2;
+  }
+  .ft-entry-chips > li {
+    @apply min-w-0 max-w-full;
+  }
+  .ft-entry-chips > li > a,
+  .ft-entry-chips > li > span {
+    @apply inline-flex h-8 max-w-full items-center gap-2 rounded-lg border bg-background px-3 text-[0.8125rem] shadow-xs/5 transition-colors;
+  }
+  .ft-entry-chips > li > a {
+    @apply hover:bg-accent;
+  }
+  .ft-entry-chips svg {
+    @apply size-3.5 shrink-0 text-muted-foreground;
+  }
+  .ft-entry-chips code {
+    @apply min-w-0 truncate font-mono;
+  }
+  .ft-entry-more {
+    @apply self-center px-1 text-muted-foreground text-xs;
+  }
+  /* "How it works" schematic on the drawing sheet. */
+  .ft-schematic {
+    @apply overflow-hidden rounded-2xl border p-4 sm:p-6;
+    background:
+      radial-gradient(circle at 1px 1px, var(--grid-dot) 1px, transparent 1.25px) 0 0 / 14px 14px,
+      var(--card);
+  }
+  .ft-schematic > .fs-svg {
+    @apply mx-auto block h-auto max-w-full;
+  }
+  .ft-schematic > .fs-wide {
+    @apply hidden md:block;
+  }
+  .ft-schematic > .fs-narrow {
+    @apply md:hidden;
+  }
+  /* The technical reference: one disclosure under the human sections, open for internal subsystems. */
+  .ft-tech-details {
+    @apply scroll-m-20 rounded-2xl border bg-background;
+  }
+  .ft-tech-details > summary {
+    @apply grid cursor-pointer list-none grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5 rounded-2xl px-5 py-4 outline-none transition-colors hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring;
+  }
+  .ft-tech-details > summary::-webkit-details-marker {
+    display: none;
+  }
+  .ft-tech-details[open] > summary {
+    @apply rounded-b-none border-b;
+  }
+  .ft-tech-t {
+    @apply font-heading font-semibold text-lg tracking-tight;
+  }
+  .ft-tech-s {
+    @apply text-muted-foreground text-sm tabular-nums;
+  }
+  .ft-tech-body {
+    @apply flex flex-col gap-10 p-4 sm:p-6;
+  }
+  .ft-tech-h {
+    @apply scroll-m-20 font-heading font-semibold text-lg tracking-tight;
+  }
+  .ft-tech-h > a {
+    @apply hover:underline hover:underline-offset-4;
+  }
+  /* Schematic SVG parts: theme tokens only, so light and dark share one drawing. */
+  .fs-svg {
+    font-family: var(--font-sans);
+  }
+  .fs-win {
+    fill: var(--background);
+    stroke: color-mix(in srgb, var(--foreground) 14%, transparent);
+  }
+  .fs-hair {
+    fill: none;
+    stroke: color-mix(in srgb, var(--foreground) 10%, transparent);
+  }
+  .fs-light {
+    fill: color-mix(in srgb, var(--foreground) 14%, transparent);
+  }
+  .fs-address {
+    fill: color-mix(in srgb, var(--foreground) 4%, var(--background));
+    stroke: color-mix(in srgb, var(--foreground) 8%, transparent);
+  }
+  .fs-card,
+  .fs-chip {
+    fill: var(--card);
+    stroke: color-mix(in srgb, var(--foreground) 13%, transparent);
+  }
+  .fs-card {
+    filter: drop-shadow(0 1px 1.5px color-mix(in srgb, var(--color-black) 6%, transparent));
+  }
+  .fs-chip-1 {
+    stroke: color-mix(in srgb, var(--foreground) 52%, transparent);
+    stroke-width: 1.25;
+  }
+  .fs-label,
+  .fs-title {
+    fill: var(--foreground);
+    font-weight: 600;
+  }
+  .fs-text,
+  .fs-text-s,
+  .fs-eyebrow {
+    fill: var(--muted-foreground);
+  }
+  .fs-eyebrow {
+    font-weight: 500;
+    letter-spacing: 0.02em;
+  }
+  .fs-mono,
+  .fs-mono-s {
+    font-family: var(--font-mono);
+  }
+  .fs-mono {
+    fill: color-mix(in srgb, var(--foreground) 84%, transparent);
+  }
+  .fs-mono-s {
+    fill: var(--muted-foreground);
+  }
+  .fs-sw {
+    fill: color-mix(in srgb, var(--foreground) 14%, var(--background));
+  }
+  .fs-sw[data-on] {
+    fill: var(--primary);
+  }
+  .fs-knob {
+    fill: var(--background);
+    stroke: color-mix(in srgb, var(--foreground) 12%, transparent);
+  }
+  .fs-mat {
+    stroke-width: 1;
+  }
+  .fs-mat-beta {
+    fill: color-mix(in srgb, var(--info) 9%, var(--card));
+    stroke: color-mix(in srgb, var(--info-foreground) 22%, transparent);
+  }
+  .fs-mat-alpha {
+    fill: color-mix(in srgb, var(--warning) 11%, var(--card));
+    stroke: color-mix(in srgb, var(--warning-foreground) 22%, transparent);
+  }
+  .fs-mat-experimental {
+    fill: color-mix(in srgb, var(--destructive) 7%, var(--card));
+    stroke: color-mix(in srgb, var(--destructive-foreground) 26%, transparent);
+    stroke-dasharray: 2 1.5;
+  }
+  .fs-mat-t {
+    font-weight: 500;
+  }
+  .fs-mat-t-beta {
+    fill: var(--info-foreground);
+  }
+  .fs-mat-t-alpha {
+    fill: var(--warning-foreground);
+  }
+  .fs-mat-t-experimental {
+    fill: var(--destructive-foreground);
+  }
+  .fs-line {
+    fill: none;
+    stroke: color-mix(in srgb, var(--foreground) 32%, transparent);
+    stroke-width: 1.25;
+  }
+  .fs-arrow,
+  .fs-initial {
+    fill: color-mix(in srgb, var(--foreground) 52%, transparent);
+  }
+  .fs-state-dot,
+  .fs-glyph,
+  .fs-stroke {
+    fill: none;
+    stroke: color-mix(in srgb, var(--foreground) 46%, transparent);
+    stroke-width: 1.25;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .fs-dot,
+  .fs-stage {
+    fill: color-mix(in srgb, var(--foreground) 46%, transparent);
+  }
+  /* Changelog release notes: product features as cards, internal and platform work folded below. */
+  .cl-group.cl-pcard {
+    @apply gap-4 sm:flex-row-reverse sm:items-start;
+  }
+  .cl-thumb {
+    @apply hidden aspect-[16/10] w-40 shrink-0 overflow-hidden rounded-lg border bg-(--stage-base) sm:block;
+  }
+  .cl-thumb img {
+    @apply size-full object-cover object-left-top;
+  }
+  .cl-pbody {
+    @apply flex min-w-0 flex-1 flex-col gap-2.5;
+  }
+  .cl-summary {
+    @apply line-clamp-2 max-w-prose text-pretty text-muted-foreground text-sm leading-6;
+  }
+  .cl-internal {
+    @apply rounded-xl border border-dashed;
+  }
+  .cl-internal-body {
+    @apply flex flex-col gap-4 border-t border-dashed px-4 py-3;
+  }
+  .cl-igroup {
+    @apply flex min-w-0 flex-col gap-1.5;
+  }
+  .cl-igroup-t {
+    @apply flex items-baseline justify-between gap-3 font-medium text-sm;
+  }
+  .cl-igroup-t > a {
+    @apply hover:underline hover:underline-offset-4;
+  }
+  .cl-igroup-t > span:last-child {
+    @apply shrink-0 font-normal text-muted-foreground text-xs tabular-nums;
+  }
+  /* Compare: product feature highlights. */
+  .cmp-features {
+    @apply grid grid-cols-1 gap-3 lg:grid-cols-2;
+  }
+  .cmp-feature {
+    @apply grid min-w-0 overflow-hidden rounded-2xl border bg-card shadow-xs/5 sm:grid-cols-[13rem_minmax(0,1fr)];
+  }
+  /* Beside the text, the stage takes the card's height instead of its own 16:10. */
+  .cmp-feature > .ft-stage {
+    @apply sm:aspect-auto sm:h-full sm:min-h-36 sm:border-e sm:border-b-0;
+  }
+  .cmp-feature-b {
+    @apply flex min-w-0 flex-col gap-1.5 p-4;
+  }
+  .cmp-feature-h {
+    @apply flex flex-wrap items-center gap-2 font-heading font-semibold text-[0.9375rem] tracking-tight;
+  }
+  .cmp-feature-h > a {
+    @apply hover:underline hover:underline-offset-4;
+  }
+  .cmp-feature-d {
+    @apply line-clamp-2 text-pretty text-muted-foreground text-sm leading-6;
+  }
+  .cmp-feature-f {
+    @apply mt-auto flex flex-wrap items-center gap-2 pt-1 text-muted-foreground text-xs;
   }
   /* Feature changes relative to the base channel: a glyph and a word, tinted by status. */
   .ft-status {
@@ -519,29 +954,6 @@
   .ft-chip > span:last-child {
     @apply truncate;
   }
-  /* The slice overview: each layer of the feature, top to bottom of the stack, linked to its section. */
-  .ft-slice {
-    @apply grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-flow-col lg:auto-cols-fr lg:grid-cols-none lg:gap-5;
-  }
-  .ft-layer {
-    @apply relative flex h-full min-w-0 flex-col gap-1.5 rounded-xl border bg-background p-3 shadow-xs/5 transition-colors hover:bg-accent/40;
-  }
-  /* A chevron in the gap after every layer but the last, pointing down the stack (desktop row only). */
-  .ft-slice > li:not(:last-child) > .ft-layer::after {
-    @apply absolute top-1/2 -right-[0.82rem] hidden size-1.5 -translate-y-1/2 rotate-45 border-t border-r border-muted-foreground/64 content-[''] lg:block;
-  }
-  .ft-layer-h {
-    @apply flex items-center justify-between gap-2 text-muted-foreground text-xs;
-  }
-  .ft-layer-h strong {
-    @apply font-heading font-semibold text-foreground text-sm tabular-nums;
-  }
-  .ft-layer ul {
-    @apply flex min-w-0 flex-col gap-0.5 font-mono text-[0.75rem];
-  }
-  .ft-layer li {
-    @apply truncate;
-  }
   .ft-rows {
     @apply flex flex-col divide-y;
   }
@@ -557,8 +969,9 @@
   .ft-meta {
     @apply min-w-0 truncate text-muted-foreground text-xs;
   }
+  /* Never wider than its row: on a phone the source path wraps under the name and truncates. */
   .ft-end {
-    @apply flex min-w-0 shrink-0 items-center gap-2 sm:ms-auto;
+    @apply flex min-w-0 max-w-full shrink-0 items-center gap-2 sm:ms-auto;
   }
   .ft-end > .fd-src {
     @apply min-w-0 truncate;
@@ -701,12 +1114,6 @@
   }
   .cl-sha {
     @apply shrink-0 font-mono text-muted-foreground text-xs hover:text-foreground;
-  }
-  .cl-platform {
-    @apply rounded-xl border border-dashed;
-  }
-  .cl-platform > .cl-items {
-    @apply border-t border-dashed px-4 py-3;
   }
   /* Long reference lists and accordions: off-screen sections skip layout and paint until scrolled near. */
   .cv-auto {
