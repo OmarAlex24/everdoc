@@ -887,6 +887,24 @@ describe("product feature flags, visuals, tiers, and summaries", () => {
     expect(capture?.entities).toContain(captureState.id);
   });
 
+  it("keeps verb-leading IPC-only helpers internal while promoting noun-leading IPC features", () => {
+    const startDrag: RefEntity = { id: makeEntityId("ipc-channel", "desktop:start-file-drag"), kind: "ipc-channel", name: "desktop:start-file-drag", channel: "desktop:start-file-drag", direction: "renderer-to-main", source: src("apps/desktop/src/drag.ts", 5), workspace: ws.server };
+    const endDrag: RefEntity = { id: makeEntityId("ipc-channel", "desktop:end-file-drag"), kind: "ipc-channel", name: "desktop:end-file-drag", channel: "desktop:end-file-drag", direction: "renderer-to-main", source: src("apps/desktop/src/drag.ts", 12), workspace: ws.server };
+    const clipRead: RefEntity = { id: makeEntityId("ipc-channel", "clipboard:read"), kind: "ipc-channel", name: "clipboard:read", channel: "clipboard:read", direction: "renderer-to-main", source: src("apps/desktop/src/clipboard.ts", 5), workspace: ws.server };
+    const clipWrite: RefEntity = { id: makeEntityId("ipc-channel", "clipboard:write"), kind: "ipc-channel", name: "clipboard:write", channel: "clipboard:write", direction: "renderer-to-main", source: src("apps/desktop/src/clipboard.ts", 12), workspace: ws.server };
+    const links = [
+      link(startDrag.id, "define", "apps/desktop/src/drag.ts"),
+      link(startDrag.id, "handle", "apps/desktop/src/drag.ts"),
+      link(endDrag.id, "define", "apps/desktop/src/drag.ts"),
+      link(clipRead.id, "define", "apps/desktop/src/clipboard.ts"),
+      link(clipRead.id, "handle", "apps/desktop/src/clipboard.ts"),
+      link(clipWrite.id, "define", "apps/desktop/src/clipboard.ts"),
+    ];
+    const result = harness([startDrag, endDrag, clipRead, clipWrite], links, [], []);
+    expect(result.features.find((feature) => feature.slug === "start-file-drag")?.tier).toBe("internal");
+    expect(result.features.find((feature) => feature.slug === "clipboard")?.tier).toBe("product");
+  });
+
   it("links walkthroughs by routes and exact stems, uses labs only as fallback, and ignores non-matching onboarding screens", () => {
     const route = (path: string): RefEntity => ({ id: makeEntityId("route", path), kind: "route", name: path, path, source: src("apps/web/src/routes.tsx", 1), workspace: ws.web });
     const workflowRoute = route("/workflows/$id");
