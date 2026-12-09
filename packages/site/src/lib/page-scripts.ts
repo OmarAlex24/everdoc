@@ -24,6 +24,23 @@ for (const button of document.querySelectorAll("[data-open-llms]")) {
   });
 }
 
+// A fragment link into a closed disclosure (a feature's technical reference, or a section inside it)
+// opens the disclosure and its ancestors first, then scrolls to the target.
+const reveal = () => {
+  const id = decodeURIComponent(window.location.hash.slice(1));
+  const target = id ? document.getElementById(id) : null;
+  let opened = false;
+  for (let node: Element | null = target; node; node = node.parentElement) {
+    if (node instanceof HTMLDetailsElement && !node.open) {
+      node.open = true;
+      opened = true;
+    }
+  }
+  if (opened) target?.scrollIntoView();
+};
+reveal();
+window.addEventListener("hashchange", reveal);
+
 // Copy buttons on rendered code blocks: in the language header when there is one.
 const COPY_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
 const CHECK_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';

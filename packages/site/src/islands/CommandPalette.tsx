@@ -21,7 +21,7 @@ import {
   CommandShortcut,
 } from "../components/ui/command.js";
 import { Kbd, KbdGroup } from "../components/ui/kbd.js";
-import { entityProtocol } from "../lib/protocol.js";
+import { entityProtocol, FLAG_MATURITY_LABEL } from "../lib/protocol.js";
 import { groupSearchResults, parseQuery, searchItems, SEARCH_PREFIXES, unpackSearchIndex } from "../lib/search-query.js";
 import type { PackedSearchIndex, SearchIndex, SearchItem } from "../lib/types.js";
 
@@ -51,7 +51,7 @@ interface Group {
 }
 
 function badge(item: SearchItem) {
-  if (item.t === "ft") return <KindBadge label="FEATURE" />;
+  if (item.t === "ft") return <KindBadge label={item.r === "internal" ? "INTERNAL" : "FEATURE"} />;
   if (item.t === "e") return <KindBadge kind={item.k} />;
   if (item.t === "f") {
     const protocol = entityProtocol(item.k);
@@ -167,6 +167,11 @@ export default function CommandPalette({ indexUrl, channelLabel, switches }: Com
                         <CommandItem key={row.key} value={row} onClick={() => go(row.href)} className="gap-2.5">
                           <span className="flex w-[4.75rem] shrink-0">{row.item ? badge(row.item) : <ArrowRightLeftIcon className="size-4 text-muted-foreground" />}</span>
                           <span className={row.item && (row.item.t === "e" || row.item.t === "w") ? "min-w-0 shrink truncate font-mono text-[0.8125rem]" : "min-w-0 shrink truncate"}>{row.label}</span>
+                          {row.item?.m ? (
+                            <span className="ft-mat" data-maturity={row.item.m}>
+                              {FLAG_MATURITY_LABEL[row.item.m]}
+                            </span>
+                          ) : null}
                           {row.detail ? <span className="ms-auto min-w-0 max-w-[45%] truncate text-muted-foreground text-xs">{row.detail}</span> : null}
                           {row.shortcut ? <CommandShortcut className={row.detail ? "ms-2" : undefined}>{row.shortcut}</CommandShortcut> : null}
                         </CommandItem>

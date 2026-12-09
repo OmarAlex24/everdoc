@@ -2,7 +2,7 @@
  * Serializable view models passed from Astro pages to React islands. Everything here is
  * plain JSON: islands never see the raw snapshot.
  */
-import type { TypeShape } from "@everdoc/ir";
+import type { FeatureFlagMaturity, FeatureTier, TypeShape } from "@everdoc/ir";
 import type { DiffMark, Protocol } from "./protocol.js";
 
 export interface LinkRef {
@@ -190,6 +190,10 @@ export interface SearchItem {
   h: string;
   /** Secondary text: workspace, method, path, or summary. */
   d?: string;
+  /** Features: product feature or internal subsystem (absent means product, as in older snapshots). */
+  r?: FeatureTier;
+  /** Features: the least mature maturity its flags declare in source. */
+  m?: FeatureFlagMaturity;
 }
 
 export interface SearchIndex {
@@ -203,6 +207,7 @@ export interface SearchIndex {
 /**
  * `/<channel>/search-index.json` on the wire: the same items, with repeated strings (type and kind,
  * page paths, details) in a shared table and anchors that follow the default `<kind>-<name>` slug left out.
+ * A feature's tier and maturity ride on its type and kind string (`ft:feature;internal;beta`).
  * Each row is `[type+kind, name, page path, anchor, detail]`: indexes into `s`; the anchor is `0` for the
  * default slug, a string otherwise, `null` (or absent) when the link has no anchor.
  */

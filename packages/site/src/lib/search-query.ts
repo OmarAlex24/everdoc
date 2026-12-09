@@ -19,13 +19,15 @@ export function defaultSearchAnchor(kind: string, name: string): string {
 export function unpackSearchIndex(data: PackedSearchIndex | SearchIndex): SearchIndex {
   if (data.v === 1) return data;
   const items = data.i.map(([typeKind, name, path, anchor, detail]): SearchItem => {
-    const tk = data.s[typeKind] as string;
+    const [tk = "", ...marks] = (data.s[typeKind] as string).split(";");
     const colon = tk.indexOf(":");
     const t = tk.slice(0, colon) as SearchItem["t"];
     const k = tk.slice(colon + 1);
     const hash = anchor === 0 ? defaultSearchAnchor(k, name) : typeof anchor === "string" ? anchor : undefined;
     const d = detail !== undefined ? data.s[detail] : undefined;
-    return { t, k, n: name, h: `${data.s[path]}${hash !== undefined ? `#${hash}` : ""}`, ...(d !== undefined ? { d } : {}) };
+    const r = marks.find((mark): mark is NonNullable<SearchItem["r"]> => mark === "product" || mark === "internal");
+    const m = marks.find((mark): mark is NonNullable<SearchItem["m"]> => mark === "alpha" || mark === "beta" || mark === "experimental");
+    return { t, k, n: name, h: `${data.s[path]}${hash !== undefined ? `#${hash}` : ""}`, ...(d !== undefined ? { d } : {}), ...(r ? { r } : {}), ...(m ? { m } : {}) };
   });
   return { v: 1, channel: data.channel, base: data.base, items };
 }
@@ -67,6 +69,26 @@ export const MAX_EMPTY_QUERY_FEATURES = 12;
 /** Features outrank every other type at the same match quality: they are the product-level answer to a query. */
 const TYPE_BOOST: Record<SearchItem["t"], number> = { ft: 8, p: 6, w: 5, f: 2, d: 3, e: 4 };
 
+/**
+ * Score floors for features whose name matches the query without equalling it: above every
+ * non-exact match of other types (at most 700 plus a type boost), below every exact name (1000),
+ * with product features above internal subsystems. So `group` opens with the `Board groups`
+ * feature, not the `BoardGroup` schema, while `PORT` still opens with the `PORT` variable.
+ */
+const FEATURE_FLOOR = { product: 780, internal: 720 } as const;
+/** Name-match scores at or above this are prefix or substring matches (word and detail matches score below). */
+const NAME_MATCH = 300;
+
+/**
+ * True when `name` is `needle` (both lower case); for features, also when they differ only by a
+ * plural ending, so `workflow` finds the `Workflows` feature as exactly as the `Workflow` schema.
+ */
+function sameName(item: SearchItem, name: string, needle: string): boolean {
+  if (name === needle) return true;
+  if (item.t !== "ft") return false;
+  return [`${needle}s`, `${needle}es`].includes(name) || [`${name}s`, `${name}es`].includes(needle);
+}
+
 function words(text: string): string[] {
   return text
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -95,7 +117,7 @@ export function searchItems(items: readonly SearchItem[], query: string, limit =
   for (const item of pool) {
     const name = item.n.toLowerCase();
     let score = 0;
-    if (name === needle) score = 1000;
+    if (sameName(item, name, needle)) score = 1000;
     else if (name.startsWith(needle)) score = 700 - Math.min(200, name.length);
     else {
       const at = name.indexOf(needle);
@@ -107,6 +129,7 @@ export function searchItems(items: readonly SearchItem[], query: string, limit =
         else if ((item.d ?? "").toLowerCase().includes(needle)) score = 80;
       }
     }
+    if (score > 0 && score < 1000 && score >= NAME_MATCH && item.t === "ft") score = FEATURE_FLOOR[item.r ?? "product"] + Math.round(score / 10);
     if (score > 0) scored.push({ item, score: score + TYPE_BOOST[item.t] });
   }
   scored.sort((a, b) => b.score - a.score || (a.item.n < b.item.n ? -1 : 1));
@@ -129,7 +152,7 @@ export function groupSearchResults(results: readonly SearchItem[], query = ""): 
   const features = order.indexOf("ft");
   const reference = order.indexOf("e");
   const needle = parseQuery(query).text.toLowerCase();
-  const exact = (t: SearchItem["t"]) => needle !== "" && (byType.get(t) ?? []).some((item) => item.n.toLowerCase() === needle);
+  const exact = (t: SearchItem["t"]) => needle !== "" && (byType.get(t) ?? []).some((item) => sameName(item, item.n.toLowerCase(), needle));
   if (features > reference && reference >= 0 && !(exact("e") && !exact("ft"))) {
     order.splice(features, 1);
     order.splice(reference, 0, "ft");

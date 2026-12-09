@@ -9,16 +9,19 @@ import { Card, CardAction, CardDescription, CardHeader, CardPanel, CardTitle } f
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty.js";
 import { channelContext, comparePair, type ChannelContext } from "../lib/context.js";
 import { changeMark, commitUrl, kindDeltas, prUrl, topChanges } from "../lib/diff.js";
-import { FEATURE_STATUS_GLYPH, FEATURE_STATUS_LABEL, hasFeatures, splitFeatureDiffs } from "../lib/features.js";
+import { FEATURE_STATUS_GLYPH, FEATURE_STATUS_LABEL, featureChanges, hasFeatures, splitFeatureDiffs, splitFeaturesByTier } from "../lib/features.js";
 import { storyboardFlow } from "../lib/insights.js";
 import { formatDate } from "../lib/page.js";
 import { edgeProtocol, entityProtocol } from "../lib/protocol.js";
 import { commandLines, usageLines, type CliQuickstart } from "../lib/quickstart.js";
 import { REFERENCE_SECTIONS, sectionCounts } from "../lib/routes.js";
 import { cn } from "../lib/utils.js";
+import { FeatureCard, featureCardModel } from "./feature-visuals.js";
 
 /** Feature highlights at the top of the home page's "Since" card. */
 export const MAX_HOME_FEATURES = 4;
+/** Product features shown as cards on the home page (the features page has every one). */
+export const MAX_HOME_PRODUCT_FEATURES = 6;
 
 const BLURBS: Record<string, string> = {
   cli: "Commands, flags, and defaults",
@@ -336,6 +339,25 @@ export function FeaturedWalkthrough({ ctx, className }: { ctx: ChannelContext; c
         description={visual.description ?? `${visual.steps.length} ${visual.steps.length === 1 ? "screen" : "screens"}, starting with ${step?.title ?? "the first"}.`}
         badge={`${visual.steps.length} ${visual.steps.length === 1 ? "step" : "steps"}`}
       />
+    </section>
+  );
+}
+
+/** The top product features as compact cards (screenshot or schematic, maturity, what it does), so the home page leads with what the product does. */
+export function HomeFeatures({ ctx, className }: { ctx: ChannelContext; className?: string }) {
+  const { product } = splitFeaturesByTier(ctx.snapshot.features);
+  if (product.length === 0) return null;
+  const shown = product.slice(0, MAX_HOME_PRODUCT_FEATURES);
+  const changes = featureChanges(ctx.headDiff);
+  const baseLabel = ctx.data.channels.find((channel) => channel.name === ctx.headDiff?.base.channel)?.label ?? ctx.headDiff?.base.channel ?? "";
+  return (
+    <section className={cn("flex flex-col gap-4", className)}>
+      <SectionHeader id="features" title="Features" description="What people can do with it, from the screens and settings down to how each one works." action={<MoreLink href={ctx.url("features")}>{product.length > shown.length ? `All ${product.length}` : "Open"}</MoreLink>} />
+      <ul className="ft-showcase" data-home="">
+        {shown.map((feature) => (
+          <FeatureCard key={feature.id} ctx={ctx} model={featureCardModel(ctx, feature)} change={changes.get(feature.id)} baseLabel={baseLabel} compact />
+        ))}
+      </ul>
     </section>
   );
 }

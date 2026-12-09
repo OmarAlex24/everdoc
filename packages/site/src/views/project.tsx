@@ -1,4 +1,4 @@
-import { REF_ENTITY_KINDS, refEntityKindLabel, type ChangelogBucket, type ChangelogItem, type FeatureFlagMaturity, type Snapshot } from "@everdoc/ir";
+import { REF_ENTITY_KINDS, refEntityKindLabel, type ChangelogBucket, type ChangelogFeatureGroup, type ChangelogItem, type Snapshot } from "@everdoc/ir";
 import { ArrowUpRightIcon, ChevronRightIcon, TagIcon } from "lucide-react";
 import { EvidenceLink, ExternalLink, Meter, ProtocolDot, SectionHeader, SourceLink, StatGrid, TextLink, Ticks } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";
@@ -10,8 +10,9 @@ import { comparePair, type ChannelContext } from "../lib/context.js";
 import { commitUrl, prUrl } from "../lib/diff.js";
 import { sourceLink } from "../lib/graph.js";
 import { formatDate } from "../lib/page.js";
-import { featureFlags, flagsMaturity, FLAG_MATURITY_LABEL } from "../lib/features.js";
 import { entityProtocol } from "../lib/protocol.js";
+import { plural } from "../lib/utils.js";
+import { featureCardModel, MaturityPill, ThemedShot, type FeatureCardModel } from "./feature-visuals.js";
 
 type Commit = NonNullable<Snapshot["history"]>["commits"][number];
 
@@ -32,15 +33,6 @@ export function CommitLine({ repo, commit, date }: { repo: string | undefined; c
         {commit.sha.slice(0, 7)}
       </ExternalLink>
     </li>
-  );
-}
-
-/** Maturity a flag declares in source (`Beta`, `Alpha`, `Experimental`), or `Flagged` when the flags declare none. */
-export function MaturityPill({ maturity, title }: { maturity: FeatureFlagMaturity | undefined; title?: string }) {
-  return (
-    <span className="ft-mat" data-maturity={maturity ?? "flagged"} title={title}>
-      {maturity ? FLAG_MATURITY_LABEL[maturity] : "Flagged"}
-    </span>
   );
 }
 
@@ -81,94 +73,151 @@ function bucketDates(bucket: ChangelogBucket): string {
   return from === to ? from : `${from} – ${to}`;
 }
 
-/** The feature changelog: release and weekly buckets on a timeline, commits grouped by the feature they changed. */
+const groupCommits = (group: ChangelogFeatureGroup) => group.breaking.length + group.features.length + group.fixes.length + group.other.length;
+
+/** A changelog group's commits by section: breaking, new, fixes, other. */
+function GroupSections({ repo, group }: { repo: string | undefined; group: ChangelogFeatureGroup }) {
+  const sections: Array<[string, string, readonly ChangelogItem[]]> = [
+    ["breaking", "Breaking", group.breaking],
+    ["features", "New", group.features],
+    ["fixes", "Fixes", group.fixes],
+    ["other", "Other", group.other],
+  ];
+  return (
+    <>
+      {sections.map(([key, label, items]) =>
+        items.length > 0 ? (
+          <div key={key} className="cl-sec" data-sec={key}>
+            <p>
+              {label} · {items.length}
+            </p>
+            <ChangelogItems repo={repo} items={items} max={MAX_CHANGELOG_ITEMS} />
+          </div>
+        ) : null,
+      )}
+    </>
+  );
+}
+
+/**
+ * The feature changelog, product first: release and weekly buckets on a timeline; in each, the
+ * product features that changed as release-note cards (screenshot, maturity, what the feature
+ * does, then its commits), and internal subsystems with cross-cutting platform work folded into
+ * one disclosure (open when the bucket changed no product feature, so nothing looks empty).
+ */
 export function FeatureChangelog({ ctx }: { ctx: ChannelContext }) {
   const buckets = ctx.snapshot.history?.changelog ?? [];
   const repo = ctx.repoUrl;
   const shown = buckets.slice(0, MAX_CHANGELOG_BUCKETS);
-  const maturityOf = new Map((ctx.snapshot.features ?? []).map((feature) => [feature.id, flagsMaturity(featureFlags(feature, ctx.snapshot))]));
+  const features = new Map((ctx.snapshot.features ?? []).map((feature) => [feature.id, feature]));
+  const card = new Map<string, FeatureCardModel>();
+  const cardOf = (id: string | undefined) => {
+    const feature = id ? features.get(id) : undefined;
+    if (!feature) return undefined;
+    let model = card.get(feature.id);
+    if (!model) card.set(feature.id, (model = featureCardModel(ctx, feature)));
+    return model;
+  };
   return (
     <section className="flex flex-col gap-6">
-      <SectionHeader id="changelog" title="Feature changelog" description="Newest first. Each release or week groups its commits by the feature they changed; cross-cutting work is folded away at the end." />
+      <SectionHeader id="changelog" title="What's new" description="Newest first. Each release or week leads with the product features it changed; internal subsystems and cross-cutting work are folded below." />
       <ol className="cl-list">
-        {shown.map((bucket) => (
-          <li key={bucket.id} id={bucket.id} className="cl-bucket" data-kind={bucket.kind}>
-            <div className="cl-head">
-              {bucket.url ? (
-                <a className="cl-label hover:underline hover:underline-offset-4" href={bucket.url} target="_blank" rel="noopener">
-                  {bucket.label}
-                </a>
-              ) : (
-                <span className="cl-label">{bucket.label}</span>
-              )}
-              <Badge variant="outline">{bucket.kind === "release" ? "Release" : "Week"}</Badge>
-              <span className="cl-date">
-                {bucketDates(bucket)}
-                {bucket.previousTag ? ` · after ${bucket.previousTag}` : ""}
-              </span>
-              <span className="cl-counts">
-                {bucket.counts.breaking > 0 ? <Badge variant="error">{bucket.counts.breaking} breaking</Badge> : null}
-                <Badge variant={bucket.counts.features > 0 ? "success" : "secondary"} title="Commits of type feat">
-                  {bucket.counts.features} new
-                </Badge>
-                <Badge variant={bucket.counts.fixes > 0 ? "info" : "secondary"} title="Commits of type fix">
-                  {bucket.counts.fixes} {bucket.counts.fixes === 1 ? "fix" : "fixes"}
-                </Badge>
-                <Badge variant="outline">
-                  {bucket.counts.commits.toLocaleString("en-US")} {bucket.counts.commits === 1 ? "commit" : "commits"}
-                </Badge>
-              </span>
-            </div>
-            {bucket.groups.map((group) => {
-              const href = ctx.featureHref(group.featureId ?? group.slug);
-              const maturity = group.featureId ? maturityOf.get(group.featureId) : undefined;
-              const title = href ? <a href={href}>{group.title}</a> : <span>{group.title}</span>;
-              const sections: Array<[string, string, readonly ChangelogItem[]]> = [
-                ["breaking", "Breaking", group.breaking],
-                ["features", "New", group.features],
-                ["fixes", "Fixes", group.fixes],
-                ["other", "Other", group.other],
-              ];
-              return (
-                <div key={group.featureId ?? group.slug} className="cl-group">
-                  <div className="cl-group-h">
-                    {maturity ? (
-                      <span className="cl-group-t">
-                        {title}
-                        <MaturityPill maturity={maturity} title={`Declared ${maturity} in source`} />
-                      </span>
-                    ) : (
-                      title
-                    )}
-                    {href ? (
-                      <a className="cl-how" href={href}>
-                        How it works →
+        {shown.map((bucket) => {
+          const tierOf = (group: ChangelogFeatureGroup) => group.tier ?? (group.featureId ? features.get(group.featureId)?.tier : undefined);
+          const product = bucket.groups.filter((group) => tierOf(group) !== "internal");
+          const internal = bucket.groups.filter((group) => tierOf(group) === "internal");
+          const platform = bucket.platform ?? [];
+          const folded = internal.reduce((sum, group) => sum + groupCommits(group), 0) + platform.length;
+          return (
+            <li key={bucket.id} id={bucket.id} className="cl-bucket" data-kind={bucket.kind}>
+              <div className="cl-head">
+                {bucket.url ? (
+                  <a className="cl-label hover:underline hover:underline-offset-4" href={bucket.url} target="_blank" rel="noopener">
+                    {bucket.label}
+                  </a>
+                ) : (
+                  <span className="cl-label">{bucket.label}</span>
+                )}
+                <Badge variant="outline">{bucket.kind === "release" ? "Release" : "Week"}</Badge>
+                <span className="cl-date">
+                  {bucketDates(bucket)}
+                  {bucket.previousTag ? ` · after ${bucket.previousTag}` : ""}
+                </span>
+                <span className="cl-counts">
+                  {bucket.counts.breaking > 0 ? <Badge variant="error">{bucket.counts.breaking} breaking</Badge> : null}
+                  <Badge variant={bucket.counts.features > 0 ? "success" : "secondary"} title="Commits of type feat">
+                    {bucket.counts.features} new
+                  </Badge>
+                  <Badge variant={bucket.counts.fixes > 0 ? "info" : "secondary"} title="Commits of type fix">
+                    {bucket.counts.fixes} {bucket.counts.fixes === 1 ? "fix" : "fixes"}
+                  </Badge>
+                  <Badge variant="outline">{plural(bucket.counts.commits, "commit", "commits")}</Badge>
+                </span>
+              </div>
+              {product.map((group) => {
+                const href = ctx.featureHref(group.featureId ?? group.slug);
+                const model = cardOf(group.featureId);
+                const summary = model?.description ?? group.summary;
+                return (
+                  <article key={group.featureId ?? group.slug} className="cl-group cl-pcard">
+                    {model?.visual ? (
+                      <a className="cl-thumb" href={href ?? model.visual.walkthroughHref} tabIndex={-1} aria-hidden="true">
+                        <ThemedShot visual={model.visual} alt="" />
                       </a>
                     ) : null}
-                  </div>
-                  {sections.map(([key, label, items]) =>
-                    items.length > 0 ? (
-                      <div key={key} className="cl-sec" data-sec={key}>
-                        <p>
-                          {label} · {items.length}
-                        </p>
-                        <ChangelogItems repo={repo} items={items} max={MAX_CHANGELOG_ITEMS} />
+                    <div className="cl-pbody">
+                      <div className="cl-group-h">
+                        <span className="cl-group-t">
+                          {href ? <a href={href}>{group.title}</a> : <span>{group.title}</span>}
+                          {model?.maturity ? <MaturityPill maturity={model.maturity} title={`Declared ${model.maturity} in source`} /> : null}
+                        </span>
+                        {href ? (
+                          <a className="cl-how" href={href}>
+                            How it works →
+                          </a>
+                        ) : null}
                       </div>
-                    ) : null,
-                  )}
-                </div>
-              );
-            })}
-            {bucket.platform && bucket.platform.length > 0 ? (
-              <details className="cl-platform ft-details">
-                <summary>
-                  Platform / cross-cutting · {bucket.platform.length} {bucket.platform.length === 1 ? "commit" : "commits"}
-                </summary>
-                <ChangelogItems repo={repo} items={bucket.platform} max={MAX_PLATFORM_ITEMS} />
-              </details>
-            ) : null}
-          </li>
-        ))}
+                      {summary ? (
+                        <p className="cl-summary">
+                          <Ticks text={summary} />
+                        </p>
+                      ) : null}
+                      <GroupSections repo={repo} group={group} />
+                    </div>
+                  </article>
+                );
+              })}
+              {folded > 0 ? (
+                <details className="cl-internal ft-details" open={product.length === 0}>
+                  <summary>Internal &amp; platform changes ({plural(folded, "commit", "commits")})</summary>
+                  <div className="cl-internal-body">
+                    {internal.map((group) => {
+                      const href = ctx.featureHref(group.featureId ?? group.slug);
+                      return (
+                        <div key={group.featureId ?? group.slug} className="cl-igroup">
+                          <p className="cl-igroup-t">
+                            {href ? <a href={href}>{group.title}</a> : <span>{group.title}</span>}
+                            <span>{plural(groupCommits(group), "commit", "commits")}</span>
+                          </p>
+                          <GroupSections repo={repo} group={group} />
+                        </div>
+                      );
+                    })}
+                    {platform.length > 0 ? (
+                      <div className="cl-igroup">
+                        <p className="cl-igroup-t">
+                          <span>Platform / cross-cutting</span>
+                          <span>{plural(platform.length, "commit", "commits")}</span>
+                        </p>
+                        <ChangelogItems repo={repo} items={platform} max={MAX_PLATFORM_ITEMS} />
+                      </div>
+                    ) : null}
+                  </div>
+                </details>
+              ) : null}
+            </li>
+          );
+        })}
       </ol>
       {buckets.length > shown.length ? (
         <p className="text-muted-foreground text-sm">

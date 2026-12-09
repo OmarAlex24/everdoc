@@ -1,4 +1,4 @@
-import type { EdgeKind, RefEntityKind } from "@everdoc/ir";
+import type { EdgeKind, FeatureFlagMaturity, RefEntityKind } from "@everdoc/ir";
 
 /** The semantic protocol palette shared by maps, flow lifelines, reference badges, and filters. */
 export const PROTOCOLS = ["rpc", "http", "ipc", "mcp", "cli", "event", "spawn", "route", "import"] as const;
@@ -94,3 +94,6 @@ export const KIND_BADGES: Record<RefEntityKind, string> = {
 
 export const DIFF_GLYPHS = { added: "+", breaking: "!", changed: "~", removed: "−" } as const;
 export type DiffMark = keyof typeof DIFF_GLYPHS;
+
+/** Maturity a feature flag declares in source, as a pill label (shared by views and the command palette). */
+export const FLAG_MATURITY_LABEL: Record<FeatureFlagMaturity, string> = { experimental: "Experimental", alpha: "Alpha", beta: "Beta" };

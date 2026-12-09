@@ -1,5 +1,6 @@
 ---
 import Layout from "../../components/Layout.astro";
+import { splitFeaturesByTier } from "../../lib/features.js";
 import { channelPaths, ctxFor, routeFor } from "../../lib/page.js";
 import { FeaturesIndex } from "../../views/features.tsx";
 import { DocHeader } from "../../views/header.tsx";
@@ -10,12 +11,19 @@ export function getStaticPaths() {
 const { channel } = Astro.params as { channel: string };
 const ctx = ctxFor(channel);
 const md = routeFor(`${channel}/features`)?.md;
-const count = ctx.snapshot.features?.length ?? 0;
+const { product, internal } = splitFeaturesByTier(ctx.snapshot.features);
+const name = ctx.snapshot.meta.repo.name;
+const count = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+const lede =
+  product.length > 0
+    ? `What ${name} lets people do: ${count(product.length, "product feature", "product features")}, each with its screens, how to turn it on, and how it works${internal.length > 0 ? `. The ${count(internal.length, "internal subsystem", "internal subsystems")} behind them are folded below` : ""}. Compiled from the code.`
+    : `${count(internal.length, "internal subsystem", "internal subsystems")} of ${name}, each from its API surface down to the workspaces, tables, and state machines behind it. Compiled from the code.`;
+const toc = product.length > 0 && internal.length > 0 ? [{ href: "#product-features", label: "Product features" }, { href: "#internal-subsystems", label: "Internal subsystems" }] : [];
 ---
 
-<Layout title="Features" channel={channel} sub="features" {...(md ? { md } : {})} wide description={`${count} vertical features of ${ctx.snapshot.meta.repo.name}, from UI routes and API surface down to tables and state machines, compiled from source by Everdoc.`}>
+<Layout title="Features" channel={channel} sub="features" {...(md ? { md } : {})} wide toc={toc} description={`${count(product.length, "product feature", "product features")} and ${count(internal.length, "internal subsystem", "internal subsystems")} of ${name}, from screens and settings down to tables and state machines, compiled from source by Everdoc.`}>
   <div class="flex flex-col gap-8">
-    <DocHeader ctx={ctx} crumbs={[{ label: "Features" }]} title="Features" lede={`${count} vertical ${count === 1 ? "slice" : "slices"} of the product, each from the screens and API calls that reach it down to the workspaces, tables, and state machines behind it. Clustered from the code's structure and ranked by how much of it each one spans.`} md={md} />
+    <DocHeader ctx={ctx} crumbs={[{ label: "Features" }]} title="Features" lede={lede} md={md} />
     <FeaturesIndex ctx={ctx} />
   </div>
 </Layout>

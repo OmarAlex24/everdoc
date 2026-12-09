@@ -128,8 +128,8 @@ export interface Crumb {
   href?: string;
 }
 
-/** Page title block: breadcrumb, title, lede, metadata, and actions. */
-export function PageHeader({ crumbs = [], title, lede, mono, meta, actions, children }: { crumbs?: Crumb[]; title: ReactNode; lede?: ReactNode; mono?: boolean; meta?: ReactNode; actions?: ReactNode; children?: ReactNode }) {
+/** Page title block: breadcrumb, an optional eyebrow (status pills), title, lede, metadata, and actions. */
+export function PageHeader({ crumbs = [], eyebrow, title, lede, mono, meta, actions, children }: { crumbs?: Crumb[]; eyebrow?: ReactNode; title: ReactNode; lede?: ReactNode; mono?: boolean; meta?: ReactNode; actions?: ReactNode; children?: ReactNode }) {
   return (
     <header className="flex flex-col gap-3">
       {crumbs.length > 0 ? (
@@ -150,6 +150,7 @@ export function PageHeader({ crumbs = [], title, lede, mono, meta, actions, chil
       ) : null}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 flex-col gap-2">
+          {eyebrow}
           <h1 className={cn("ui-site-5 xl:text-4xl", mono && "ui-site-6 xl:text-3xl")}>{title}</h1>
           {lede ? <p className="max-w-3xl text-muted-foreground text-pretty sm:text-lg">{lede}</p> : null}
         </div>
@@ -343,7 +344,7 @@ export interface ShowcaseImage {
  * A framed screenshot card: the app window on a muted backdrop (cropped to its top), then a caption
  * with a bold title. With both themes captured, the light or dark screenshot follows the site theme.
  */
-export function ShowcaseCard({ id, href, light, dark, bar, title, description, badge, clamp, alt = "", className, imageClassName }: { id?: string; href: string; light?: ShowcaseImage; dark?: ShowcaseImage; bar?: string; title: string; description?: string; badge?: string; clamp?: boolean; alt?: string; className?: string; imageClassName?: string }) {
+export function ShowcaseCard({ id, href, light, dark, bar, title, description, badge, cta, clamp, alt = "", className, imageClassName }: { id?: string; href: string; light?: ShowcaseImage; dark?: ShowcaseImage; bar?: string; title: string; description?: string; badge?: string; cta?: string; clamp?: boolean; alt?: string; className?: string; imageClassName?: string }) {
   const images: Array<[ShowcaseImage, string]> = light && dark ? [[light, "dark:hidden"], [dark, "hidden dark:block"]] : light || dark ? [[(light ?? dark) as ShowcaseImage, ""]] : [];
   return (
     <a id={id} href={href} className={cn("showcase group block transition-shadow hover:shadow-md/5", className)}>
@@ -361,6 +362,7 @@ export function ShowcaseCard({ id, href, light, dark, bar, title, description, b
         <span className="flex items-center justify-between gap-3">
           <span className="group-hover:underline group-hover:underline-offset-4">{title}</span>
           {badge ? <Badge variant="outline">{badge}</Badge> : null}
+          {cta ? <span className="showcase-cta">{cta}</span> : null}
         </span>
         {description ? <p className={clamp ? "line-clamp-2" : undefined}>{description}</p> : null}
       </div>
