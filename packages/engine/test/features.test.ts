@@ -1,4 +1,4 @@
-import { computeShapeHash, makeEntityId, type CommitInfo, type Feature, type Flow, type History, type Id, type RefEntity, type StateMachine, type Workspace } from "@everdoc/ir";
+import { computeShapeHash, makeEntityId, type CommitInfo, type Feature, type FeatureFlag, type Flow, type History, type Id, type RefEntity, type StateMachine, type Workspace } from "@everdoc/ir";
 import { resolveConfig } from "@everdoc/sdk";
 import { describe, expect, it } from "vitest";
 import { buildFeatureChangelog, isoWeek, isSemverTag } from "../src/changelog.js";
@@ -32,7 +32,7 @@ function schema(name: string, file: string, workspace?: Id): RefEntity {
   return { id: makeEntityId("schema", name), kind: "schema", name, source: src(file, 2), shape, shapeHash: computeShapeHash(shape), ...(workspace ? { workspace } : {}) };
 }
 
-function harness(entities: RefEntity[], links: ResolvedLink[], stateMachines: StateMachine[], flows: Flow[], docs: any[] = [], files: string[] = [], imports: { from: string; to: string; line: number }[] = []) {
+function harness(entities: RefEntity[], links: ResolvedLink[], stateMachines: StateMachine[], flows: Flow[], docs: any[] = [], files: string[] = [], imports: { from: string; to: string; line: number }[] = [], featureFlags: FeatureFlag[] = []) {
   const moduleIds = new Map<string, Id>();
   for (const path of new Set([...entities.map((entity) => entity.source.path), ...links.map((link) => link.source.path), ...stateMachines.map((machine) => machine.source.path)])) moduleIds.set(path, `module:${path}` as Id);
   const graph = {
@@ -43,7 +43,7 @@ function harness(entities: RefEntity[], links: ResolvedLink[], stateMachines: St
     moduleNodeOf: (path: string) => moduleIds.get(path),
   } as unknown as BuiltGraph;
   const workspaceOf = (path: string) => workspaces.find((workspace) => path === workspace.path || path.startsWith(`${workspace.path}/`));
-  return buildFeatures({ config, workspaces, entities, links, imports, graph, flows, stateMachines, docs, files, workspaceOf });
+  return buildFeatures({ config, workspaces, entities, links, imports, graph, flows, stateMachines, featureFlags, docs, files, workspaceOf });
 }
 
 function link(entity: Id, role: ResolvedLink["role"], path: string): ResolvedLink {
@@ -284,6 +284,39 @@ describe("buildFeatures", () => {
     const filtered = buildFeatures({ config: excluded, workspaces, entities, links, imports: [], graph, flows: [fixture.flow], stateMachines: [fixture.machine], docs: fixture.docs, workspaceOf });
     expect(filtered.features.some((feature) => feature.slug === foreign!.slug)).toBe(false);
     expect(filtered.features.some((feature) => feature.entities.includes(fixture.rpcEntity.id))).toBe(true);
+  });
+
+
+  it("does not attach a disconnected homonym flag by name alone", () => {
+    const fixture = productFixture();
+    const flag: FeatureFlag = {
+      id: makeEntityId("feature-flag", "workflowEnabled"),
+      key: "workflowEnabled",
+      kind: "setting",
+      source: { path: "packages/contracts/src/settings.ts", line: 3 },
+      gates: [{ path: "apps/web/src/unrelated/view.ts", line: 8 }],
+    };
+    const result = harness(fixture.entities, fixture.links, [fixture.machine], [fixture.flow], fixture.docs, [], [], [flag]);
+    const workflow = result.features.find((feature) => feature.slug === "workflow");
+    expect(workflow).toBeDefined();
+    expect(workflow?.flags ?? []).not.toContain(flag.id);
+  });
+
+  it("attaches a flag through concentrated runtime gates", () => {
+    const fixture = productFixture();
+    const flag: FeatureFlag = {
+      id: makeEntityId("feature-flag", "acmeAutomation"),
+      key: "acmeAutomation",
+      kind: "setting",
+      source: { path: "packages/contracts/src/settings.ts", line: 3 },
+      gates: [
+        { path: "apps/server/src/workflows/handlers.ts", line: 8 },
+        { path: "apps/web/src/workflows/client.ts", line: 12 },
+      ],
+    };
+    const result = harness(fixture.entities, fixture.links, [fixture.machine], [fixture.flow], fixture.docs, [], [], [flag]);
+    const workflow = result.features.find((feature) => feature.slug === "workflow");
+    expect(workflow?.flags).toEqual([flag.id]);
   });
 
   it("is deterministic for repeated canonical construction", () => {

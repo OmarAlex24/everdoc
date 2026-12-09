@@ -36,7 +36,8 @@ import type {
 } from "./graph.js";
 import { computeSnapshotContentHash } from "./hash.js";
 import type { CommitInfo, History, ReleaseInfo } from "./history.js";
-import type { ChangelogBucket, ChangelogFeatureGroup, ChangelogItem, Feature, FeatureSeed, StateMachine, StateMachineTransition } from "./features.js";
+import type { ChangelogBucket, ChangelogFeatureGroup, ChangelogItem, Feature, FeatureFlag, FeatureSeed, StateMachine, StateMachineTransition } from "./features.js";
+import { makeEntityId } from "./ids.js";
 import { CO_CHANGE_SCOPES, ORPHAN_REASONS, READING_STEP_KINDS } from "./insights.js";
 import type { CoChange, CommitRef, Hotspot, Insights, InsightsWindow, LayerEdgeViolation, OrphanContract, ReadingStep } from "./insights.js";
 import { FINDING_BASES, FINDING_TIERS, findingSeverity } from "./findings.js";
@@ -196,6 +197,10 @@ const typeCheck = (expected: string, test: (value: unknown) => boolean): Validat
 const str = typeCheck("string", (value) => typeof value === "string");
 const bool = typeCheck("boolean", (value) => typeof value === "boolean");
 const num = typeCheck("finite number", (value) => typeof value === "number" && Number.isFinite(value));
+const stringBooleanNumber = typeCheck(
+  "string, boolean, or finite number",
+  (value) => typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value)),
+);
 
 const ratio = make((value, path, ctx) => {
   if (typeof value !== "number" || !Number.isFinite(value)) ctx.fail(path, "invalid-type", `expected finite number, received ${describe(value)}`);
@@ -648,6 +653,19 @@ const commitInfoV = object<CommitInfo>({
   features: opt(array(nonEmpty)),
 });
 
+const featureFlagV = object<FeatureFlag>({
+  id: nonEmpty,
+  key: nonEmpty,
+  label: opt(nonEmpty),
+  description: opt(nonEmpty),
+  defaultValue: opt(stringBooleanNumber),
+  maturity: opt(oneOf(["alpha", "beta", "experimental"])),
+  kind: oneOf(["setting", "env", "sdk", "capability"]),
+  source: sourceRefV,
+  workspace: opt(nonEmpty),
+  gates: opt(array(sourceRefV)),
+});
+
 const featureV = object<Feature>({
   id: nonEmpty,
   slug: nonEmpty,
@@ -658,6 +676,7 @@ const featureV = object<Feature>({
   modules: array(nonEmpty),
   entities: array(nonEmpty),
   flows: array(nonEmpty),
+  flags: opt(array(nonEmpty)),
   tables: opt(array(nonEmpty)),
   stateMachines: opt(array(nonEmpty)),
   docs: opt(array(nonEmpty)),
@@ -826,6 +845,7 @@ const snapshotV = object<Snapshot>({
   entities: array(refEntityV),
   stateMachines: opt(array(stateMachineV)),
   features: opt(array(featureV)),
+  featureFlags: opt(array(featureFlagV)),
   docs: array(docPageV),
   history: opt(historyV),
   insights: opt(insightsV),
@@ -860,7 +880,19 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
   const entities = ids(snapshot.entities, "$.entities");
   const stateMachines = ids(snapshot.stateMachines ?? [], "$.stateMachines");
   const features = ids(snapshot.features ?? [], "$.features");
+  const featureFlags = ids(snapshot.featureFlags ?? [], "$.featureFlags");
   ids(snapshot.docs, "$.docs");
+
+  snapshot.featureFlags?.forEach((flag, i) => {
+    let malformed = true;
+    try {
+      malformed = flag.id !== makeEntityId("feature-flag", flag.key);
+    } catch {
+      malformed = true;
+    }
+    if (malformed) ctx.fail(`$.featureFlags[${i}].id`, "invalid-value", `feature flag id must be canonical for its key (feature-flag:<key>), received "${flag.id}"`);
+    ref(workspaces, "workspace", flag.workspace, `$.featureFlags[${i}].workspace`);
+  });
 
   snapshot.workspaces.forEach((workspace, i) =>
     workspace.dependencies.forEach((dep, j) =>
@@ -933,6 +965,7 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
     feature.modules.forEach((id, j) => ref(nodes, "node", id, `$.features[${i}].modules[${j}]`));
     feature.entities.forEach((id, j) => ref(entities, "entity", id, `$.features[${i}].entities[${j}]`));
     feature.flows.forEach((id, j) => ref(flows, "flow", id, `$.features[${i}].flows[${j}]`));
+    feature.flags?.forEach((id, j) => ref(featureFlags, "feature flag", id, `$.features[${i}].flags[${j}]`));
     feature.tables?.forEach((id, j) => {
       ref(entities, "entity", id, `$.features[${i}].tables[${j}]`);
       const table = entityById.get(id);

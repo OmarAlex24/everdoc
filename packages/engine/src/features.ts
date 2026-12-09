@@ -3,6 +3,7 @@ import {
   makeEntityId,
   type DocPage,
   type Feature,
+  type FeatureFlag,
   type FeatureSeed,
   type FeatureSeedKind,
   type Flow,
@@ -50,6 +51,7 @@ export interface FeatureBuildInput {
   graph: BuiltGraph;
   flows: readonly Flow[];
   stateMachines: readonly StateMachine[];
+  featureFlags?: readonly FeatureFlag[];
   docs: readonly DocPage[];
   files?: readonly string[];
   workspaceOf(path: string): Workspace | undefined;
@@ -858,6 +860,48 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
   const seededEntityIds = new Set(seeds.map((seed) => seed.entity).filter((id): id is Id => id !== undefined));
   const moduleOf = (path: string) => input.graph.moduleNodeOf(path);
 
+  const nearAssemblyPath = (assembly: ClusterAssembly, path: string): boolean => {
+    if (SHARED_IMPLEMENTATION_FILE.test(path)) return false;
+    if (assembly.clusterPaths.has(path) || assembly.expandedPaths.has(path)) return true;
+    const moduleId = moduleOf(path);
+    if (moduleId && assembly.modules.has(moduleId)) return true;
+    for (const directory of assembly.domainDirectories) if (path.startsWith(directory)) return true;
+    return false;
+  };
+  const concentratedFlagGates = (flag: FeatureFlag, assembly: ClusterAssembly): boolean => {
+    const paths = new Set((flag.gates ?? []).map((gate) => gate.path));
+    if (paths.size === 0) return false;
+    let near = 0;
+    for (const path of paths) if (nearAssemblyPath(assembly, path) && !index.structuralHub(path)) near++;
+    const ratio = near / paths.size;
+    return near > 0 && (ratio >= TABLE_RATIO_STRONG || (near >= 2 && ratio >= TABLE_RATIO_WEAK));
+  };
+  const flagPathConnection = (flag: FeatureFlag, assembly: ClusterAssembly): boolean => {
+    const paths = [flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)];
+    for (const path of paths) {
+      if (nearAssemblyPath(assembly, path)) return true;
+      for (const neighbor of index.adjacency.get(path) ?? []) {
+        if (assembly.clusterPaths.has(neighbor) || assembly.expandedPaths.has(neighbor)) return true;
+      }
+    }
+    return false;
+  };
+  const normalizedFlagStem = (key: string): string | undefined => {
+    const decorations = new Set(["enable", "enabled", "flag", "beta", "experimental"]);
+    const parts = featureSlug(key).split("-").filter(Boolean);
+    while (parts.length > 1 && decorations.has(parts[0] as string)) parts.shift();
+    while (parts.length > 1 && decorations.has(parts[parts.length - 1] as string)) parts.pop();
+    return parts.length > 0 ? stemOf(parts.join("-"), alias) : undefined;
+  };
+  const flagsFor = (assembly: ClusterAssembly, slug: string): Id[] => {
+    const stem = assembly.stem;
+    return sorted((input.featureFlags ?? []).filter((flag) => {
+      if (concentratedFlagGates(flag, assembly)) return true;
+      const flagStem = normalizedFlagStem(flag.key);
+      return flagStem !== undefined && (flagStem === stem || flagStem === slug) && flagPathConnection(flag, assembly);
+    }).map((flag) => flag.id));
+  };
+
   // --- Pass 1: assemble clusters and invert cluster paths for indexed expansion (no O(C×E) scan).
   const assemblies: ClusterAssembly[] = [];
   for (const component of components) {
@@ -1004,6 +1048,7 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
       ...(assembly.machineIds.size > 0 ? [plural(assembly.machineIds.size, "state machine", "state machines")] : []),
       ...(assembly.flowIds.size > 0 ? [plural(assembly.flowIds.size, "flow", "flows")] : []),
     ];
+    const attachedFlags = flagsFor(assembly, slug);
     const feature: Feature = {
       id: makeEntityId("feature", slug),
       slug,
@@ -1014,6 +1059,7 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
       modules: sorted(assembly.modules),
       entities: entityList,
       flows: sorted(assembly.flowIds),
+      ...(attachedFlags.length > 0 ? { flags: attachedFlags } : {}),
       ...(assembly.tableIds.length > 0 ? { tables: assembly.tableIds } : {}),
       ...(assembly.machineIds.size > 0 ? { stateMachines: sorted(assembly.machineIds) } : {}),
       ...(assembly.docs.length > 0 ? { docs: assembly.docs } : {}),

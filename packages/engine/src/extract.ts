@@ -12,6 +12,7 @@ import {
   validateSnapshot,
   workspaceDependencies,
   type Diagnostic,
+  type FeatureFlag,
   type FindingCandidate,
   type Flow,
   type GraphEdge,
@@ -334,6 +335,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   const extraEdges: GraphEdge[] = [];
   const extraFlows: Flow[] = [];
   const extraStateMachines: StateMachine[] = [];
+  const extraFeatureFlags: FeatureFlag[] = [];
   const extraImports: FileImport[] = [];
   const extraFindings: FindingCandidate[] = [];
   const analyzedFiles = analyzed.map((entry) => entry.path);
@@ -356,6 +358,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
         addEdge: (edge) => extraEdges.push(edge),
         addFlow: (flow) => extraFlows.push(flow),
         addStateMachine: (machine) => extraStateMachines.push(machine),
+        addFeatureFlag: (flag) => extraFeatureFlags.push(flag),
         addFinding: (finding) => extraFindings.push(finding),
         addImport: (edge) => {
           if (edge.from !== edge.to && codeFiles.has(edge.from) && codeFiles.has(edge.to)) extraImports.push({ from: edge.from, to: edge.to, line: edge.line ?? 0 });
@@ -515,6 +518,25 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
   const machineMap = new Map<Id, StateMachine>();
   for (const machine of extraStateMachines) if (!machineMap.has(machine.id)) machineMap.set(machine.id, machine);
   const stateMachines = [...machineMap.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const flagMap = new Map<Id, FeatureFlag>();
+  for (const flag of extraFeatureFlags) {
+    const existing = flagMap.get(flag.id);
+    if (!existing) {
+      flagMap.set(flag.id, structuredClone(flag));
+      continue;
+    }
+    existing.label ??= flag.label;
+    existing.description ??= flag.description;
+    existing.defaultValue ??= flag.defaultValue;
+    existing.maturity ??= flag.maturity;
+    existing.gates = [...(existing.gates ?? []), ...(flag.gates ?? [])];
+  }
+  const featureFlags = [...flagMap.values()]
+    .map((flag) => {
+      const gates = [...new Map((flag.gates ?? []).map((gate) => [`${gate.path}:${gate.line ?? 0}:${gate.column ?? 0}`, gate])).values()].sort(compareRefs).map(cleanRef);
+      return { ...flag, source: cleanRef(flag.source), ...(gates.length > 0 ? { gates } : {}) };
+    })
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
   // 10. Flows.
   const nodeRuntime = (id: Id): Runtime | undefined => {
@@ -590,6 +612,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
     graph,
     flows: allFlows,
     stateMachines,
+    featureFlags,
     docs,
     files: trackedPaths,
     workspaceOf: workspaceOfPath,
@@ -683,6 +706,7 @@ export async function extractChannel(options: ExtractOptions): Promise<ExtractRe
     entities: sortedEntities,
     ...(stateMachines.length > 0 ? { stateMachines } : {}),
     ...(featureList.length > 0 ? { features: featureList } : {}),
+    ...(featureFlags.length > 0 ? { featureFlags } : {}),
     docs,
     ...(history ? { history } : {}),
     ...(visualFlows.length > 0 ? { visualFlows } : {}),

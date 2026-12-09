@@ -1,4 +1,4 @@
-import { canonicalStringify, makeEntityId, type Snapshot } from "@everdoc/ir";
+import { canonicalStringify, makeEntityId, type Feature, type Snapshot } from "@everdoc/ir";
 import { describe, expect, it } from "vitest";
 import { buildSnapshot } from "../../ir/test/fixture.js";
 import { canonicalUrl, comparePagePath, flowDocPath, MAX_FLOW_PAGES, MAX_SCHEMAS_PER_PAGE, planPages, rankFlows, renderComparePage, renderDiffMarkdown, renderLlmsFullTxt, renderLlmsTxt, renderMarkdownPages, schemaGroups, withFrontmatter } from "../src/index.js";
@@ -244,7 +244,7 @@ describe("vertical feature markdown", () => {
       initialStates: ["draft"],
       transitions: [{ from: "draft", to: "open", event: "publish", source: { path: "packages/contracts/src/machine.ts", line: 4 } }],
     };
-    const feature = {
+    const feature: Feature = {
       id: makeEntityId("feature", "threads"),
       slug: "threads",
       title: "Threads",
@@ -258,7 +258,20 @@ describe("vertical feature markdown", () => {
       docs: [snapshot.docs[0]!.id],
       score: 30,
     };
+    const flag = {
+      id: makeEntityId("feature-flag", "threadsEnabled"),
+      key: "threadsEnabled",
+      kind: "setting" as const,
+      maturity: "beta" as const,
+      defaultValue: false,
+      label: "Threads",
+      description: "Enables threaded discussions",
+      source: { path: "packages/contracts/src/settings.ts", line: 3 },
+      gates: [{ path: "apps/server/src/http.ts", line: 9 }],
+    };
+    feature.flags = [flag.id];
     snapshot.stateMachines = [machine];
+    snapshot.featureFlags = [flag];
     snapshot.features = [feature];
     snapshot.history!.commits[0]!.features = [feature.id];
     snapshot.history!.changelog = [{
@@ -282,6 +295,11 @@ describe("vertical feature markdown", () => {
     expect(pages["features/threads.md"]).toContain("## API surface");
     expect(pages["features/threads.md"]).toContain("```mermaid");
     expect(pages["features/threads.md"]).toContain("stateDiagram-v2");
+    expect(pages["features/threads.md"]).toContain("## Activation & feature flags");
+    expect(pages["features/threads.md"]).toContain("`threadsEnabled`");
+    expect(pages["features/threads.md"]).toContain("beta");
+    expect(pages["features/threads.md"]).toContain("Enables threaded discussions");
+    expect(pages["features/threads.md"]).toContain("apps/server/src/http.ts#L9");
   });
 
   it("uses feature-grouped changelog buckets in changes.md and feature sections in llms outputs", () => {

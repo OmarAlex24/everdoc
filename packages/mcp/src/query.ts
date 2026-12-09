@@ -496,9 +496,12 @@ export function featureDetails(snapshot: Snapshot, channel: string, query: strin
   const entities = new Map(snapshot.entities.map((entity) => [entity.id, entity]));
   const machines = new Map((snapshot.stateMachines ?? []).map((machine) => [machine.id, machine]));
   const workspaces = new Map(snapshot.workspaces.map((workspace) => [workspace.id, workspace]));
+  const flagsById = new Map((snapshot.featureFlags ?? []).map((flag) => [flag.id, flag]));
+  const { flags: flagIds, ...featureWithoutFlagIds } = feature;
   return {
     channel,
-    ...feature,
+    ...featureWithoutFlagIds,
+    ...(flagIds?.length ? { flags: flagIds.map((id) => flagsById.get(id)).filter((flag): flag is NonNullable<typeof flag> => flag !== undefined) } : {}),
     workspaces: feature.workspaces.map((id) => ({ id, name: workspaces.get(id)?.name ?? id, path: workspaces.get(id)?.path ?? "" })),
     entities: feature.entities.map((id) => {
       const entity = entities.get(id);

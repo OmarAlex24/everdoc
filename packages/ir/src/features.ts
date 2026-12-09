@@ -1,6 +1,31 @@
 import type { Id, SourceRef } from "./core.js";
 import type { CommitInfo } from "./history.js";
 
+/** How a statically extracted activation switch is backed. */
+export type FeatureFlagKind = "setting" | "env" | "sdk" | "capability";
+
+/** Maturity literally declared in source (never inferred by Everdoc). */
+export type FeatureFlagMaturity = "alpha" | "beta" | "experimental";
+
+/** A statically evidenced feature flag or settings toggle. */
+export interface FeatureFlag {
+  id: Id;
+  /** Literal key read or declared in source. */
+  key: string;
+  /** Literal user-facing label extracted from annotations or a toggle control. */
+  label?: string;
+  /** Literal description extracted from source annotations, JSDoc, or a toggle control. */
+  description?: string;
+  /** Literal default declared in source. */
+  defaultValue?: string | boolean | number;
+  maturity?: FeatureFlagMaturity;
+  kind: FeatureFlagKind;
+  source: SourceRef;
+  workspace?: Id;
+  /** Conditional or reactive read sites evidenced in non-test source. */
+  gates?: SourceRef[];
+}
+
 /** A statically evidenced transition of an implicit or explicit state machine. */
 export interface StateMachineTransition {
   from: string;
@@ -120,6 +145,8 @@ export interface Feature {
   modules: Id[];
   entities: Id[];
   flows: Id[];
+  /** Feature flags whose gates or declaration paths are concentrated in this feature. */
+  flags?: Id[];
   /** Database-table schema entities attached to the feature. */
   tables?: Id[];
   stateMachines?: Id[];

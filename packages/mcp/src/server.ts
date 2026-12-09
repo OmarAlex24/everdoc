@@ -190,7 +190,7 @@ export function createEverdocMcpServer(dataSource: DataSource, options: EverdocM
     "get_feature",
     {
       title: "Get a vertical feature",
-      description: "Vertical breakdown of one feature: factual summary, workspaces and modules, API surface entities, database tables, state machines, flows, docs, and recent attributed commits.",
+      description: "Vertical breakdown of one feature: factual summary, workspaces and modules, API surface entities, database tables, state machines, feature flags, flows, docs, and recent attributed commits.",
       inputSchema: { id: z.string().min(1).describe("Feature ID, slug, title, or unique partial slug."), channel: channelArg },
       annotations: readOnly,
     },

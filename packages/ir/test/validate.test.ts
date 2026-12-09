@@ -102,6 +102,62 @@ describe("validateSnapshot", () => {
     expect(errorsOf(result)).toEqual(["invalid-value $.entities[0].source.endLine", "invalid-value $.entities[1].source.endLine"]);
   });
 
+
+  it("accepts feature flags and feature references", () => {
+    const result = validateMutated((s) => {
+      s.featureFlags = [{
+        id: "feature-flag:workflowsEnabled",
+        key: "workflowsEnabled",
+        kind: "setting",
+        maturity: "beta",
+        defaultValue: false,
+        source: { path: "packages/contracts/src/settings.ts", line: 3 },
+        workspace: s.workspaces[0].id,
+        gates: [{ path: "apps/server/src/workflows/handler.ts", line: 9 }],
+      }];
+      s.features = [{
+        id: "feature:workflow",
+        slug: "workflow",
+        title: "Workflow",
+        seeds: [],
+        workspaces: [],
+        modules: [],
+        entities: [],
+        flows: [],
+        flags: ["feature-flag:workflowsEnabled"],
+      }];
+    });
+    expect(errorsOf(result)).toEqual([]);
+  });
+
+  it("rejects malformed feature flags and dangling feature flag references", () => {
+    const result = validateMutated((s) => {
+      s.featureFlags = [{
+        id: "feature-flag:otherKey",
+        key: "workflowsEnabled",
+        kind: "setting",
+        source: { path: "src/settings.ts", line: 3 },
+        workspace: "workspace:missing",
+      }];
+      s.features = [{
+        id: "feature:workflow",
+        slug: "workflow",
+        title: "Workflow",
+        seeds: [],
+        workspaces: [],
+        modules: [],
+        entities: [],
+        flows: [],
+        flags: ["feature-flag:missing"],
+      }];
+    });
+    expect(errorsOf(result)).toEqual(expect.arrayContaining([
+      "invalid-value $.featureFlags[0].id",
+      "dangling-reference $.featureFlags[0].workspace",
+      "dangling-reference $.features[0].flags[0]",
+    ]));
+  });
+
   it("detects duplicate IDs", () => {
     const result = validateMutated((s) => {
       s.entities.push(structuredClone(s.entities[0]));

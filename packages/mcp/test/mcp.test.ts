@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { diffSnapshots } from "@everdoc/diff";
-import { canonicalStringify, computeSnapshotContentHash, makeEntityId, type RefEntity, type Snapshot } from "@everdoc/ir";
+import { canonicalStringify, computeSnapshotContentHash, makeEntityId, type Feature, type RefEntity, type Snapshot } from "@everdoc/ir";
 import { buildSiteManifest, SITE_MANIFEST_FILE } from "@everdoc/llms";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -68,7 +68,7 @@ beforeAll(async () => {
     initialStates: ["draft"],
     transitions: [{ from: "draft", to: "open", event: "publish", source: { path: "packages/contracts/src/machine.ts", line: 4 } }],
   };
-  const threads = {
+  const threads: Feature = {
     id: makeEntityId("feature", "threads"),
     slug: "threads",
     title: "Threads",
@@ -81,6 +81,17 @@ beforeAll(async () => {
     stateMachines: [machine.id],
     score: 20,
   };
+  const flag = {
+    id: makeEntityId("feature-flag", "threadsEnabled"),
+    key: "threadsEnabled",
+    kind: "setting" as const,
+    maturity: "beta" as const,
+    defaultValue: false,
+    label: "Threads",
+    source: { path: "packages/contracts/src/settings.ts", line: 3 },
+  };
+  threads.flags = [flag.id];
+  stable.featureFlags = [flag];
   stable.stateMachines = [machine];
   stable.features = [threads];
   stable.history!.changelog = [{
@@ -130,6 +141,7 @@ describe("MCP server over in-memory transport", () => {
     expect(list.features[0]).toMatchObject({ slug: "threads", title: "Threads", stateMachines: 1 });
     const detail = await call("get_feature", { id: "threads" });
     expect(detail).toMatchObject({ slug: "threads", entities: [{ id: "rpc:thread.create" }] });
+    expect(detail.flags).toEqual([expect.objectContaining({ key: "threadsEnabled", maturity: "beta", defaultValue: false })]);
     expect(detail.stateMachines[0]).toMatchObject({ name: "thread", states: ["draft", "open"] });
     const changelog = await call("get_changelog", { feature: "threads" });
     expect(changelog.buckets[0]).toMatchObject({ id: "release:v1.0.0", counts: { commits: 1, features: 1 } });
