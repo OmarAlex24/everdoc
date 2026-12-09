@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Snapshot, SnapshotDiff, SummariesOverlay } from "@everdoc/ir";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildSnapshot } from "../../ir/test/fixture.js";
-import { channelJobs, cleanSummary, compareJob, resolveLlm, summarize, type ResolvedLlm } from "../src/index.js";
+import { channelJobs, cleanSummary, compareJob, INSTRUCTIONS, resolveLlm, summarize, type ResolvedLlm } from "../src/index.js";
 
 const stable = buildSnapshot();
 const nightly: Snapshot = buildSnapshot({ meta: { ...stable.meta, channel: "nightly", ref: "main", commit: "f".repeat(40) } });
@@ -106,7 +106,7 @@ describe("summarize", () => {
     expect(JSON.stringify(call.body)).not.toContain("export const");
 
     const overlay = JSON.parse(readFileSync(join(dataDir, "summaries.json"), "utf8")) as SummariesOverlay;
-    expect(overlay).toMatchObject({ version: 1, provider: "anthropic", model: "claude-haiku-5-5", promptVersion: 2 });
+    expect(overlay).toMatchObject({ version: 1, provider: "anthropic", model: "claude-haiku-5-5", promptVersion: 3 });
     expect(overlay.channels["stable"]?.contentHash).toBe(stable.contentHash);
     expect(overlay.channels["nightly"]?.contentHash).toBe(nightly.contentHash);
     expect(overlay.channels["stable"]?.overview?.text).toMatch(/^Summary \d+\. It does things\.$/);
@@ -155,7 +155,9 @@ describe("summarize", () => {
     expect(featureJob).toBeDefined();
     expect(featureJob?.slice).toMatchObject({
       title: "Workflows",
-      flags: [{ key: "workflowsEnabled", kind: "setting", maturity: "beta" }],
+      flags: [{ key: "workflowsEnabled", kind: "setting", maturity: "beta", label: "Workflows", description: "Enables workflow automation", defaultValue: false }],
+      tier: "product",
+      visuals: [],
       stateMachines: [],
       flows: [featuredStable.flows[0]!.title],
     });
@@ -165,8 +167,8 @@ describe("summarize", () => {
       { id: "feature:billing", slug: "billing", status: "expanded", title: "Billing", headline: "Billing expanded" },
     ] } as SnapshotDiff;
     expect((compareJob(featureDiff).slice as any).features).toEqual([
-      { status: "added", title: "Workflows", headline: "Workflows added" },
-      { status: "expanded", title: "Billing", headline: "Billing expanded" },
+      { status: "added", title: "Workflows", tier: "product", headline: "Workflows added" },
+      { status: "expanded", title: "Billing", tier: "product", headline: "Billing expanded" },
     ]);
 
     const fake = fakeFetch("anthropic");
@@ -175,6 +177,35 @@ describe("summarize", () => {
     const overlay = JSON.parse(readFileSync(join(dataDir, "summaries.json"), "utf8")) as SummariesOverlay;
     expect(overlay.channels["stable"]?.features?.["feature:workflow"]?.text).toMatch(/^Summary \d+\./);
     expect(overlay.channels["nightly"]?.features?.["feature:workflow"]?.text).toBe(overlay.channels["stable"]?.features?.["feature:workflow"]?.text);
+  });
+
+
+  it("prioritizes product-tier features before higher-scored internal subsystems", () => {
+    const snapshot = structuredClone(stable);
+    const feature = (slug: string, score: number, tier: "product" | "internal") => ({
+      id: `feature:${slug}`,
+      slug,
+      title: slug,
+      seeds: [],
+      workspaces: [],
+      modules: [],
+      entities: [],
+      flows: [],
+      score,
+      tier,
+    }) as any;
+    snapshot.features = [
+      ...Array.from({ length: 24 }, (_, index) => feature(`internal-${String(index).padStart(2, "0")}`, 1000 - index, "internal")),
+      feature("small-product", 1, "product"),
+    ];
+    const slots = channelJobs("stable", snapshot).filter((job) => job.slot === "feature");
+    expect(slots).toHaveLength(24);
+    expect(slots[0]?.slice).toMatchObject({ title: "small-product", tier: "product" });
+    expect(slots.some((job) => (job.slice as any).title === "small-product")).toBe(true);
+  });
+
+  it("uses the human-first product feature instruction", () => {
+    expect(INSTRUCTIONS.feature).toBe("In 2-3 clear sentences for a human reader, explain what this feature lets users do, how they enable or interact with it, and how it works behind the scenes.");
   });
 
   it("spends zero tokens on a second run over unchanged slices", async () => {

@@ -161,8 +161,8 @@ export function flagsMaturity(flags: readonly FeatureFlag[]): FeatureFlagMaturit
 /** A flag default as written in source: strings quoted, booleans and numbers bare. */
 export const flagDefaultText = formatFlagDefault;
 
-const SEED_PRIORITY: Record<FeatureSeed["kind"], number> = { "rpc-namespace": 0, "http-prefix": 1, "ipc-prefix": 2, "mcp-prefix": 3, "route-prefix": 4, "db-prefix": 5, directory: 6, config: 7 };
-const SEED_NOUN: Record<FeatureSeed["kind"], string> = { "rpc-namespace": "RPCs", "http-prefix": "HTTP routes", "ipc-prefix": "IPC channels", "mcp-prefix": "MCP tools", "route-prefix": "UI routes", "db-prefix": "tables", directory: "directory", config: "configuration" };
+const SEED_PRIORITY: Record<FeatureSeed["kind"], number> = { "rpc-namespace": 0, "http-prefix": 1, "ipc-prefix": 2, "mcp-prefix": 3, "route-prefix": 4, "db-prefix": 5, "feature-flag": 6, directory: 7, config: 8 };
+const SEED_NOUN: Record<FeatureSeed["kind"], string> = { "rpc-namespace": "RPCs", "http-prefix": "HTTP routes", "ipc-prefix": "IPC channels", "mcp-prefix": "MCP tools", "route-prefix": "UI routes", "db-prefix": "tables", "feature-flag": "feature flags", directory: "directory", config: "configuration" };
 
 /** What a feature was clustered from, strongest evidence first: `` `workflows` RPCs``, `` `/api/workflows` HTTP routes``. At most `max`, one per seed kind. */
 export function featureAnchors(feature: Feature, max = 2): string[] {

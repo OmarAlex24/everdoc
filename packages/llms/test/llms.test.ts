@@ -397,6 +397,37 @@ describe("vertical feature markdown", () => {
     expect(pages["index.md"]).toContain("canonical:");
   });
 
+  it("groups product features before internal subsystems and links walkthrough screens", () => {
+    const snapshot = featuredSnapshot();
+    const product = snapshot.features![0]!;
+    product.tier = "product";
+    product.visuals = [{ flowId: "product-tour", stepId: "threads", title: "Threads", route: "/threads" }];
+    const internal: Feature = { id: "feature:projection", slug: "projection", title: "Projection", seeds: [], workspaces: [], modules: [], entities: [], flows: [], tier: "internal" };
+    snapshot.features = [internal, product];
+    snapshot.visualFlows = [{ id: "product-tour", title: "Product tour", source: "capture", steps: [{ id: "threads", title: "Threads", route: "/threads", images: {} }] }];
+    snapshot.history!.changelog![0]!.groups = [
+      { featureId: internal.id, slug: internal.slug, title: internal.title, tier: "internal", breaking: [], features: [{ sha: "0123456", subject: "feat: internal projection", date: "2026-11-01T12:00:00Z", type: "feat" }], fixes: [], other: [] },
+      { ...snapshot.history!.changelog![0]!.groups[0]!, tier: "product" },
+    ];
+    const pages = renderMarkdownPages(snapshot);
+    expect(pages["features.md"]).toContain("## Product features");
+    expect(pages["features.md"]).toContain("## Internal subsystems");
+    expect(pages["features.md"]!.indexOf("[Threads](features/threads.md)")).toBeLessThan(pages["features.md"]!.indexOf("[Projection](features/projection.md)"));
+    expect(pages["features/threads.md"]).toContain("## Walkthrough screens");
+    expect(pages["features/threads.md"]).toContain("[Threads](../walkthroughs/product-tour.md#threads)");
+    const changes = pages["changes.md"]!;
+    expect(changes.indexOf("[Threads](features/threads.md)")).toBeLessThan(changes.indexOf("[Projection](features/projection.md)"));
+  });
+
+  it("orders product feature diffs before internal feature diffs in compare markdown", () => {
+    const withFeatures: SnapshotDiff = { ...diff, features: [
+      { id: "feature:projection", slug: "projection", title: "Projection", tier: "internal", status: "added", addedEntities: [], removedEntities: [], addedFlows: [], addedTables: [], addedStateMachines: [], headline: "added", evidence: [] },
+      { id: "feature:threads", slug: "threads", title: "Threads", tier: "product", status: "expanded", addedEntities: [], removedEntities: [], addedFlows: [], addedTables: [], addedStateMachines: [], headline: "+1 entity", evidence: [] },
+    ] };
+    const md = renderDiffMarkdown(withFeatures);
+    expect(md.indexOf("**Threads**")).toBeLessThan(md.indexOf("**Projection**"));
+  });
+
   it("renders env vars and config files under Configuration, not the API surface", () => {
     const snapshot = featuredSnapshot();
     const envEntity = snapshot.entities.find((entity) => entity.kind === "config-file") ?? snapshot.entities.find((entity) => entity.kind === "env-var");

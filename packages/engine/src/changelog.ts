@@ -1,6 +1,6 @@
 import type { ChangelogBucket, ChangelogFeatureGroup, ChangelogItem, CommitInfo, Feature, History, Id } from "@everdoc/ir";
 import { compareVersions } from "./resolve.js";
-import { SHARED_IMPLEMENTATION_FILE } from "./features.js";
+import { normalizeFeatureFlagStem, SHARED_IMPLEMENTATION_FILE, singularizeDomainStem } from "./features.js";
 import type { ChangeRecord } from "./history.js";
 
 function cmp(a: string, b: string): number {
@@ -78,7 +78,7 @@ function item(commit: CommitInfo): ChangelogItem {
 }
 
 function emptyGroup(feature: Feature): ChangelogFeatureGroup {
-  return { featureId: feature.id, slug: feature.slug, title: feature.title, ...(feature.summary ? { summary: feature.summary } : {}), breaking: [], features: [], fixes: [], other: [] };
+  return { featureId: feature.id, slug: feature.slug, title: feature.title, ...(feature.summary ? { summary: feature.summary } : {}), ...(feature.tier ? { tier: feature.tier } : {}), breaking: [], features: [], fixes: [], other: [] };
 }
 
 function pushItem(group: ChangelogFeatureGroup, entry: ChangelogItem): void {
@@ -156,6 +156,24 @@ export function buildFeatureChangelog(input: ChangelogInput): ChangelogResult {
   const featureById = new Map(input.features.map((feature) => [feature.id, feature]));
   const rangeBySha = new Map((input.changeLog ?? []).map((commit) => [commit.sha, commit]));
   const commitFeatures = new Map<string, Set<Id>>();
+  const flagPhrases = new Map<Id, string[][]>();
+  for (const feature of input.features) {
+    for (const seed of feature.seeds) {
+      if (seed.kind !== "feature-flag") continue;
+      const stem = normalizeFeatureFlagStem(seed.value);
+      if (!stem?.includes("-")) continue;
+      const phrases = flagPhrases.get(feature.id) ?? [];
+      phrases.push(stem.split("-"));
+      flagPhrases.set(feature.id, phrases);
+    }
+  }
+  const subjectTokens = (subject: string): string[] => subject.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map((token) => singularizeDomainStem(token));
+  const containsPhrase = (tokens: readonly string[], phrase: readonly string[]): boolean => {
+    for (let start = 0; start + phrase.length <= tokens.length; start++) {
+      if (phrase.every((token, index) => tokens[start + index] === token)) return true;
+    }
+    return false;
+  };
 
   const commits: CommitInfo[] = input.history.commits.map((commit) => {
     const range = rangeBySha.get(commit.sha);
@@ -180,6 +198,12 @@ export function buildFeatureChangelog(input: ChangelogInput): ChangelogResult {
         const overlap = commit.entities.filter((id) => feature.entities.includes(id)).length;
         if (overlap > 0) scores.set(feature.id, overlap);
       }
+    }
+    // A multi-token flag phrase in the commit subject is explicit product evidence
+    // (`feat: add thread group administration`), independent of which files the commit touched.
+    const tokens = subjectTokens(commit.subject);
+    for (const [featureId, phrases] of flagPhrases) {
+      if (phrases.some((phrase) => containsPhrase(tokens, phrase))) scores.set(featureId, (scores.get(featureId) ?? 0) + 8);
     }
     const ranked = [...scores].sort((a, b) => b[1] - a[1] || cmp(a[0], b[0]));
     const top = ranked[0]?.[1] ?? 0;

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { buildSnapshot } from "../../ir/test/fixture.js";
 import { diffSnapshots } from "../src/index.js";
 
-function feature(snapshot: Snapshot, slug: string, entities: string[]): Feature {
+function feature(snapshot: Snapshot, slug: string, entities: string[], tier?: "product" | "internal"): Feature {
   return {
     id: `feature:${slug}`,
     slug,
@@ -13,6 +13,7 @@ function feature(snapshot: Snapshot, slug: string, entities: string[]): Feature 
     modules: [snapshot.graph.nodes[0]!.id],
     entities,
     flows: entities.length > 2 ? [snapshot.flows[0]!.id] : [],
+    ...(tier ? { tier } : {}),
   };
 }
 
@@ -101,5 +102,19 @@ describe("diffFeatures", () => {
     const threads = diff.features?.find((feature) => feature.slug === "threads");
     const shas = (threads?.evidence ?? []).map((entry) => entry.sha);
     expect(shas).not.toContain("d".repeat(40));
+  });
+});
+
+describe("feature tiers", () => {
+  it("propagates tiers and orders product feature diffs before internal subsystems", () => {
+    const { base, head } = pair();
+    base.features = base.features!.map((item) => item.slug === "threads" ? { ...item, tier: "product" as const } : { ...item, tier: "internal" as const });
+    head.features = head.features!.map((item) => item.slug === "threads" ? { ...item, tier: "product" as const } : { ...item, tier: "internal" as const });
+    for (const snapshot of [base, head]) snapshot.contentHash = computeSnapshotContentHash(snapshot);
+    const diff = diffSnapshots(base, head);
+    const features = diff.features ?? [];
+    expect(features.find((item) => item.slug === "threads")?.tier).toBe("product");
+    expect(features.find((item) => item.slug === "search")?.tier).toBe("internal");
+    expect(features.findIndex((item) => item.slug === "threads")).toBeLessThan(features.findIndex((item) => item.slug === "search"));
   });
 });

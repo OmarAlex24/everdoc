@@ -133,6 +133,69 @@ describe("validateSnapshot", () => {
   });
 
 
+
+  it("accepts feature tiers, feature-flag seeds, and resolved visual references", () => {
+    const result = validateMutated((s) => {
+      s.visualFlows = [{
+        id: "product-tour",
+        title: "Product tour",
+        source: "capture",
+        steps: [{ id: "workflows", title: "Workflows", route: "/workflows", images: {} }],
+      }];
+      s.features = [{
+        id: "feature:workflow",
+        slug: "workflow",
+        title: "Workflows",
+        seeds: [{ kind: "feature-flag", value: "workflowsEnabled" }],
+        workspaces: [],
+        modules: [],
+        entities: [],
+        flows: [],
+        tier: "product",
+        visuals: [{ flowId: "product-tour", stepId: "workflows", title: "Workflows", route: "/workflows" }],
+      }];
+    });
+    expect(errorsOf(result)).toEqual([]);
+  });
+
+  it("rejects invalid tiers and dangling visual references", () => {
+    const result = validateMutated((s) => {
+      s.visualFlows = [{
+        id: "product-tour",
+        title: "Product tour",
+        source: "capture",
+        steps: [{ id: "workflows", title: "Workflows", route: "/workflows", images: {} }],
+      }];
+      s.features = [{
+        id: "feature:workflow",
+        slug: "workflow",
+        title: "Workflows",
+        seeds: [],
+        workspaces: [],
+        modules: [],
+        entities: [],
+        flows: [],
+        tier: "product",
+        visuals: [
+          { flowId: "missing", stepId: "workflows", title: "Workflows" },
+          { flowId: "product-tour", stepId: "missing", title: "Missing" },
+        ],
+      }];
+    });
+    expect(errorsOf(result)).toEqual(expect.arrayContaining([
+      "dangling-reference $.features[0].visuals[0].flowId",
+      "dangling-reference $.features[0].visuals[1].stepId",
+    ]));
+  });
+
+
+  it("rejects invalid feature tiers", () => {
+    const result = validateMutated((s) => {
+      s.features = [{ id: "feature:workflow", slug: "workflow", title: "Workflows", seeds: [], workspaces: [], modules: [], entities: [], flows: [], tier: "customer" }];
+    });
+    expect(errorsOf(result)).toEqual(["invalid-value $.features[0].tier"]);
+  });
+
   it("resolves feature flags deterministically and formats literal defaults centrally", () => {
     const base = buildSnapshot();
     const beta = { id: "feature-flag:zeta", key: "zeta", kind: "setting" as const, defaultValue: "dark", source: { path: "src/settings.ts", line: 2 } };

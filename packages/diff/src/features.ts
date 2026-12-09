@@ -139,6 +139,7 @@ export function diffFeatures(base: Snapshot, head: Snapshot, index: EvidenceInde
       id: feature.id,
       slug: feature.slug,
       title: feature.title,
+      ...((pair.head?.tier ?? pair.base?.tier) ? { tier: pair.head?.tier ?? pair.base?.tier } : {}),
       status,
       addedEntities,
       removedEntities,
@@ -150,5 +151,6 @@ export function diffFeatures(base: Snapshot, head: Snapshot, index: EvidenceInde
     });
   }
   const rank: Record<FeatureDiffStatus, number> = { added: 0, expanded: 1, modified: 2, removed: 3 };
-  return out.sort((a, b) => rank[a.status] - rank[b.status] || cmp(a.slug, b.slug));
+  const tierRank = (feature: FeatureDiff) => (feature.tier ?? "product") === "product" ? 0 : 1;
+  return out.sort((a, b) => tierRank(a) - tierRank(b) || rank[a.status] - rank[b.status] || cmp(a.slug, b.slug));
 }

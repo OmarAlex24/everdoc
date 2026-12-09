@@ -1,5 +1,5 @@
 import { diffSnapshots } from "@everdoc/diff";
-import { DIFF_SEVERITIES, REF_ENTITY_KINDS, RULE_CATEGORIES, type FindingTier, type RuleCategory, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
+import { DIFF_SEVERITIES, FEATURE_TIERS, REF_ENTITY_KINDS, RULE_CATEGORIES, type FindingTier, type RuleCategory, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
 import { renderAgentsRulesMarkdown, renderCursorRuleMdc, renderMarkdownPages, renderSkillMarkdown } from "@everdoc/llms";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -177,12 +177,12 @@ export function createEverdocMcpServer(dataSource: DataSource, options: EverdocM
     {
       title: "List vertical features",
       description: "Ranked deterministic vertical feature clusters assembled across workspaces from protocol, graph, database, state-machine, flow, and documentation evidence.",
-      inputSchema: { channel: channelArg, limit: z.number().int().min(1).max(200).optional(), offset: z.number().int().min(0).optional() },
+      inputSchema: { channel: channelArg, tier: z.enum(FEATURE_TIERS).optional().describe("Only product features or internal subsystems."), limit: z.number().int().min(1).max(200).optional(), offset: z.number().int().min(0).optional() },
       annotations: readOnly,
     },
-    tool(async ({ channel, limit, offset }: { channel?: string; limit?: number; offset?: number }) => {
+    tool(async ({ channel, tier, limit, offset }: { channel?: string; tier?: (typeof FEATURE_TIERS)[number]; limit?: number; offset?: number }) => {
       const loaded = await load(channel);
-      return featuresOf(loaded.snapshot, loaded.channel, { ...(limit ? { limit } : {}), ...(offset ? { offset } : {}) });
+      return featuresOf(loaded.snapshot, loaded.channel, { ...(tier ? { tier } : {}), ...(limit ? { limit } : {}), ...(offset ? { offset } : {}) });
     }),
   );
 

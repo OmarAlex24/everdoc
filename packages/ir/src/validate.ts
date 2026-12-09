@@ -36,7 +36,8 @@ import type {
 } from "./graph.js";
 import { computeSnapshotContentHash } from "./hash.js";
 import type { CommitInfo, History, ReleaseInfo } from "./history.js";
-import type { ChangelogBucket, ChangelogFeatureGroup, ChangelogItem, Feature, FeatureFlag, FeatureSeed, StateMachine, StateMachineTransition } from "./features.js";
+import { FEATURE_TIERS } from "./features.js";
+import type { ChangelogBucket, ChangelogFeatureGroup, ChangelogItem, Feature, FeatureFlag, FeatureSeed, FeatureVisualRef, StateMachine, StateMachineTransition } from "./features.js";
 import { makeEntityId } from "./ids.js";
 import { CO_CHANGE_SCOPES, ORPHAN_REASONS, READING_STEP_KINDS } from "./insights.js";
 import type { CoChange, CommitRef, Hotspot, Insights, InsightsWindow, LayerEdgeViolation, OrphanContract, ReadingStep } from "./insights.js";
@@ -634,9 +635,17 @@ const stateMachineV = object<StateMachine>({
 });
 
 const featureSeedV = object<FeatureSeed>({
-  kind: oneOf(["rpc-namespace", "http-prefix", "ipc-prefix", "mcp-prefix", "route-prefix", "directory", "db-prefix", "config"]),
+  kind: oneOf(["rpc-namespace", "http-prefix", "ipc-prefix", "mcp-prefix", "route-prefix", "directory", "db-prefix", "feature-flag", "config"]),
   value: nonEmpty,
   source: opt(sourceRefV),
+});
+
+const featureVisualRefV = object<FeatureVisualRef>({
+  flowId: nonEmpty,
+  stepId: nonEmpty,
+  title: nonEmpty,
+  description: opt(str),
+  route: opt(nonEmpty),
 });
 
 const commitInfoV = object<CommitInfo>({
@@ -677,6 +686,8 @@ const featureV = object<Feature>({
   entities: array(nonEmpty),
   flows: array(nonEmpty),
   flags: opt(array(nonEmpty)),
+  tier: opt(oneOf(FEATURE_TIERS)),
+  visuals: opt(array(featureVisualRefV)),
   tables: opt(array(nonEmpty)),
   stateMachines: opt(array(nonEmpty)),
   docs: opt(array(nonEmpty)),
@@ -700,6 +711,7 @@ const changelogGroupV = object<ChangelogFeatureGroup>({
   slug: nonEmpty,
   title: nonEmpty,
   summary: opt(str),
+  tier: opt(oneOf(FEATURE_TIERS)),
   breaking: array(changelogItemV),
   features: array(changelogItemV),
   fixes: array(changelogItemV),
@@ -956,6 +968,8 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
   const docIds = new Set(snapshot.docs.map((doc) => doc.id));
   const entityById = new Map(snapshot.entities.map((entity) => [entity.id, entity]));
   const commitShas = new Set((snapshot.history?.commits ?? []).map((commit) => commit.sha));
+  const visualSteps = new Map<string, Set<string>>();
+  for (const flow of snapshot.visualFlows ?? []) visualSteps.set(flow.id, new Set(flow.steps.map((step) => step.id)));
   const featureSlugs = new Set<string>();
   snapshot.features?.forEach((feature, i) => {
     if (featureSlugs.has(feature.slug)) ctx.fail(`$.features[${i}].slug`, "duplicate-id", `duplicate feature slug "${feature.slug}"`);
@@ -966,6 +980,12 @@ function checkSemantics(snapshot: Snapshot, ctx: Ctx): void {
     feature.entities.forEach((id, j) => ref(entities, "entity", id, `$.features[${i}].entities[${j}]`));
     feature.flows.forEach((id, j) => ref(flows, "flow", id, `$.features[${i}].flows[${j}]`));
     feature.flags?.forEach((id, j) => ref(featureFlags, "feature flag", id, `$.features[${i}].flags[${j}]`));
+    feature.visuals?.forEach((visual, j) => {
+      if (!snapshot.visualFlows) return;
+      const steps = visualSteps.get(visual.flowId);
+      if (!steps) ctx.fail(`$.features[${i}].visuals[${j}].flowId`, "dangling-reference", `unknown visual flow "${visual.flowId}"`);
+      else if (!steps.has(visual.stepId)) ctx.fail(`$.features[${i}].visuals[${j}].stepId`, "dangling-reference", `unknown step "${visual.stepId}" in visual flow "${visual.flowId}"`);
+    });
     feature.tables?.forEach((id, j) => {
       ref(entities, "entity", id, `$.features[${i}].tables[${j}]`);
       const table = entityById.get(id);

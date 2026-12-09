@@ -1,4 +1,4 @@
-import { formatFlagDefault, formatTypeShape, makeEntityId, rankFeatures, renderStateMachineDiagram, REF_ENTITY_KINDS, repoWebUrl, resolveFeatureFlags, type Feature, type Flow, type GraphEdge, type GraphView, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape, type VisualFlow, type Workspace } from "@everdoc/ir";
+import { formatFlagDefault, formatTypeShape, makeEntityId, rankFeatures, renderStateMachineDiagram, splitFeaturesByTier, REF_ENTITY_KINDS, repoWebUrl, resolveFeatureFlags, type Feature, type Flow, type GraphEdge, type GraphView, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape, type VisualFlow, type Workspace } from "@everdoc/ir";
 import { comparePagePath } from "./diff-md.js";
 import { canonicalUrl, renderComparePage, withFrontmatter, type MarkdownPageOptions } from "./frontmatter.js";
 import { renderFindingsPage, renderInsightsPage, renderRulesPage, renderSkillMarkdown } from "./guardrails.js";
@@ -169,7 +169,7 @@ function walkthroughPage(ctx: Ctx, flow: VisualFlow): string {
   const lines = header(ctx, flow.title);
   if (flow.description) lines.push(flow.description.trim(), "");
   flow.steps.forEach((step, index) => {
-    lines.push(`## ${index + 1}. ${step.title}`, "");
+    lines.push(`<a id="${step.id}"></a>`, "", `## ${index + 1}. ${step.title}`, "");
     if (step.caption) lines.push(step.caption.trim(), "");
     if (step.route) lines.push(`- Route: ${code(step.route)}`);
     if (step.linkedEntity) lines.push(`- Exercises: ${entityLink(ctx, path, step.linkedEntity)}`);
@@ -461,7 +461,8 @@ function changesPage(ctx: Ctx): string {
     for (const bucket of changelog) {
       lines.push(`### ${bucket.label} (${bucket.counts.commits} commit${bucket.counts.commits === 1 ? "" : "s"})`, "");
       lines.push(`${bucket.kind === "release" ? "Release" : "Window"} · ${bucket.date.slice(0, 10)} · ${bucket.counts.breaking} breaking, ${bucket.counts.features} feature${bucket.counts.features === 1 ? "" : "s"}, ${bucket.counts.fixes} fix${bucket.counts.fixes === 1 ? "" : "es"}.`, "");
-      for (const group of bucket.groups) {
+      const orderedGroups = [...bucket.groups].sort((a, b) => (((a.tier ?? "product") === "product" ? 0 : 1) - ((b.tier ?? "product") === "product" ? 0 : 1)));
+      for (const group of orderedGroups) {
         const featureSlug = group.featureId ? ctx.plan.features.get(group.featureId) : undefined;
         const title = featureSlug ? `[${group.title}](features/${featureSlug}.md)` : group.title;
         lines.push(`#### ${title}`, "");
@@ -490,10 +491,18 @@ function changesPage(ctx: Ctx): string {
 }
 
 function featuresIndexPage(ctx: Ctx): string {
-  const features = rankFeatures(ctx.snapshot.features);
+  const { product, internal } = splitFeaturesByTier(ctx.snapshot.features);
   const lines = header(ctx, "Features");
-  lines.push(`${features.length} deterministic vertical feature clusters, ranked by structural evidence.`, "");
-  lines.push(table(["Feature", "Workspaces", "Entities", "Tables", "State machines", "Flows", "Score"], features.map((feature) => [`[${feature.title}](features/${ctx.plan.features.get(feature.id) ?? feature.slug}.md)`, feature.workspaces.length, feature.entities.length, feature.tables?.length ?? 0, feature.stateMachines?.length ?? 0, feature.flows.length, feature.score ?? ""])));
+  lines.push(`${product.length + internal.length} deterministic vertical feature clusters, ranked by structural evidence.`, "");
+  const row = (feature: Feature) => [`[${feature.title}](features/${ctx.plan.features.get(feature.id) ?? feature.slug}.md)`, feature.workspaces.length, feature.entities.length, feature.tables?.length ?? 0, feature.stateMachines?.length ?? 0, feature.flows.length, feature.score ?? ""];
+  if (product.length > 0) {
+    lines.push("## Product features", "");
+    lines.push(table(["Feature", "Workspaces", "Entities", "Tables", "State machines", "Flows", "Score"], product.map(row)));
+  }
+  if (internal.length > 0) {
+    lines.push("## Internal subsystems", "");
+    lines.push(table(["Feature", "Workspaces", "Entities", "Tables", "State machines", "Flows", "Score"], internal.map(row)));
+  }
   return lines.join("\n");
 }
 
@@ -527,6 +536,14 @@ function featurePage(ctx: Ctx, feature: Feature): string {
       ["Key", "Label", "Maturity", "Default", "Description", "Gates"],
       flags.map((flag) => [code(flag.key), flag.label ?? "", flag.maturity ?? "", formatDefault(flag.defaultValue), oneLine(flag.description), gateLinks(flag)]),
     ));
+  }
+  if (feature.visuals?.length) {
+    lines.push("## Walkthrough screens", "");
+    for (const visual of feature.visuals) {
+      const suffix = visual.route ? ` · ${code(visual.route)}` : "";
+      lines.push(`- [${visual.title}](${relLink(path, `walkthroughs/${visual.flowId}.md`)}#${visual.stepId})${suffix}`);
+    }
+    lines.push("");
   }
   if (feature.tables?.length) lines.push("## Database tables", "", ...feature.tables.map((id) => `- ${entityLink(ctx, path, id)}`), "");
   if (feature.flows.length > 0) lines.push("## Flows", "", ...feature.flows.map((id) => `- [${ctx.snapshot.flows.find((flow) => flow.id === id)?.title ?? id}](${relLink(path, flowDocPath(ctx.plan, id))})`), "");

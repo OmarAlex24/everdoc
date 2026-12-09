@@ -56,7 +56,7 @@ export function renderDiffMarkdown(diff: SnapshotDiff, options: DiffMarkdownOpti
   const { severity, graph, flows, docs } = diff.summary;
   lines.push(`Severity: **${severity.breaking} breaking**, ${severity.notable} notable, ${severity.patch} patch. Graph: +${graph.nodesAdded}/-${graph.nodesRemoved} nodes, +${graph.edgesAdded}/-${graph.edgesRemoved} edges, ${graph.layerViolationsIntroduced} new layer violations. Flows: +${flows.added}/-${flows.removed}, ${flows.modified} changed. Docs: ${docs.becameStale} became stale, ${docs.fixed} fixed.`, "");
 
-  const featureDiffs = diff.features ?? [];
+  const featureDiffs = [...(diff.features ?? [])].sort((a, b) => (((a.tier ?? "product") === "product" ? 0 : 1) - ((b.tier ?? "product") === "product" ? 0 : 1)));
   if (featureDiffs.length > 0) {
     const updated = featureDiffs.filter((feature) => feature.status !== "removed");
     const removed = featureDiffs.filter((feature) => feature.status === "removed");

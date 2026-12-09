@@ -124,6 +124,19 @@ export function rankFeatures(features: readonly Feature[] | undefined): Feature[
   return [...(features ?? [])].sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || compare(a.slug, b.slug));
 }
 
+/**
+ * Splits features into product and internal tiers while preserving the canonical
+ * {@link rankFeatures} order inside each tier. Features without a tier (snapshots written by
+ * older versions) count as product features for backwards compatibility.
+ */
+export function splitFeaturesByTier(features: readonly Feature[] | undefined): { product: Feature[]; internal: Feature[] } {
+  const ranked = rankFeatures(features);
+  return {
+    product: ranked.filter((feature) => (feature.tier ?? "product") === "product"),
+    internal: ranked.filter((feature) => feature.tier === "internal"),
+  };
+}
+
 
 /** Resolves a feature's flag IDs against a snapshot, sorted deterministically by key and ID. */
 export function resolveFeatureFlags(snapshot: { featureFlags?: readonly FeatureFlag[] }, feature: Feature): FeatureFlag[] {
@@ -141,7 +154,20 @@ export function formatFlagDefault(value: string | boolean | number): string {
 }
 
 /** High-signal evidence used to seed a vertical feature cluster. */
-export type FeatureSeedKind = "rpc-namespace" | "http-prefix" | "ipc-prefix" | "mcp-prefix" | "route-prefix" | "directory" | "db-prefix" | "config";
+export type FeatureSeedKind = "rpc-namespace" | "http-prefix" | "ipc-prefix" | "mcp-prefix" | "route-prefix" | "directory" | "db-prefix" | "feature-flag" | "config";
+
+/** Whether a feature is user-facing product surface or internal implementation structure. */
+export const FEATURE_TIERS = ["product", "internal"] as const;
+export type FeatureTier = (typeof FEATURE_TIERS)[number];
+
+/** A visual walkthrough step statically matched to a feature. */
+export interface FeatureVisualRef {
+  flowId: Id;
+  stepId: string;
+  title: string;
+  description?: string;
+  route?: string;
+}
 
 export interface FeatureSeed {
   kind: FeatureSeedKind;
@@ -163,6 +189,10 @@ export interface Feature {
   flows: Id[];
   /** Feature flags whose gates or declaration paths are concentrated in this feature. */
   flags?: Id[];
+  /** User-facing product surface or internal implementation structure (absent in older snapshots). */
+  tier?: FeatureTier;
+  /** Visual walkthrough steps statically matched to this feature (at most a small deterministic set). */
+  visuals?: FeatureVisualRef[];
   /** Database-table schema entities attached to the feature. */
   tables?: Id[];
   stateMachines?: Id[];
@@ -192,6 +222,8 @@ export interface ChangelogFeatureGroup {
   slug: string;
   title: string;
   summary?: string;
+  /** Tier of the backing feature when the snapshot records one. */
+  tier?: FeatureTier;
   breaking: ChangelogItem[];
   features: ChangelogItem[];
   fixes: ChangelogItem[];
