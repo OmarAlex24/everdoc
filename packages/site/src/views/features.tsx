@@ -99,6 +99,18 @@ export function featureCounts(facts: FeatureFacts, max = 3): string {
     .join(" · ");
 }
 
+/**
+ * The lede of `/features`. It promises screens, toggles, and a technical reference only "where the
+ * code has them": many product features have no captured screen or flag.
+ */
+export function featuresLede(ctx: ChannelContext): string {
+  const { product, internal } = splitFeaturesByTier(ctx.snapshot.features);
+  const name = ctx.snapshot.meta.repo.name;
+  if (product.length === 0) return `${plural(internal.length, "internal subsystem", "internal subsystems")} of ${name}, each from its API surface down to the workspaces, tables, and state machines behind it. Compiled from the code.`;
+  const folded = internal.length > 0 ? `. The ${plural(internal.length, "internal subsystem", "internal subsystems")} behind them are folded below` : "";
+  return `What ${name} lets people do: ${plural(product.length, "product feature", "product features")} assembled from routes, flags, and APIs, with captured screens, settings toggles, and a technical reference where the code has them${folded}. Compiled from the code.`;
+}
+
 /** `/features`: product features as a visual showcase, then the internal subsystems folded below. */
 export function FeaturesIndex({ ctx }: { ctx: ChannelContext }) {
   const { product, internal } = splitFeaturesByTier(ctx.snapshot.features);
@@ -510,6 +522,7 @@ function EnableAndUse({ ctx, model }: { ctx: ChannelContext; model: FeatureModel
           <div className="ft-entry">
             <p className="ft-entry-h">{commands.length === 1 ? "Run the command" : "Run its commands"}</p>
             <CodeBlock language="Shell" code={commands.slice(0, MAX_ENTRY_POINTS).map((command) => `$ ${commandLine(command)}`).join("\n")} />
+            {commands.length > MAX_ENTRY_POINTS ? <p className="ft-entry-more">+{(commands.length - MAX_ENTRY_POINTS).toLocaleString("en-US")} more</p> : null}
           </div>
         ) : null}
       </div>

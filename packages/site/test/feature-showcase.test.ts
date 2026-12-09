@@ -1,14 +1,16 @@
 import { makeEntityId, type ChangelogBucket, type Feature, type FeatureDiff, type FeatureFlag, type RefEntity, type Snapshot, type SnapshotDiff, type StateMachine, type VisualFlow } from "@everdoc/ir";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { buildSnapshot } from "../../ir/test/fixture.js";
 import { buildSearchIndex, channelContext, groupSearchResults, packSearchIndex, searchItems, unpackSearchIndex, type SiteData } from "../src/index.js";
-import { hasSchematic, layoutFeatureSchematic, layoutFeatureThumb, lifecycleStates, schematicSignals, schematicStages, textBox, type SchematicLayout } from "../src/lib/feature-schematic.js";
+import { hasSchematic, layoutFeatureSchematic, layoutFeatureThumb, lifecycleStates, schematicSignals, schematicStages, textBox, type SchematicLayout, type SchematicShape } from "../src/lib/feature-schematic.js";
 import { featureDescription, featureFacts, featureFlags, featureMachines, resolveFeatureVisuals, splitFeatureDiffs } from "../src/lib/features.js";
 import { CompareFeatures } from "../src/views/compare.js";
 import { SchematicSvg } from "../src/views/feature-visuals.js";
-import { FeatureBody, FeatureHero, FeaturesIndex, featureModel, techSummary } from "../src/views/features.js";
+import { FeatureBody, FeatureHero, featuresLede, FeaturesIndex, featureModel, MAX_ENTRY_POINTS, techSummary } from "../src/views/features.js";
 import { HomeFeatures, MAX_HOME_PRODUCT_FEATURES } from "../src/views/home.js";
 import { ChangesView } from "../src/views/project.js";
 
@@ -280,6 +282,55 @@ describe("feature schematics", () => {
     expect(html(createElement(SchematicSvg, { layout }))).toMatch(/<title>guestLinks\.x{120}<\/title>guestLinks\.x+…<\/text>/);
   });
 
+  it("keeps a `+N more` note whole after a lone over-wide chip, in the room reserved for it", () => {
+    const base = { title: "Big", flags: [], screens: [], commands: [], core: [], tables: [] };
+    // The second row starts with a chip wider than the row; 36 more actions follow it.
+    const actions = [{ label: "boards.list", protocol: "rpc" as const }, ...Array.from({ length: 37 }, (_, index) => ({ label: `boards.${"x".repeat(80)}${index}`, protocol: "rpc" as const }))];
+    const layout = layoutFeatureThumb({ ...base, actions });
+    const notes = layout.shapes.filter((shape) => shape.t === "text" && shape.text.startsWith("+")).map((shape) => (shape.t === "text" ? shape.text : ""));
+    expect(notes).toEqual(["+36 more"]);
+    expect(textProblems(layout)).toEqual([]);
+    // Every count and chip width: no note is ever cut.
+    for (let more = 1; more <= 120; more += 7) {
+      for (const len of [4, 20, 60, 120]) {
+        const many = Array.from({ length: more + 2 }, (_, index) => ({ label: `m${index}`.padEnd(len, "x"), protocol: "rpc" as const }));
+        for (const drawn of [layoutFeatureThumb({ ...base, actions: many }), layoutFeatureSchematic({ ...base, actions: many }, "wide"), layoutFeatureSchematic({ ...base, actions: many }, "narrow")]) {
+          expect(drawn.shapes.filter((shape) => shape.t === "text" && shape.full?.startsWith("+")), `${drawn.mode} ${more} ${len}`).toEqual([]);
+        }
+      }
+    }
+  });
+
+  it("outlines only the initial state of a wrapped six-state lifecycle, and carries its arrows across the wrap", () => {
+    const states = ["queued", "provisioning", "running", "awaiting_approval", "succeeded", "archived"];
+    const six: StateMachine = {
+      id: makeEntityId("state-machine", "Deploy", "apps/api/src/deploy.ts"),
+      name: "Deploy",
+      source: src("apps/api/src/deploy.ts"),
+      states,
+      initialStates: ["queued"],
+      transitions: states.slice(1).map((to, index) => ({ from: states[index] as string, to, event: `e${index}`, source: src("apps/api/src/deploy.ts", index + 2) })),
+    };
+    const lifecycle = { name: "Deploy", ...lifecycleStates(six) };
+    expect(lifecycle).toMatchObject({ states, ordered: true, total: 6 });
+    const layout = layoutFeatureSchematic({ title: "Deploys", flags: [], screens: [], commands: [], actions: [], core: [], tables: ["deploys"], lifecycle }, "narrow");
+    const chips = layout.shapes.filter((shape): shape is Extract<SchematicShape, { t: "rect" }> => shape.t === "rect" && shape.cls.startsWith("fs-chip") && shape.r === shape.h / 2);
+    expect(chips).toHaveLength(6);
+    const rows = [...new Set(chips.map((chip) => chip.y))];
+    expect(rows).toHaveLength(3);
+    // One outline, on the declared initial state at the very start; no continuation row starts with one.
+    expect(chips.filter((chip) => chip.cls.includes("fs-chip-1"))).toEqual([chips[0]]);
+    expect(layout.shapes.filter((shape) => shape.t === "circle" && shape.cls === "fs-initial")).toHaveLength(1);
+    // Every chip after the first is led in by an arrowhead on its own row, including the first chip of each wrapped row.
+    const arrows = layout.shapes.filter((shape): shape is Extract<SchematicShape, { t: "path" }> => shape.t === "path" && shape.cls === "fs-arrow");
+    const heads = arrows.map((arrow) => /^M([\d.]+) ([\d.]+)/.exec(arrow.d)).map((match) => ({ x: Number(match?.[1]), y: Number(match?.[2]) + 3.5 }));
+    for (const chip of chips.slice(1)) {
+      expect(heads.some((head) => Math.abs(head.y - (chip.y + chip.h / 2)) < 0.01 && head.x < chip.x && chip.x - head.x <= 8), chip.x + " " + chip.y).toBe(true);
+    }
+    expect(textProblems(layout)).toEqual([]);
+    expect(layout.shapes.filter((shape) => shape.t === "text" && /…$/.test(shape.text))).toEqual([]);
+  });
+
   it("draws the settings toggle of a flagged feature in its card thumbnail, with its label, maturity, and default", () => {
     const markup = html(createElement(SchematicSvg, { layout: layoutFeatureThumb(signalsOf(boardGroup)), decorative: true }));
     expect(markup).toContain('aria-hidden="true"');
@@ -310,6 +361,13 @@ describe("features index", () => {
     expect(markup.slice(markup.indexOf('id="internal-subsystems"'))).toContain('href="/atlas/nightly/features/cache">Cache</a>');
   });
 
+  it("promises screens, toggles, and a technical reference only where the code has them", () => {
+    const lede = featuresLede(channelContext(one(), "nightly"));
+    expect(lede).toBe("What acme/acme lets people do: 3 product features assembled from routes, flags, and APIs, with captured screens, settings toggles, and a technical reference where the code has them. The 2 internal subsystems behind them are folded below. Compiled from the code.");
+    expect(lede).not.toContain("each with its screens");
+    expect(featuresLede(channelContext(one(snapshot({ features: [cache] })), "nightly"))).toBe("1 internal subsystem of acme/acme, each from its API surface down to the workspaces, tables, and state machines behind it. Compiled from the code.");
+  });
+
   it("opens the internal subsystems when there is no product feature, and renders nothing for a snapshot without features", () => {
     const internalOnly = html(createElement(FeaturesIndex, { ctx: channelContext(one(snapshot({ features: [cache, telemetry] })), "nightly") }));
     expect(internalOnly).toContain('<details id="internal-subsystems" class="ft-internal-disclosure" open="">');
@@ -326,6 +384,20 @@ describe("feature page", () => {
     const model = featureModel(ctx, f);
     return { model, markup: html(createElement("div", null, createElement(FeatureHero, { ctx, model, md: `nightly/features/${f.slug}.md` }), createElement(FeatureBody, { ctx, model, md: `nightly/features/${f.slug}.md` }))) };
   };
+
+  it("notes the commands past the display limit, like the screens beside them", () => {
+    const commands = Array.from({ length: MAX_ENTRY_POINTS + 3 }, (_, index): RefEntity => ({ id: makeEntityId("cli-command", "acme", `job${index}`), kind: "cli-command", name: `acme job${index}`, command: ["acme", `job${index}`], flags: [], args: [], source: src("apps/cli/src/cli.ts", 10 + index), workspace: ws.server }));
+    const jobs = feature("jobs", "Jobs", { tier: "product", entities: commands.map((entity) => entity.id), score: 30 });
+    const ctx = channelContext(one(snapshot({ entities: [...buildSnapshot().entities, ...entities, ...commands], features: [jobs] })), "nightly");
+    const markup = html(createElement(FeatureBody, { ctx, model: featureModel(ctx, jobs), md: "" }));
+    const enable = markup.slice(markup.indexOf("Run its commands"));
+    expect(enable).toContain("$ acme job5");
+    expect(enable).not.toContain("$ acme job6");
+    expect(enable).toContain('<p class="ft-entry-more">+3 more</p>');
+    const few = feature("few", "Few", { tier: "product", entities: commands.slice(0, MAX_ENTRY_POINTS).map((entity) => entity.id), score: 30 });
+    const fewCtx = channelContext(one(snapshot({ entities: [...buildSnapshot().entities, ...entities, ...commands], features: [few] })), "nightly");
+    expect(html(createElement(FeatureBody, { ctx: fewCtx, model: featureModel(fewCtx, few), md: "" }))).not.toContain("ft-entry-more");
+  });
 
   it("puts the screenshots, how to enable it, and how it works above a collapsed technical reference for product features", () => {
     const { model, markup } = render(boardGroup);
@@ -444,7 +516,23 @@ describe("product-first compare and home", () => {
     expect(markup.slice(markup.indexOf('aria-label="New and updated internal subsystems"'))).toContain(">Cache</a>");
   });
 
+  it("gives a compare card without a screenshot the light HTML stage, never a scaled-down schematic", () => {
+    const data = twoChannels();
+    const diff = { ...(data.diffs[0] as SnapshotDiff), features: [...((data.diffs[0] as SnapshotDiff).features ?? []), change(guestLink, "added", "product")] } as SnapshotDiff;
+    const head = channelContext({ ...data, diffs: [diff] }, "nightly");
+    const base = channelContext({ ...data, diffs: [diff] }, "stable");
+    const markup = html(createElement(CompareFeatures, { diff, head, base, md: "", pair: "stable...nightly" }));
+    const cards = markup.slice(markup.indexOf('aria-label="New and updated product features"'), markup.indexOf('aria-label="New and updated internal subsystems"'));
+    const card = (title: string) => cards.slice(cards.lastIndexOf('<li class="cmp-feature"', cards.indexOf(`>${title}<`)), cards.indexOf("</li>", cards.indexOf(`>${title}<`)));
+    expect(card("Board groups")).toContain('src="/assets/visuals/nightly/organize-boards/board-group.light.abc.png"');
+    expect(card("Board groups")).toContain('src="/assets/visuals/nightly/organize-boards/board-group.dark.abc.png"');
+    expect(card("Guest links")).toContain('<span class="ft-lite"><code>Guest links</code><span>guestLinks.create</span><span>guestLinks.revoke</span></span>');
+    expect(cards).not.toContain("<svg");
+  });
+
   it("shows the top product features on the home page, and nothing without one", () => {
+    // Three cards keep the real T3 Code `/<channel>` home under its 100 KB budget (six reached 101 KB).
+    expect(MAX_HOME_PRODUCT_FEATURES).toBe(3);
     const many = Array.from({ length: MAX_HOME_PRODUCT_FEATURES + 2 }, (_, index) => feature(`p${index}`, `Product ${index}`, { tier: "product", score: 50 - index }));
     const markup = html(createElement(HomeFeatures, { ctx: channelContext(one(snapshot({ features: [cache, ...many] })), "nightly") }));
     expect(markup.match(/class="ft-pcard" data-compact=""/g)).toHaveLength(MAX_HOME_PRODUCT_FEATURES);
@@ -475,8 +563,8 @@ describe("command palette ranking", () => {
     expect(results[0]).toMatchObject({ t: "ft", n: "Board groups", m: "beta" });
     expect(results.findIndex((entry) => entry.n === "BoardGroup")).toBeGreaterThan(0);
     expect(results.findIndex((entry) => entry.n === "acme_board_group")).toBeGreaterThan(0);
-    expect(groupSearchResults(results, "group")[0]?.items[0]?.n).toBe("Board groups");
-    // Product before internal at the same match quality; internal still above non-exact reference.
+    expect(groupSearchResults(results)[0]?.items[0]?.n).toBe("Board groups");
+    // Product before internal at the same match quality.
     const mixed = [
       { t: "e" as const, k: "schema", n: "CacheStore", h: "a" },
       { t: "ft" as const, k: "feature", n: "Cache warming", h: "b", r: "internal" as const },
@@ -493,7 +581,7 @@ describe("command palette ranking", () => {
       { t: "e" as const, k: "schema", n: "Workflow", h: "a" },
       { t: "ft" as const, k: "feature", n: "Workflows", h: "b", r: "product" as const, m: "beta" as const },
     ];
-    expect(groupSearchResults(searchItems(plural, "workflow"), "workflow").map((group) => group.t)).toEqual(["ft", "e"]);
+    expect(groupSearchResults(searchItems(plural, "workflow")).map((group) => group.t)).toEqual(["ft", "e"]);
     expect(searchItems(plural, "workflows")[0]?.n).toBe("Workflows");
   });
 
@@ -505,6 +593,88 @@ describe("command palette ranking", () => {
     ];
     const results = searchItems(exact, "PORT");
     expect(results[0]).toMatchObject({ t: "e", n: "PORT" });
-    expect(groupSearchResults(results, "PORT")[0]?.t).toBe("e");
+    expect(groupSearchResults(results)[0]?.t).toBe("e");
+  });
+
+  // The T3 Code shapes the review measured: a short or partial query must not be swallowed by features.
+  const realistic = [
+    { t: "e" as const, k: "env-var", n: "PORT", h: "reference/env#port" },
+    { t: "e" as const, k: "schema", n: "PortSchema", h: "reference/schemas#port" },
+    { t: "e" as const, k: "env-var", n: "SSH_TTY", h: "reference/env#ssh-tty" },
+    { t: "e" as const, k: "external-process", n: "ssh.exe", h: "reference/processes#ssh" },
+    { t: "e" as const, k: "schema", n: "ThreadGroup", h: "reference/schemas#thread-group" },
+    { t: "e" as const, k: "schema", n: "Workflow", h: "reference/schemas#workflow" },
+    { t: "e" as const, k: "schema", n: "Release", h: "reference/schemas#release" },
+    { t: "e" as const, k: "schema", n: "Request", h: "reference/schemas#request" },
+    { t: "e" as const, k: "external-process", n: "sh", h: "reference/processes#sh" },
+    { t: "e" as const, k: "env-var", n: "SNAP", h: "reference/env#snap" },
+    { t: "ft" as const, k: "feature", n: "Thread groups", h: "features/thread-group", r: "product" as const, m: "beta" as const },
+    { t: "ft" as const, k: "feature", n: "Workflows", h: "features/workflow", r: "product" as const, m: "beta" as const },
+    { t: "ft" as const, k: "feature", n: "Review", h: "features/review", r: "product" as const },
+    { t: "ft" as const, k: "feature", n: "Preview", h: "features/preview", r: "product" as const },
+    { t: "ft" as const, k: "feature", n: "Pull Request", h: "features/pull-request", r: "product" as const },
+    { t: "ft" as const, k: "feature", n: "Scheduled Task", h: "features/scheduled-task", r: "product" as const },
+    { t: "ft" as const, k: "feature", n: "Source Control", h: "features/source-control", r: "product" as const },
+    ...["Port Forward List", "Port Forward Start", "Port Forward Stop", "Port Forward Shares Loopback", "Preview Import Cooky", "Preview Import Source"].map((n) => ({ t: "ft" as const, k: "feature", n, h: `features/${n}`, r: "internal" as const })),
+    ...["Discover Ssh Host", "Fetch Ssh Session State", "Resolve Ssh Host", "Release Ssh Tunnel Claim", "Bootstrap Ssh Bearer Session", "Disconnect Ssh Environment", "Resolve Ssh Password Prompt", "Fetch Ssh Environment Descriptor"].map((n) => ({ t: "ft" as const, k: "feature", n, h: `features/${n}`, r: "internal" as const })),
+  ];
+  const top = (query: string, n = 1) => searchItems(realistic, query).slice(0, n).map((entry) => entry.n);
+
+  it("opens a partial query (POR) with the reference prefix match, not internal subsystems that merely contain it", () => {
+    expect(top("POR")).toEqual(["PORT"]);
+    expect(top("PORT")).toEqual(["PORT"]);
+    expect(groupSearchResults(searchItems(realistic, "POR"))[0]).toMatchObject({ t: "e", items: [{ n: "PORT" }, { n: "PortSchema" }] });
+    // Internal subsystems rank as the names they are: a prefix match on them sits below the shorter reference prefixes.
+    const por = searchItems(realistic, "POR").map((entry) => entry.n);
+    expect(por.indexOf("PortSchema")).toBeLessThan(por.indexOf("Port Forward List"));
+    expect(por.indexOf("Port Forward List")).toBeLessThan(por.indexOf("Preview Import Cooky"));
+  });
+
+  it("puts reference rows for ssh above the internal subsystems that only contain it", () => {
+    expect(top("ssh", 2)).toEqual(["SSH_TTY", "ssh.exe"]);
+    expect(groupSearchResults(searchItems(realistic, "ssh"))[0]?.t).toBe("e");
+  });
+
+  it("keeps the product-first guarantees for whole words and plurals: group, workflow", () => {
+    expect(searchItems(realistic, "group")[0]).toMatchObject({ t: "ft", n: "Thread groups", m: "beta" });
+    expect(top("group", 2)).toEqual(["Thread groups", "ThreadGroup"]);
+    expect(searchItems(realistic, "workflow")[0]).toMatchObject({ t: "ft", n: "Workflows", m: "beta" });
+    expect(top("workflow", 2)).toEqual(["Workflows", "Workflow"]);
+    expect(groupSearchResults(searchItems(realistic, "group"))[0]?.t).toBe("ft");
+  });
+
+  it("stays balanced on one- and two-letter queries: features lead only where they match as well", () => {
+    for (const query of ["s", "re"]) {
+      const results = searchItems(realistic, query);
+      const features = results.filter((entry) => entry.t === "ft");
+      expect(features.length, query).toBeLessThan(results.length);
+      // Features that only contain the letters never outrank a reference name that starts with them.
+      const firstReference = results.findIndex((entry) => entry.t === "e" && entry.n.toLowerCase().startsWith(query));
+      for (const [index, entry] of results.entries()) if (entry.t === "ft" && !entry.n.toLowerCase().startsWith(query)) expect(index, `${query} ${entry.n}`).toBeGreaterThan(firstReference);
+    }
+    expect(top("re")).toEqual(["Review"]);
+    expect(top("re", 8)).toContain("Release");
+  });
+});
+
+describe("feature stylesheet", () => {
+  const css = readFileSync(new URL("../src/styles/global.css", import.meta.url), "utf8");
+  const rule = (selector: string) => new RegExp(`\\n  ${selector.replace(/[.*+?^${}()|[\]\\>]/g, "\\$&")} \\{\\n([^}]*)\\}`).exec(css)?.[1] ?? "";
+
+  it("defines no schematic class that nothing draws", () => {
+    const dir = new URL("../src/", import.meta.url).pathname;
+    const sources = (path: string): string[] => readdirSync(path, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? sources(join(path, entry.name)) : /\.(ts|tsx|astro)$/.test(entry.name) ? [readFileSync(join(path, entry.name), "utf8")] : []));
+    const code = sources(dir).join("\n");
+    const defined = [...new Set([...css.matchAll(/\.(fs-[a-z0-9-]+)/g)].map((match) => match[1] as string))];
+    // Classes built from a value (`fs-stage-${id}`, `fs-mat-${maturity}`) are used through their prefix.
+    const unused = defined.filter((name) => !code.includes(name) && !/^fs-(stage|mat|mat-t)-/.test(name));
+    expect(unused).toEqual([]);
+    expect(defined).not.toContain("fs-text-f");
+  });
+
+  it("keeps feature rows and entry chips inside a phone-width row", () => {
+    expect(rule(".ft-end")).toContain("max-w-full");
+    expect(rule(".ft-entry-chips > li")).toMatch(/min-w-0 max-w-full/);
+    expect(rule(".ft-entry-chips code")).toContain("min-w-0");
   });
 });

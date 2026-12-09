@@ -628,11 +628,12 @@ describe("search", () => {
     ];
     const results = searchItems(items, "PORT");
     expect(results[0]).toMatchObject({ t: "e", n: "PORT" });
-    const groups = groupSearchResults(results, "PORT");
+    const groups = groupSearchResults(results);
     expect(groups[0]?.t).toBe("e");
     expect(groups[0]?.items[0]?.n).toBe("PORT");
-    // A partial query keeps Features first.
-    expect(groupSearchResults(searchItems(items, "port"), "por")[0]?.t).toBe("ft");
+    // A partial query: the prefix match on the shorter reference name leads, the product feature right after it.
+    expect(searchItems(items, "por").map((item) => item.n)).toEqual(["PORT", "Port Forward List", "ports.list"]);
+    expect(groupSearchResults(searchItems(items, "por"))[0]?.t).toBe("e");
   });
 
   it("samples every type in the empty palette, listing only the first features", () => {
@@ -644,13 +645,13 @@ describe("search", () => {
     expect(searchItems(items, "feature ", 60).filter((item) => item.t === "ft")).toHaveLength(50);
   });
 
-  it("keeps Features above Reference even when a reference entry matches better, and pages first when they win", () => {
+  it("orders groups by their best result, so a better reference match leads and pages come first when they win", () => {
     const grouped = groupSearchResults([
       { t: "e", k: "schema", n: "workflow_runs", h: "a" },
       { t: "p", k: "page", n: "Flows", h: "b" },
       { t: "ft", k: "feature", n: "Workflow", h: "c" },
     ]).map((group) => group.t);
-    expect(grouped).toEqual(["ft", "e", "p"]);
+    expect(grouped).toEqual(["e", "p", "ft"]);
     expect(groupSearchResults([{ t: "p", k: "page", n: "Flows", h: "b" }, { t: "ft", k: "feature", n: "Workflow", h: "c" }]).map((group) => group.t)).toEqual(["p", "ft"]);
   });
 });

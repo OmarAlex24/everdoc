@@ -650,6 +650,9 @@
   .ft-entry-chips {
     @apply flex flex-wrap gap-2;
   }
+  .ft-entry-chips > li {
+    @apply min-w-0 max-w-full;
+  }
   .ft-entry-chips > li > a,
   .ft-entry-chips > li > span {
     @apply inline-flex h-8 max-w-full items-center gap-2 rounded-lg border bg-background px-3 text-[0.8125rem] shadow-xs/5 transition-colors;
@@ -661,7 +664,7 @@
     @apply size-3.5 shrink-0 text-muted-foreground;
   }
   .ft-entry-chips code {
-    @apply truncate font-mono;
+    @apply min-w-0 truncate font-mono;
   }
   .ft-entry-more {
     @apply self-center px-1 text-muted-foreground text-xs;
@@ -745,9 +748,6 @@
   .fs-title {
     fill: var(--foreground);
     font-weight: 600;
-  }
-  .fs-text-f {
-    fill: var(--foreground);
   }
   .fs-text,
   .fs-text-s,
@@ -969,8 +969,9 @@
   .ft-meta {
     @apply min-w-0 truncate text-muted-foreground text-xs;
   }
+  /* Never wider than its row: on a phone the source path wraps under the name and truncates. */
   .ft-end {
-    @apply flex min-w-0 shrink-0 items-center gap-2 sm:ms-auto;
+    @apply flex min-w-0 max-w-full shrink-0 items-center gap-2 sm:ms-auto;
   }
   .ft-end > .fd-src {
     @apply min-w-0 truncate;

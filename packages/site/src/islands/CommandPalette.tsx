@@ -116,7 +116,7 @@ export default function CommandPalette({ indexUrl, channelLabel, switches }: Com
     const jumps = parsed.prefix ? [] : switches.filter((item) => needle === "" || item.label.toLowerCase().includes(needle) || "channel switch compare".includes(needle));
     if (jumps.length > 0) out.push({ value: "Switch channel", items: jumps.map((item, position) => ({ key: `switch:${item.href}`, label: item.label, href: item.href, ...(item.detail ? { detail: item.detail } : {}), ...(position === 0 ? { shortcut: "C" } : {}) })) });
     if (!index) return out;
-    for (const group of groupSearchResults(searchItems(index.items, query, 60), query)) {
+    for (const group of groupSearchResults(searchItems(index.items, query, 60))) {
       out.push({ value: TYPE_LABELS[group.t], items: group.items.map((item) => ({ key: `${item.t}:${item.h}:${item.n}`, label: item.n, href: item.h, item, ...(item.d ? { detail: item.d } : {}) })) });
     }
     return out;

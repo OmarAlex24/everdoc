@@ -188,7 +188,7 @@ export function CompareFeatures({ diff, head, base }: CompareProps) {
             const model = feature ? featureCardModel(head, feature) : undefined;
             return (
               <li key={`${change.status}-${change.id}`} className="cmp-feature">
-                {model ? <FeatureStage ctx={head} model={model} /> : null}
+                {model ? <FeatureStage ctx={head} model={model} lite /> : null}
                 <div className="cmp-feature-b">
                   <p className="cmp-feature-h">
                     <FeatureStatus status={change.status} />

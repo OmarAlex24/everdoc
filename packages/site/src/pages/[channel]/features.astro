@@ -2,7 +2,7 @@
 import Layout from "../../components/Layout.astro";
 import { splitFeaturesByTier } from "../../lib/features.js";
 import { channelPaths, ctxFor, routeFor } from "../../lib/page.js";
-import { FeaturesIndex } from "../../views/features.tsx";
+import { FeaturesIndex, featuresLede } from "../../views/features.tsx";
 import { DocHeader } from "../../views/header.tsx";
 
 export function getStaticPaths() {
@@ -14,10 +14,7 @@ const md = routeFor(`${channel}/features`)?.md;
 const { product, internal } = splitFeaturesByTier(ctx.snapshot.features);
 const name = ctx.snapshot.meta.repo.name;
 const count = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
-const lede =
-  product.length > 0
-    ? `What ${name} lets people do: ${count(product.length, "product feature", "product features")}, each with its screens, how to turn it on, and how it works${internal.length > 0 ? `. The ${count(internal.length, "internal subsystem", "internal subsystems")} behind them are folded below` : ""}. Compiled from the code.`
-    : `${count(internal.length, "internal subsystem", "internal subsystems")} of ${name}, each from its API surface down to the workspaces, tables, and state machines behind it. Compiled from the code.`;
+const lede = featuresLede(ctx);
 const toc = product.length > 0 && internal.length > 0 ? [{ href: "#product-features", label: "Product features" }, { href: "#internal-subsystems", label: "Internal subsystems" }] : [];
 ---
 

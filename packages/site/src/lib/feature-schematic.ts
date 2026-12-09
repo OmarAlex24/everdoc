@@ -190,11 +190,16 @@ const round = (value: number) => Math.round(value * 100) / 100;
 /** Estimated rendered width of `text`. */
 export const textWidth = (value: string, size: number, font: Font): number => round([...value].length * size * ADVANCE[font]);
 
+/** Pixels a text may exceed its room by without being cut (floating-point noise, far below a glyph). */
+const FIT_TOLERANCE = 0.01;
+
 /** `value` cut to fit `max` pixels, ending in an ellipsis when cut. */
 export function fitText(value: string, max: number, size: number, font: Font): string {
   const chars = [...value];
   const per = size * ADVANCE[font];
-  if (chars.length * per <= max) return value;
+  // Room reserved for a text is its estimated width, which floating point can land a hair under:
+  // a sub-pixel tolerance keeps `+36 more` whole in exactly the room reserved for it.
+  if (chars.length * per <= max + FIT_TOLERANCE) return value;
   const keep = Math.max(0, Math.floor(max / per) - 1);
   return keep === 0 ? "" : `${chars.slice(0, keep).join("").trimEnd()}…`;
 }
@@ -272,9 +277,10 @@ const chipWidth = (item: SchematicItem, style: ChipStyle) => style.pad + GLYPH_W
 /**
  * Lays chips left to right from `x0` to `x1`, wrapping onto at most `maxRows` rows from `y0`. On
  * the last row, chips that do not fit become one `+N more` note. Ordered items are joined by
- * arrows within a row. Returns the rows used (zero when nothing fit).
+ * arrows, and a row that continues a sequence starts with the arrow from the row above, so the
+ * path reads across the wrap. Returns the rows used (zero when nothing fit).
  */
-function flowChips(shapes: SchematicShape[], items: readonly SchematicItem[], x0: number, x1: number, y0: number, maxRows: number, style: ChipStyle, options: { ordered?: boolean; total?: number } = {}): number {
+function flowChips(shapes: SchematicShape[], items: readonly SchematicItem[], x0: number, x1: number, y0: number, maxRows: number, style: ChipStyle, options: { ordered?: boolean; total?: number; continued?: boolean } = {}): number {
   const arrow = options.ordered ? 18 : 0;
   const total = options.total ?? items.length;
   const moreText = (n: number) => `+${n.toLocaleString("en-US")} more`;
@@ -284,26 +290,26 @@ function flowChips(shapes: SchematicShape[], items: readonly SchematicItem[], x0
     const remaining = total - index - 1;
     const lastRow = row === maxRows - 1;
     const reserve = lastRow && remaining > 0 ? textWidth(moreText(remaining), style.size, "sans") + style.between : 0;
-    const lead = x > x0 ? (arrow || style.between) : 0;
+    const lead = x > x0 ? (arrow || style.between) : index === 0 && options.continued ? arrow : 0;
     let w = chipWidth(item, style);
     if (x + lead + w > x1 - reserve) {
       if (!lastRow && x > x0) {
         row++;
         x = x0;
-        const again = flowChips(shapes, items.slice(index), x0, x1, y0 + row * (style.h + style.rowGap), maxRows - row, style, { ...options, total: total - index });
+        const again = flowChips(shapes, items.slice(index), x0, x1, y0 + row * (style.h + style.rowGap), maxRows - row, style, { ...options, total: total - index, continued: true });
         return row + again;
       }
       // Truncate a lone chip that is wider than the whole row; otherwise stop with a `+N more` note.
-      if (x === x0) w = x1 - reserve - x0;
+      if (x === x0) w = x1 - reserve - x0 - lead;
       else {
         push(shapes, text(x + style.between, y0 + style.h / 2 + style.size * 0.36, moreText(total - index), x1 - x - style.between, style.size, "sans", "fs-text"));
         return row + 1;
       }
     }
-    if (lead && arrow) connector(shapes, x + 4, y0 + style.h / 2, arrow - 6, "h");
+    if (lead && arrow) connector(shapes, x === x0 ? x : x + 4, y0 + style.h / 2, x === x0 ? arrow - 2 : arrow - 6, "h");
     x += lead;
     const cy = y0 + style.h / 2;
-    shapes.push({ t: "rect", x: round(x), y: round(y0), w: round(w), h: style.h, r: options.ordered ? style.h / 2 : 7, cls: options.ordered && index === 0 ? "fs-chip fs-chip-1" : "fs-chip" });
+    shapes.push({ t: "rect", x: round(x), y: round(y0), w: round(w), h: style.h, r: options.ordered ? style.h / 2 : 7, cls: item.glyph === "initial" ? "fs-chip fs-chip-1" : "fs-chip" });
     glyph(shapes, item.glyph, x + style.pad, cy, item.protocol);
     const textX = x + style.pad + GLYPH_W[item.glyph] + style.gap;
     push(shapes, text(textX, cy + style.size * 0.36, item.label, x + w - style.pad - textX, style.size, "mono", "fs-mono"));

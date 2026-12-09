@@ -103,7 +103,8 @@ export const MAX_LITE_CHIPS = 3;
 
 /**
  * The 16:10 stage of a feature: its first screenshot in an app window, else its schematic. `lite`
- * (budgeted pages, e.g. the home page) replaces the schematic with an HTML window a fraction of its
+ * (budgeted pages and small stages: the home page, compare cards) replaces the schematic, which would
+ * scale down to unreadable text there, with an HTML window a fraction of its
  * size: the feature's entry point in the address bar and its first few action, table, or command names.
  */
 export function FeatureStage({ ctx, model, className, lite }: { ctx: ChannelContext; model: FeatureCardModel; className?: string; lite?: boolean }) {

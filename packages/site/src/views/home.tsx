@@ -21,7 +21,7 @@ import { FeatureCard, featureCardModel } from "./feature-visuals.js";
 /** Feature highlights at the top of the home page's "Since" card. */
 export const MAX_HOME_FEATURES = 4;
 /** Product features shown as cards on the home page (the features page has every one). */
-export const MAX_HOME_PRODUCT_FEATURES = 6;
+export const MAX_HOME_PRODUCT_FEATURES = 3;
 
 const BLURBS: Record<string, string> = {
   cli: "Commands, flags, and defaults",
