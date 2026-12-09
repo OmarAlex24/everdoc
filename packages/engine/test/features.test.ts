@@ -32,9 +32,9 @@ function schema(name: string, file: string, workspace?: Id): RefEntity {
   return { id: makeEntityId("schema", name), kind: "schema", name, source: src(file, 2), shape, shapeHash: computeShapeHash(shape), ...(workspace ? { workspace } : {}) };
 }
 
-function harness(entities: RefEntity[], links: ResolvedLink[], stateMachines: StateMachine[], flows: Flow[], docs: any[] = [], files: string[] = [], imports: { from: string; to: string; line: number }[] = [], featureFlags: FeatureFlag[] = []) {
+function harness(entities: RefEntity[], links: ResolvedLink[], stateMachines: StateMachine[], flows: Flow[], docs: any[] = [], files: string[] = [], imports: { from: string; to: string; line: number }[] = [], featureFlags: FeatureFlag[] = [], moduleKey: (path: string) => string = (path) => path) {
   const moduleIds = new Map<string, Id>();
-  for (const path of new Set([...entities.map((entity) => entity.source.path), ...links.map((link) => link.source.path), ...stateMachines.map((machine) => machine.source.path)])) moduleIds.set(path, `module:${path}` as Id);
+  for (const path of new Set([...entities.map((entity) => entity.source.path), ...links.map((link) => link.source.path), ...stateMachines.map((machine) => machine.source.path)])) moduleIds.set(path, `module:${moduleKey(path)}` as Id);
   const graph = {
     nodes: [...moduleIds].map(([path, id]) => ({ id, kind: "module" as const, label: path, source: src(path) })),
     nodes_: new Map([...moduleIds].map(([path, id]) => [id, { id, kind: "module" as const, label: path, source: src(path) }])),
@@ -286,6 +286,47 @@ describe("buildFeatures", () => {
     expect(filtered.features.some((feature) => feature.entities.includes(fixture.rpcEntity.id))).toBe(true);
   });
 
+
+
+  it("confines a flag to its own feature when features share coarse routes and api modules", () => {
+    const workflowRpc = rpc("workflows.create", "packages/contracts/src/workflows.ts");
+    const billingRpc = rpc("billing.create", "packages/contracts/src/billing.ts");
+    const projectRpc = rpc("projects.create", "packages/contracts/src/projects.ts");
+    const entities = [workflowRpc, billingRpc, projectRpc];
+    const links = [
+      link(workflowRpc.id, "define", "packages/contracts/src/workflows.ts"),
+      link(workflowRpc.id, "handle", "apps/server/src/workflows/handler.ts"),
+      link(workflowRpc.id, "call", "apps/web/src/api/workflows/client.ts"),
+      link(billingRpc.id, "define", "packages/contracts/src/billing.ts"),
+      link(billingRpc.id, "handle", "apps/server/src/billing/handler.ts"),
+      link(billingRpc.id, "call", "apps/web/src/api/billing/client.ts"),
+      link(projectRpc.id, "define", "packages/contracts/src/projects.ts"),
+      link(projectRpc.id, "handle", "apps/server/src/projects/handler.ts"),
+      link(projectRpc.id, "call", "apps/web/src/api/projects/client.ts"),
+    ];
+    const imports = [
+      { from: "apps/web/src/api/workflows/client.ts", to: "apps/web/src/routes/index.ts", line: 1 },
+      { from: "apps/web/src/api/billing/client.ts", to: "apps/web/src/routes/index.ts", line: 2 },
+      { from: "apps/web/src/api/projects/client.ts", to: "apps/web/src/routes/index.ts", line: 3 },
+    ];
+    const flag: FeatureFlag = {
+      id: makeEntityId("feature-flag", "workflowsEnabled"),
+      key: "workflowsEnabled",
+      kind: "setting",
+      source: { path: "packages/contracts/src/settings.ts", line: 3 },
+      gates: [
+        { path: "apps/web/src/api/workflows/client.ts", line: 8 },
+        { path: "apps/server/src/workflows/handler.ts", line: 12 },
+      ],
+    };
+    const moduleKey = (path: string) => path.startsWith("apps/web/src/api/") ? "apps/web/src/api" : path.startsWith("apps/web/src/routes/") ? "apps/web/src/routes" : path;
+    const result = harness(entities, links, [], [], [], [], imports, [flag], moduleKey);
+    const flagsOf = (slug: string) => result.features.find((feature) => feature.slug === slug)?.flags ?? [];
+    expect(result.features.map((feature) => feature.slug).sort()).toEqual(["billing", "project", "workflow"]);
+    expect(flagsOf("workflow")).toEqual([flag.id]);
+    expect(flagsOf("billing")).toEqual([]);
+    expect(flagsOf("project")).toEqual([]);
+  });
 
   it("does not attach a disconnected homonym flag by name alone", () => {
     const fixture = productFixture();

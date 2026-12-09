@@ -862,9 +862,7 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
 
   const nearAssemblyPath = (assembly: ClusterAssembly, path: string): boolean => {
     if (SHARED_IMPLEMENTATION_FILE.test(path)) return false;
-    if (assembly.clusterPaths.has(path) || assembly.expandedPaths.has(path)) return true;
-    const moduleId = moduleOf(path);
-    if (moduleId && assembly.modules.has(moduleId)) return true;
+    if (assembly.clusterPaths.has(path)) return true;
     for (const directory of assembly.domainDirectories) if (path.startsWith(directory)) return true;
     return false;
   };
@@ -881,7 +879,7 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
     for (const path of paths) {
       if (nearAssemblyPath(assembly, path)) return true;
       for (const neighbor of index.adjacency.get(path) ?? []) {
-        if (assembly.clusterPaths.has(neighbor) || assembly.expandedPaths.has(neighbor)) return true;
+        if (assembly.clusterPaths.has(neighbor)) return true;
       }
     }
     return false;
@@ -896,8 +894,9 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
   const flagsFor = (assembly: ClusterAssembly, slug: string): Id[] => {
     const stem = assembly.stem;
     return sorted((input.featureFlags ?? []).filter((flag) => {
-      if (concentratedFlagGates(flag, assembly)) return true;
       const flagStem = normalizedFlagStem(flag.key);
+      if (flagStem !== undefined && flagStem !== stem && byStem.has(flagStem)) return false;
+      if (concentratedFlagGates(flag, assembly)) return true;
       return flagStem !== undefined && (flagStem === stem || flagStem === slug) && flagPathConnection(flag, assembly);
     }).map((flag) => flag.id));
   };

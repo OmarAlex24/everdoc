@@ -1,4 +1,4 @@
-import { formatTypeShape, makeEntityId, rankFeatures, renderStateMachineDiagram, REF_ENTITY_KINDS, repoWebUrl, type Feature, type Flow, type GraphEdge, type GraphView, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape, type VisualFlow, type Workspace } from "@everdoc/ir";
+import { formatFlagDefault, formatTypeShape, makeEntityId, rankFeatures, renderStateMachineDiagram, REF_ENTITY_KINDS, repoWebUrl, resolveFeatureFlags, type Feature, type Flow, type GraphEdge, type GraphView, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff, type TypeShape, type VisualFlow, type Workspace } from "@everdoc/ir";
 import { comparePagePath } from "./diff-md.js";
 import { canonicalUrl, renderComparePage, withFrontmatter, type MarkdownPageOptions } from "./frontmatter.js";
 import { renderFindingsPage, renderInsightsPage, renderRulesPage, renderSkillMarkdown } from "./guardrails.js";
@@ -519,20 +519,14 @@ function featurePage(ctx: Ctx, feature: Feature): string {
     for (const entity of configuration.sort((a, b) => cmp(a.kind, b.kind) || cmp(a.name, b.name))) lines.push(`- ${capitalize(kindTitle(entity.kind))}: ${entityLink(ctx, path, entity.id)}`);
     lines.push("");
   }
-  if (feature.flags?.length) {
-    const flagsById = new Map((ctx.snapshot.featureFlags ?? []).map((flag) => [flag.id, flag]));
-    const flags = feature.flags.map((id) => flagsById.get(id)).filter((flag): flag is NonNullable<typeof flag> => flag !== undefined).sort((a, b) => cmp(a.key, b.key));
-    if (flags.length > 0) {
-      const gateLinks = (flag: (typeof flags)[number]) => {
-        const gates = (flag.gates ?? []).slice(0, 3).map((gate) => sourceLink(ctx.snapshot, gate));
-        return `${gates.join(", ")}${(flag.gates?.length ?? 0) > 3 ? `, … +${(flag.gates?.length ?? 0) - 3}` : ""}`;
-      };
-      const formatDefault = (value: string | boolean | number | undefined) => value === undefined ? "" : code(typeof value === "string" ? JSON.stringify(value) : String(value));
-      lines.push("## Activation & feature flags", "", table(
-        ["Key", "Label", "Maturity", "Default", "Description", "Gates"],
-        flags.map((flag) => [code(flag.key), flag.label ?? "", flag.maturity ?? "", formatDefault(flag.defaultValue), oneLine(flag.description), gateLinks(flag)]),
-      ));
-    }
+  const flags = resolveFeatureFlags(ctx.snapshot, feature);
+  if (flags.length > 0) {
+    const gateLinks = (flag: (typeof flags)[number]) => (flag.gates ?? []).map((gate) => sourceLink(ctx.snapshot, gate)).join(", ");
+    const formatDefault = (value: string | boolean | number | undefined) => value === undefined ? "" : code(formatFlagDefault(value));
+    lines.push("## Activation & feature flags", "", table(
+      ["Key", "Label", "Maturity", "Default", "Description", "Gates"],
+      flags.map((flag) => [code(flag.key), flag.label ?? "", flag.maturity ?? "", formatDefault(flag.defaultValue), oneLine(flag.description), gateLinks(flag)]),
+    ));
   }
   if (feature.tables?.length) lines.push("## Database tables", "", ...feature.tables.map((id) => `- ${entityLink(ctx, path, id)}`), "");
   if (feature.flows.length > 0) lines.push("## Flows", "", ...feature.flows.map((id) => `- [${ctx.snapshot.flows.find((flow) => flow.id === id)?.title ?? id}](${relLink(path, flowDocPath(ctx.plan, id))})`), "");

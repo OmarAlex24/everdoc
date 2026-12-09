@@ -3,7 +3,7 @@
  * hold only names, roles, counts, and relationships (never source code), so prompts stay small
  * and a slice's hash changes only when what it describes changes.
  */
-import { rankFeatures, refEntityKindLabel, type Flow, type GraphNode, type Id, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
+import { rankFeatures, refEntityKindLabel, resolveFeatureFlags, type Flow, type GraphNode, type Id, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
 import { isKeyFlow, rankFlows } from "@everdoc/llms";
 
 export type SummarySlot = "overview" | "workspace" | "family" | "flow" | "feature" | "compare";
@@ -183,7 +183,6 @@ export function channelJobs(channel: string, snapshot: Snapshot): SummaryJob[] {
     });
   }
 
-  const flagsById = new Map((snapshot.featureFlags ?? []).map((flag) => [flag.id, flag]));
   const machinesById = new Map((snapshot.stateMachines ?? []).map((machine) => [machine.id, machine]));
   const apiKinds = new Set(["rpc", "http-route", "ipc-channel", "mcp-tool", "mcp-resource", "mcp-prompt", "route"]);
   for (const feature of rankFeatures(snapshot.features).slice(0, MAX_FEATURE_SUMMARIES)) {
@@ -204,17 +203,12 @@ export function channelJobs(channel: string, snapshot: Snapshot): SummaryJob[] {
       .sort((a, b) => byName(a.name, b.name) || byName(a.id, b.id))
       .slice(0, 8)
       .map((machine) => ({ name: machine.name, states: machine.states, transitionCount: machine.transitions.length }));
-    const flags = (feature.flags ?? [])
-      .map((id) => flagsById.get(id))
-      .filter((flag): flag is NonNullable<typeof flag> => flag !== undefined)
-      .sort((a, b) => byName(a.key, b.key))
+    const flags = resolveFeatureFlags(snapshot, feature)
       .slice(0, 12)
       .map((flag) => ({
         key: flag.key,
-        ...(flag.label ? { label: flag.label } : {}),
-        ...(flag.defaultValue !== undefined ? { defaultValue: flag.defaultValue } : {}),
+        kind: flag.kind,
         ...(flag.maturity ? { maturity: flag.maturity } : {}),
-        ...(flag.description ? { description: flag.description } : {}),
       }));
     jobs.push({
       slot: "feature",

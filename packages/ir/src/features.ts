@@ -124,6 +124,22 @@ export function rankFeatures(features: readonly Feature[] | undefined): Feature[
   return [...(features ?? [])].sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || compare(a.slug, b.slug));
 }
 
+
+/** Resolves a feature's flag IDs against a snapshot, sorted deterministically by key and ID. */
+export function resolveFeatureFlags(snapshot: { featureFlags?: readonly FeatureFlag[] }, feature: Feature): FeatureFlag[] {
+  if (!feature.flags?.length) return [];
+  const byId = new Map((snapshot.featureFlags ?? []).map((flag) => [flag.id, flag]));
+  return [...new Set(feature.flags)]
+    .map((id) => byId.get(id))
+    .filter((flag): flag is FeatureFlag => flag !== undefined)
+    .sort((a, b) => compare(a.key, b.key) || compare(a.id, b.id));
+}
+
+/** A flag default exactly as written in source: strings quoted, booleans and numbers bare. */
+export function formatFlagDefault(value: string | boolean | number): string {
+  return typeof value === "string" ? JSON.stringify(value) : String(value);
+}
+
 /** High-signal evidence used to seed a vertical feature cluster. */
 export type FeatureSeedKind = "rpc-namespace" | "http-prefix" | "ipc-prefix" | "mcp-prefix" | "route-prefix" | "directory" | "db-prefix" | "config";
 

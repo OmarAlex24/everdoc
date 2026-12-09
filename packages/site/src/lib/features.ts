@@ -4,7 +4,7 @@
  * compact factual descriptions shared by cards, search, and the changelog. Pure functions of the
  * snapshot and diff: nothing here guesses beyond what the extractors recorded.
  */
-import { rankFeatures, type Feature, type FeatureDiff, type FeatureDiffStatus, type FeatureFlag, type FeatureFlagMaturity, type FeatureSeed, type Id, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
+import { formatFlagDefault, rankFeatures, resolveFeatureFlags, type Feature, type FeatureDiff, type FeatureDiffStatus, type FeatureFlag, type FeatureFlagMaturity, type FeatureSeed, type Id, type RefEntity, type RefEntityKind, type Snapshot, type SnapshotDiff } from "@everdoc/ir";
 import type { Protocol } from "./protocol.js";
 import { byString as cmp, plural } from "./utils.js";
 
@@ -147,12 +147,7 @@ export function featureDetail(facts: FeatureFacts): string {
 
 /** A feature's flags resolved against the snapshot, by key (unknown IDs are dropped, never invented). */
 export function featureFlags(feature: Feature, snapshot: Pick<Snapshot, "featureFlags">): FeatureFlag[] {
-  if (!feature.flags?.length) return [];
-  const byId = new Map((snapshot.featureFlags ?? []).map((flag) => [flag.id, flag]));
-  return [...new Set(feature.flags)]
-    .map((id) => byId.get(id))
-    .filter((flag): flag is FeatureFlag => flag !== undefined)
-    .sort((a, b) => cmp(a.key, b.key) || cmp(a.id, b.id));
+  return resolveFeatureFlags(snapshot, feature);
 }
 
 export const FLAG_MATURITY_LABEL: Record<FeatureFlagMaturity, string> = { experimental: "Experimental", alpha: "Alpha", beta: "Beta" };
@@ -164,7 +159,7 @@ export function flagsMaturity(flags: readonly FeatureFlag[]): FeatureFlagMaturit
 }
 
 /** A flag default as written in source: strings quoted, booleans and numbers bare. */
-export const flagDefaultText = (value: string | boolean | number): string => (typeof value === "string" ? JSON.stringify(value) : String(value));
+export const flagDefaultText = formatFlagDefault;
 
 const SEED_PRIORITY: Record<FeatureSeed["kind"], number> = { "rpc-namespace": 0, "http-prefix": 1, "ipc-prefix": 2, "mcp-prefix": 3, "route-prefix": 4, "db-prefix": 5, directory: 6, config: 7 };
 const SEED_NOUN: Record<FeatureSeed["kind"], string> = { "rpc-namespace": "RPCs", "http-prefix": "HTTP routes", "ipc-prefix": "IPC channels", "mcp-prefix": "MCP tools", "route-prefix": "UI routes", "db-prefix": "tables", directory: "directory", config: "configuration" };

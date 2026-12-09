@@ -25,7 +25,7 @@ describe("generic feature-flag extraction", () => {
       `,
       "apps/web/src/settings/Workflows.tsx": `
         export function WorkflowToggle({ settings, update, gt }: any) {
-          return <SettingsRow settingKeys={["workflowsEnabled"]} description={gt\`Choose whether workflow automation runs\`} control={<Switch checked={settings.workflowsEnabled} onCheckedChange={(value) => update(value)} aria-label={gt\`Workflows\`} />} />;
+          return <SettingsRow description={gt\`Choose whether workflow automation runs\`} control={<Switch checked={settings.workflowsEnabled} onCheckedChange={(value) => update(value)} aria-label={gt\`Workflows\`} description={gt\`Choose whether workflow automation runs\`} />} />;
         }
       `,
       "apps/server/src/workflows/handler.ts": `
@@ -77,7 +77,7 @@ describe("generic feature-flag extraction", () => {
         export const vercel = flag({ key: "workflow-v3", defaultValue: false, description: "Workflow v3" });
       `,
     });
-    expect(byKey(flags, "syncEnabled")).toMatchObject({ kind: "env", defaultValue: false });
+    expect(byKey(flags, "ACME_SYNC_ENABLED")).toMatchObject({ kind: "env", defaultValue: false });
     expect(byKey(flags, "FEATURE_AUDIT")).toMatchObject({ kind: "env" });
     expect(byKey(flags, "betaSearch")).toMatchObject({ kind: "setting", defaultValue: false, description: "Use beta search" });
     expect(byKey(flags, "betaSearch").maturity).toBeUndefined();
@@ -87,7 +87,7 @@ describe("generic feature-flag extraction", () => {
     expect(byKey(flags, "workflow-v3")).toMatchObject({ kind: "sdk", defaultValue: false, description: "Workflow v3" });
   });
 
-  it("recognizes LaunchDarkly useFlags keys, reactive gates, and hasFeatureFlag helper gates", () => {
+  it("recognizes LaunchDarkly useFlags keys and reactive gates without repo-specific helpers", () => {
     const flags = extractFeatureFlags({
       "apps/web/src/flags.ts": `
         import { useFlags } from "launchdarkly-react-client-sdk";
@@ -105,7 +105,7 @@ describe("generic feature-flag extraction", () => {
         export const helper = hasFeatureFlag(context, "workflowEditor");
       `,
     });
-    expect(byKey(flags, "workflowEditor").gates?.length).toBe(2);
+    expect(byKey(flags, "workflowEditor").gates?.length).toBe(1);
     expect(byKey(flags, "workflowEditorV2").gates).toHaveLength(1);
   });
 
@@ -127,6 +127,151 @@ describe("generic feature-flag extraction", () => {
     });
     expect(byKey(flags, "assistantMode")).toMatchObject({ kind: "capability", maturity: "alpha", defaultValue: "off", description: "Selects the assistant mode." });
     expect(byKey(flags, "ingestMode")).toMatchObject({ kind: "setting", defaultValue: "off" });
+  });
+
+
+  it("never emits config containers, Effect Schema booleans, Effect programs, or sibling secret defaults", () => {
+    const flags = extractFeatureFlags({
+      "apps/server/src/config.ts": `
+        import { Config, Effect, Schema } from "effect";
+        export const ServerConfig = Config.all({
+          apiKey: Config.string("ACME_API_KEY").pipe(Config.withDefault("phc_test_secret")),
+          secretProviders: Config.boolean("secret_providers").pipe(Config.withDefault(false)),
+        });
+        export const TelemetryEnvConfig = Config.all({ telemetryKey: Config.string("TELEMETRY_KEY") });
+        export const PreviewOpenInput = Schema.Struct({ open: Schema.Boolean });
+        export const program = Effect.gen(function* () { return yield* ServerConfig; });
+        export const standalone = Config.boolean("standalone_flag").pipe(Config.withDefault(true));
+      `,
+    });
+    expect(flags.map((flag) => flag.key).sort()).toEqual(["secret_providers", "standalone_flag"]);
+    expect(flags.map((flag) => flag.key)).not.toContain("ServerConfig");
+    expect(flags.map((flag) => flag.key)).not.toContain("TelemetryEnvConfig");
+    expect(flags.map((flag) => flag.key)).not.toContain("program");
+    expect(flags.map((flag) => flag.key)).not.toContain("PreviewOpenInput");
+    expect(JSON.stringify(flags)).not.toContain("phc_test_secret");
+  });
+
+  it("does not merge generic property names or treat unevidenced receivers as gates", () => {
+    const flags = extractFeatureFlags({
+      "packages/contracts/src/settings-a.ts": `
+        import { z } from "zod";
+        export const SettingsA = z.object({ enabled: z.boolean().default(false) });
+      `,
+      "packages/contracts/src/settings-b.ts": `
+        import { z } from "zod";
+        export const SettingsB = z.object({ enabled: z.boolean().default(true) });
+      `,
+      "apps/server/src/config.ts": `
+        import * as Config from "effect/Config";
+        export const explicit = Config.boolean("test").pipe(Config.withDefault(false));
+        export const explicitEnabled = Config.boolean("enabled").pipe(Config.withDefault(false));
+      `,
+      "apps/web/src/view.ts": `
+        export function view(regex: RegExp, path: string, options: any, query: any, settings: any) {
+          if (regex.test(path)) return 1;
+          if (options.enabled) return 2;
+          if (query.enabled) return 3;
+          return settings.enabled && settings.test;
+        }
+      `,
+    });
+    expect(flags.filter((flag) => flag.key === "enabled")).toHaveLength(1);
+    expect(byKey(flags, "enabled").gates?.map((gate) => gate.path)).toEqual(["apps/web/src/view.ts"]);
+    expect(byKey(flags, "test").gates?.map((gate) => gate.path)).toEqual(["apps/web/src/view.ts"]);
+    expect(flags.filter((flag) => flag.source.path.includes("settings-a") || flag.source.path.includes("settings-b"))).toEqual([]);
+  });
+
+  it("trims labels, descriptions, and keys and omits whitespace-only metadata", () => {
+    const flags = extractFeatureFlags({
+      "packages/contracts/src/settings.ts": `
+        import { z } from "zod";
+        export const Settings = z.object({
+          betaSearch: z.boolean().default(false).describe("   "),
+          betaLabel: z.boolean().default(false).describe("  Uses\\n   beta labels  "),
+        });
+      `,
+    });
+    expect(byKey(flags, "betaSearch").description).toBeUndefined();
+    expect(byKey(flags, "betaLabel").description).toBe("Uses beta labels");
+  });
+
+  it("uses only direct literal defaults and ignores nested schemas and ordinary enum preferences", () => {
+    const flags = extractFeatureFlags({
+      "packages/contracts/src/preferences.ts": `
+        import { z } from "zod";
+        export const UserPreferences = z.object({
+          betaSearch: z.boolean().default(readDefault("ACME_SEARCH_DEFAULT")),
+          betaDirect: z.boolean().default(() => true),
+          notifications: z.object({ email: z.boolean().default(true) }),
+          theme: z.enum(["light", "dark"]).default("dark"),
+          logLevel: z.union([z.literal("info"), z.literal("debug")]).default("info"),
+        });
+      `,
+    });
+    expect(byKey(flags, "betaSearch").defaultValue).toBeUndefined();
+    expect(byKey(flags, "betaDirect").defaultValue).toBe(true);
+    expect(flags.some((flag) => flag.key === "notifications")).toBe(false);
+    expect(flags.some((flag) => flag.key === "theme")).toBe(false);
+    expect(flags.some((flag) => flag.key === "logLevel")).toBe(false);
+  });
+
+  it("ignores declarations and gates in test, spec, fixture, and testdata files", () => {
+    const flags = extractFeatureFlags({
+      "packages/contracts/src/settings.test.ts": `
+        import { z } from "zod";
+        import posthog from "posthog-js";
+        export const Settings = z.object({ betaSearch: z.boolean().default(false) });
+        posthog.isFeatureEnabled("remote-test");
+      `,
+      "packages/contracts/src/__tests__/flags.test.ts": `
+        import { z } from "zod";
+        export const Settings = z.object({ betaOther: z.boolean().default(false) });
+      `,
+      "packages/contracts/src/testdata/settings.ts": `
+        import { z } from "zod";
+        export const Settings = z.object({ betaData: z.boolean().default(false) });
+      `,
+    });
+    expect(flags).toEqual([]);
+  });
+
+  it("anchors settings/container names and parses JSDoc maturity tags without tag noise", () => {
+    const flags = extractFeatureFlags({
+      "packages/contracts/src/models.ts": `
+        import { z } from "zod";
+        export const resetting = z.object({ workflowsEnabled: z.boolean().default(false) });
+        export const OffsettingEntry = z.object({ betaSearch: z.boolean().default(false) });
+        export const ConflagrationReport = z.object({ betaBilling: z.boolean().default(false) });
+        export const Settings = z.object({
+          /**
+           * Enables workflow automation.
+           * @beta
+           * @deprecated use workflowsV2 instead
+           * @param value ignored
+           * @returns nothing
+           */
+          workflowsV2Enabled: z.boolean().default(false),
+        });
+      `,
+    });
+    expect(flags.map((flag) => flag.key)).toEqual(["workflowsV2Enabled"]);
+    expect(flags[0]).toMatchObject({ maturity: "beta", description: "Enables workflow automation." });
+  });
+
+  it("does not bind LaunchDarkly useFlags member reads to an unrelated shadowed flags parameter", () => {
+    const flags = extractFeatureFlags({
+      "apps/web/src/flags.ts": `
+        import { useFlags } from "launchdarkly-react-client-sdk";
+        function outer() {
+          const flags = useFlags();
+          const direct = flags.workflowEditor;
+          return view((flags: any) => direct && flags.workflowEditorV2);
+        }
+      `,
+    });
+    expect(flags.some((flag) => flag.key === "workflowEditor")).toBe(true);
+    expect(flags.some((flag) => flag.key === "workflowEditorV2")).toBe(false);
   });
 
   it("extractor link phase records flags through LinkCtx", async () => {

@@ -267,7 +267,7 @@ describe("vertical feature markdown", () => {
       label: "Threads",
       description: "Enables threaded discussions",
       source: { path: "packages/contracts/src/settings.ts", line: 3 },
-      gates: [{ path: "apps/server/src/http.ts", line: 9 }],
+      gates: [{ path: "apps/server/src/http.ts", line: 9 }, { path: "apps/server/src/jobs.ts", line: 11 }, { path: "apps/web/src/routes.tsx", line: 14 }, { path: "apps/web/src/thread-list.tsx", line: 22 }],
     };
     feature.flags = [flag.id];
     snapshot.stateMachines = [machine];
@@ -300,6 +300,10 @@ describe("vertical feature markdown", () => {
     expect(pages["features/threads.md"]).toContain("beta");
     expect(pages["features/threads.md"]).toContain("Enables threaded discussions");
     expect(pages["features/threads.md"]).toContain("apps/server/src/http.ts#L9");
+    expect(pages["features/threads.md"]).toContain("apps/server/src/jobs.ts#L11");
+    expect(pages["features/threads.md"]).toContain("apps/web/src/routes.tsx#L14");
+    expect(pages["features/threads.md"]).toContain("apps/web/src/thread-list.tsx#L22");
+    expect(pages["features/threads.md"]).not.toContain("+1");
   });
 
   it("uses feature-grouped changelog buckets in changes.md and feature sections in llms outputs", () => {

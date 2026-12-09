@@ -13,6 +13,11 @@ export type FeatureFlagSourceFiles = readonly FeatureFlagSourceFile[] | Record<s
 
 type Node = any;
 
+interface BindingInfo {
+  module: string;
+  imported: string;
+}
+
 interface FileData {
   path: string;
   text: string;
@@ -20,7 +25,7 @@ interface FileData {
   lineStarts: number[];
   comments: Node[];
   program: Node;
-  bindings: Map<string, string>;
+  bindings: Map<string, BindingInfo>;
   importModules: Set<string>;
 }
 
@@ -33,10 +38,26 @@ interface SchemaInfo {
   description?: string;
 }
 
+interface FlagMeta {
+  declarationNames: Set<string>;
+  declarationStems: Set<string>;
+}
+
+interface ExtractionState {
+  flags: Map<string, FeatureFlag>;
+  meta: Map<string, FlagMeta>;
+}
+
 const JS_TS_SOURCE = /\.[cm]?[jt]sx?$/;
 const JSX_SOURCE = /\.[cm]?[jt]sx$/;
 const ENV_FLAG_NAME = /^(?:ENABLE|FEATURE)_|_ENABLED$/;
-const TEST_OR_FIXTURE = /(?:^|\/)(?:__tests__|__fixtures__|tests?|fixtures?)(?:\/|$)|\.(?:test|spec)\.[cm]?[jt]sx?$/i;
+const TEST_OR_FIXTURE = /\.(?:test|spec)\.[cm]?[jt]sx?$|\/(?:__tests__|__fixtures__|tests?|fixtures?|testFixtures|testdata)\//i;
+const DECLARATION_PREFILTER = /posthog|launchdarkly|statsig|growthbook|openfeature|unleash|useFlags|isFeatureEnabled|checkGate|getBooleanValue|variation\s*\(|isOn\s*\(|isEnabled\s*\(|flag\s*\(|Config\s*\.|process\.env|Schema\s*\.|\bz\s*\./;
+const GATE_OBJECT_NAME = /flag|setting|pref|capabilit|config|feature|beta|labs|toggle/i;
+const GENERIC_KEYS = new Set([
+  "enabled", "active", "visible", "open", "disabled", "debug", "verbose", "test", "config", "options", "data", "value", "type", "kind", "name", "id", "mode", "state", "status", "make", "run", "default", "force", "out", "dir",
+]);
+const KIND_RANK: Record<FeatureFlagKind, number> = { setting: 0, capability: 0, env: 1, sdk: 2 };
 
 function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -44,6 +65,11 @@ function compare(a: string, b: string): number {
 
 function compareRefs(a: SourceRef, b: SourceRef): number {
   return compare(a.path, b.path) || (a.line ?? 0) - (b.line ?? 0) || (a.column ?? 0) - (b.column ?? 0);
+}
+
+function cleanText(text: string | undefined): string | undefined {
+  const cleaned = text?.replace(/\s+/g, " ").trim();
+  return cleaned ? cleaned : undefined;
 }
 
 function normalizeFiles(input: FeatureFlagSourceFiles): FeatureFlagSourceFile[] {
@@ -105,6 +131,21 @@ function walk(node: Node, visit: (node: Node, ancestors: Node[]) => void, ancest
   }
 }
 
+/** Depth-first walk which can prune a subtree after visiting its root. */
+function walkPruned(node: Node, prune: (node: Node) => boolean, visit: (node: Node) => void): void {
+  if (!isNode(node)) return;
+  visit(node);
+  if (prune(node)) return;
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "parent" || key === "loc" || key === "range" || key === "start" || key === "end") continue;
+    if (Array.isArray(value)) {
+      for (const item of value) if (isNode(item)) walkPruned(item, prune, visit);
+    } else if (isNode(value)) {
+      walkPruned(value, prune, visit);
+    }
+  }
+}
+
 function unwrapExpression(node: Node): Node {
   let current = node;
   for (let guard = 0; guard < 16; guard++) {
@@ -146,18 +187,33 @@ function expressionText(node: Node): string | undefined {
 }
 
 function rootIdentifier(node: Node): string | undefined {
-  const text = expressionText(node);
-  return text?.split(".")[0];
+  return expressionText(node)?.split(".")[0];
 }
 
 function scalarLiteral(node: Node): string | boolean | number | undefined {
   const expr = unwrapExpression(node);
   if (!expr) return undefined;
-  if (expr.type === "Literal" && (typeof expr.value === "string" || typeof expr.value === "boolean" || typeof expr.value === "number") && Number.isFinite(typeof expr.value === "number" ? expr.value : 0)) return expr.value;
+  if (expr.type === "Literal" && (typeof expr.value === "string" || typeof expr.value === "boolean" || (typeof expr.value === "number" && Number.isFinite(expr.value)))) return expr.value;
   if (expr.type === "TemplateLiteral" && (expr.expressions?.length ?? 0) === 0) return expr.quasis?.[0]?.value?.cooked;
   if (expr.type === "UnaryExpression" && expr.operator === "-") {
     const value = scalarLiteral(expr.argument);
     if (typeof value === "number") return -value;
+  }
+  return undefined;
+}
+
+/** A default written directly in source: a literal, a direct literal thunk, or `Effect.succeed(<literal>)`. */
+function directLiteralDefault(node: Node): string | boolean | number | undefined {
+  const expr = unwrapExpression(node);
+  if (!expr) return undefined;
+  const direct = scalarLiteral(expr);
+  if (direct !== undefined) return direct;
+  if ((expr.type === "ArrowFunctionExpression" || expr.type === "FunctionExpression") && (expr.params?.length ?? 0) === 0) return scalarLiteral(expr.body);
+  if (expr.type === "CallExpression") {
+    const callee = unwrapExpression(expr.callee);
+    const method = callee?.type === "MemberExpression" ? memberProperty(callee) : undefined;
+    const receiver = callee?.type === "MemberExpression" ? expressionText(callee.object) : undefined;
+    if (method === "succeed" && receiver === "Effect" && (expr.arguments?.length ?? 0) === 1) return scalarLiteral(expr.arguments[0]);
   }
   return undefined;
 }
@@ -172,14 +228,14 @@ function staticUserText(node: Node): string | undefined {
   const expr = unwrapExpression(node);
   if (!expr) return undefined;
   const direct = scalarLiteral(expr);
-  if (typeof direct === "string") return direct;
+  if (typeof direct === "string") return cleanText(direct);
   if (expr.type === "TaggedTemplateExpression" && (expr.quasi?.expressions?.length ?? 0) === 0) {
     const tag = expressionText(expr.tag)?.split(".").pop();
-    if (tag === "gt" || tag === "t" || tag === "msg") return expr.quasi.quasis?.[0]?.value?.cooked;
+    if (tag === "gt" || tag === "t" || tag === "msg") return cleanText(expr.quasi.quasis?.[0]?.value?.cooked);
   }
   if (expr.type === "CallExpression") {
     const callee = expressionText(expr.callee)?.split(".").pop();
-    if ((callee === "msg" || callee === "t" || callee === "gt") && expr.arguments?.length === 1) return stringLiteral(expr.arguments[0]);
+    if ((callee === "msg" || callee === "t" || callee === "gt") && expr.arguments?.length === 1) return cleanText(stringLiteral(expr.arguments[0]));
   }
   return undefined;
 }
@@ -199,14 +255,17 @@ function objectEntries(node: Node): Array<{ key: string; value: Node; node: Node
 function parseFile(input: FeatureFlagSourceFile): FileData | undefined {
   try {
     const result = parseSync(input.path, input.text, { lang: languageOf(input.path), sourceType: "unambiguous" });
-    const bindings = new Map<string, string>();
+    const bindings = new Map<string, BindingInfo>();
     const importModules = new Set<string>();
     for (const statement of result.program.body ?? []) {
       if (statement?.type !== "ImportDeclaration" || typeof statement.source?.value !== "string") continue;
       const module = statement.source.value as string;
       importModules.add(module);
       for (const specifier of statement.specifiers ?? []) {
-        if (specifier?.local?.name) bindings.set(specifier.local.name, module);
+        const local = specifier?.local?.name;
+        if (!local) continue;
+        const imported = specifier.type === "ImportNamespaceSpecifier" ? "*" : specifier.type === "ImportDefaultSpecifier" ? "default" : propertyName(specifier.imported) ?? local;
+        bindings.set(local, { module, imported });
       }
     }
     return {
@@ -226,14 +285,38 @@ function parseFile(input: FeatureFlagSourceFile): FileData | undefined {
 
 function importedFrom(file: FileData, local: string | undefined, modules: readonly string[]): boolean {
   if (!local) return false;
-  const module = file.bindings.get(local);
+  const module = file.bindings.get(local)?.module;
   return module !== undefined && modules.some((prefix) => module === prefix || module.startsWith(`${prefix}/`));
 }
 
 function importsAny(file: FileData, modules: readonly string[]): boolean {
   for (const module of file.importModules) if (modules.some((prefix) => module === prefix || module.startsWith(`${prefix}/`))) return true;
-  for (const module of file.bindings.values()) if (modules.some((prefix) => module === prefix || module.startsWith(`${prefix}/`))) return true;
   return false;
+}
+
+function namespaceBinding(file: FileData, node: Node): BindingInfo | undefined {
+  const name = expressionText(node);
+  return name ? file.bindings.get(name) : undefined;
+}
+
+function isConfigNamespace(file: FileData, node: Node): boolean {
+  const binding = namespaceBinding(file, node);
+  if (!binding) return false;
+  if (binding.module === "effect") return binding.imported === "Config";
+  return (binding.module === "effect/Config" || binding.module.startsWith("effect/Config/")) && (binding.imported === "*" || binding.imported === "default" || binding.imported === "Config");
+}
+
+function isSchemaNamespace(file: FileData, node: Node): boolean {
+  const binding = namespaceBinding(file, node);
+  if (!binding) return false;
+  if (binding.module === "effect") return binding.imported === "Schema";
+  return (binding.module === "effect/Schema" || binding.module.startsWith("effect/Schema/")) && (binding.imported === "*" || binding.imported === "default" || binding.imported === "Schema");
+}
+
+function isZodNamespace(file: FileData, node: Node): boolean {
+  const binding = namespaceBinding(file, node);
+  if (!binding) return false;
+  return (binding.module === "zod" || binding.module.startsWith("zod/")) && (binding.imported === "*" || binding.imported === "default" || binding.imported === "z");
 }
 
 function leadingJsdoc(file: FileData, node: Node): string | undefined {
@@ -246,61 +329,106 @@ function leadingJsdoc(file: FileData, node: Node): string | undefined {
 
 function jsdocText(raw: string | undefined): { maturity?: FeatureFlagMaturity; description?: string } {
   if (!raw) return {};
-  const text = raw
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^\s*\* ?/, "").trimEnd())
-    .join("\n")
-    .trim()
-    .replace(/\s+/g, " ");
-  const match = /^(alpha|beta|experimental)\s*:\s*(.*)$/i.exec(text);
-  if (!match) return text ? { description: text } : {};
-  const maturity = (match[1] as string).toLowerCase() as FeatureFlagMaturity;
-  const description = (match[2] as string).trim();
-  return { maturity, ...(description ? { description } : {}) };
+  let maturity: FeatureFlagMaturity | undefined;
+  const prose: string[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const text = line.replace(/^\s*\* ?/, "").trim();
+    const maturityTag = /^@(alpha|beta|experimental)\b/i.exec(text);
+    if (maturityTag) {
+      maturity = maturityTag[1]!.toLowerCase() as FeatureFlagMaturity;
+      continue;
+    }
+    if (/^@[a-zA-Z]+\b/.test(text)) continue;
+    if (text) prose.push(text);
+  }
+  let description = cleanText(prose.join(" "));
+  const prefix = /^(alpha|beta|experimental)\s*:\s*(.*)$/i.exec(description ?? "");
+  if (prefix) {
+    maturity ??= prefix[1]!.toLowerCase() as FeatureFlagMaturity;
+    description = cleanText(prefix[2]);
+  }
+  return { ...(maturity ? { maturity } : {}), ...(description ? { description } : {}) };
 }
 
-function firstScalarDeep(node: Node, depth = 0): string | boolean | number | undefined {
-  if (depth > 8 || !isNode(node)) return undefined;
-  const direct = scalarLiteral(node);
-  if (direct !== undefined) return direct;
-  const expr = unwrapExpression(node);
-  if (expr?.type === "ArrowFunctionExpression" || expr?.type === "FunctionExpression") return firstScalarDeep(expr.body, depth + 1);
-  if (expr?.type === "CallExpression") for (const arg of expr.arguments ?? []) {
-    const value = firstScalarDeep(arg, depth + 1);
-    if (value !== undefined) return value;
-  }
-  return undefined;
+function nameTokens(name: string): string[] {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+function indicatesFlags(name: string): boolean {
+  const tokens = new Set(nameTokens(name));
+  return ["setting", "settings", "preference", "preferences", "flag", "flags", "capability", "capabilities", "beta", "labs"].some((token) => tokens.has(token));
+}
+
+function indicatesCapability(name: string): boolean {
+  const tokens = new Set(nameTokens(name));
+  return tokens.has("capability") || tokens.has("capabilities");
+}
+
+function fileStem(path: string): string {
+  return (path.split("/").pop() ?? path).replace(/\.[cm]?[jt]sx?$/i, "");
 }
 
 function addGate(flag: FeatureFlag, gate: SourceRef): void {
   flag.gates = [...(flag.gates ?? []), gate];
 }
 
-const KIND_RANK: Record<FeatureFlagKind, number> = { setting: 0, capability: 0, env: 1, sdk: 2 };
+function metaFor(state: ExtractionState, key: string): FlagMeta {
+  let meta = state.meta.get(key);
+  if (!meta) state.meta.set(key, (meta = { declarationNames: new Set(), declarationStems: new Set() }));
+  return meta;
+}
 
-function addCandidate(flags: Map<string, FeatureFlag>, flag: FeatureFlag): FeatureFlag {
-  const existing = flags.get(flag.key);
+function addCandidate(
+  state: ExtractionState,
+  flag: FeatureFlag,
+  evidence: { explicit?: boolean; declarationNames?: readonly string[]; file: FileData },
+): FeatureFlag | undefined {
+  const key = cleanText(flag.key);
+  if (!key) return undefined;
+  const explicit = evidence.explicit === true || flag.maturity !== undefined || flag.kind === "sdk";
+  if (GENERIC_KEYS.has(key.toLowerCase()) && !explicit) return undefined;
+  const cleaned: FeatureFlag = {
+    ...flag,
+    key,
+    id: makeEntityId("feature-flag", key),
+    ...(cleanText(flag.label) ? { label: cleanText(flag.label) } : {}),
+    ...(cleanText(flag.description) ? { description: cleanText(flag.description) } : {}),
+  };
+  delete (cleaned as Partial<FeatureFlag>).label;
+  if (cleanText(flag.label)) cleaned.label = cleanText(flag.label);
+  delete (cleaned as Partial<FeatureFlag>).description;
+  if (cleanText(flag.description)) cleaned.description = cleanText(flag.description);
+
+  const meta = metaFor(state, key);
+  meta.declarationStems.add(fileStem(evidence.file.path));
+  for (const name of evidence.declarationNames ?? []) if (cleanText(name)) meta.declarationNames.add(cleanText(name) as string);
+
+  const existing = state.flags.get(key);
   if (!existing) {
-    flags.set(flag.key, { ...flag, gates: [...(flag.gates ?? [])] });
-    return flags.get(flag.key) as FeatureFlag;
+    state.flags.set(key, { ...cleaned, gates: [...(cleaned.gates ?? [])] });
+    return state.flags.get(key) as FeatureFlag;
   }
-  if (KIND_RANK[flag.kind] < KIND_RANK[existing.kind]) {
+  if (KIND_RANK[cleaned.kind] < KIND_RANK[existing.kind]) {
     const merged: FeatureFlag = {
-      ...flag,
-      label: flag.label ?? existing.label,
-      description: flag.description ?? existing.description,
-      defaultValue: flag.defaultValue ?? existing.defaultValue,
-      maturity: flag.maturity ?? existing.maturity,
-      gates: [...(flag.gates ?? []), ...(existing.gates ?? [])],
+      ...cleaned,
+      label: cleaned.label ?? existing.label,
+      description: cleaned.description ?? existing.description,
+      defaultValue: cleaned.defaultValue ?? existing.defaultValue,
+      maturity: cleaned.maturity ?? existing.maturity,
+      gates: [...(cleaned.gates ?? []), ...(existing.gates ?? [])],
     };
-    flags.set(flag.key, merged);
+    state.flags.set(key, merged);
     return merged;
   }
-  existing.label ??= flag.label;
-  existing.description ??= flag.description;
-  existing.defaultValue ??= flag.defaultValue;
-  existing.maturity ??= flag.maturity;
-  existing.gates = [...(existing.gates ?? []), ...(flag.gates ?? [])];
+  existing.label ??= cleaned.label;
+  existing.description ??= cleaned.description;
+  existing.defaultValue ??= cleaned.defaultValue;
+  existing.maturity ??= cleaned.maturity;
+  existing.gates = [...(existing.gates ?? []), ...(cleaned.gates ?? [])];
   return existing;
 }
 
@@ -355,66 +483,91 @@ function sdkMethodFor(file: FileData, call: Node): SdkMethod | undefined {
     if (callee.type !== "MemberExpression") continue;
     const receiver = expressionText(callee.object) ?? "";
     if (sdk.receivers.test(receiver)) return sdk;
-    // Generic client receivers are accepted only when the file actually imports the SDK.
     if (importsAny(file, sdk.modules) && /(?:client|sdk|flags?)(?:\.|$)/i.test(receiver)) return sdk;
   }
   return undefined;
 }
 
-function scanSdk(file: FileData, flags: Map<string, FeatureFlag>): void {
-  const flagVars = new Set<string>();
+function scopeNodes(ancestors: readonly Node[]): Set<Node> {
+  return new Set(ancestors.filter((ancestor) => ancestor.type === "Program" || ancestor.type === "FunctionDeclaration" || ancestor.type === "FunctionExpression" || ancestor.type === "ArrowFunctionExpression" || ancestor.type === "StaticBlock"));
+}
+
+function nearestScope(ancestors: readonly Node[]): Set<Node> {
+  const scope = ancestors.find((ancestor) => ancestor.type === "Program" || ancestor.type === "FunctionDeclaration" || ancestor.type === "FunctionExpression" || ancestor.type === "ArrowFunctionExpression" || ancestor.type === "StaticBlock");
+  return new Set(scope ? [scope] : []);
+}
+
+
+function bindingIsShadowed(ancestors: readonly Node[], name: string, bindingScope: Node): boolean {
+  for (const ancestor of ancestors) {
+    if (ancestor === bindingScope) return false;
+    if (ancestor.type !== "FunctionDeclaration" && ancestor.type !== "FunctionExpression" && ancestor.type !== "ArrowFunctionExpression") continue;
+    for (const param of ancestor.params ?? []) {
+      if (param?.type === "Identifier" && param.name === name) return true;
+      if (param?.type === "ObjectPattern" && (param.properties ?? []).some((property: Node) => propertyName(property.key) === name)) return true;
+    }
+  }
+  return false;
+}
+
+function scanSdk(file: FileData, state: ExtractionState): void {
+  const flagVars: Array<{ name: string; scopes: Set<Node> }> = [];
   const useFlagsIsLaunchDarkly = (node: Node): boolean => {
-    const callee = unwrapExpression(node)?.type === "CallExpression" ? unwrapExpression(node.callee) : undefined;
+    const expr = unwrapExpression(node);
+    const callee = expr?.type === "CallExpression" ? unwrapExpression(expr.callee) : undefined;
     const name = expressionText(callee);
     return name === "useFlags" && (importedFrom(file, "useFlags", LAUNCHDARKLY) || importsAny(file, LAUNCHDARKLY));
   };
-  walk(file.program, (node) => {
+  walk(file.program, (node, ancestors) => {
     if (node.type !== "VariableDeclarator" || !useFlagsIsLaunchDarkly(node.init)) return;
-    if (node.id?.type === "Identifier") flagVars.add(node.id.name);
+    const scopes = nearestScope(ancestors);
+    if (node.id?.type === "Identifier") flagVars.push({ name: node.id.name, scopes });
     if (node.id?.type === "ObjectPattern") {
       for (const property of node.id.properties ?? []) {
-        const key = propertyName(property.key);
+        const key = cleanText(propertyName(property.key));
         if (!key) continue;
-        addCandidate(flags, candidate(file, key, "sdk", property, {}, key));
+        addCandidate(state, candidate(file, key, "sdk", property, {}, key), { explicit: true, file, declarationNames: [key] });
       }
     }
   });
 
-  walk(file.program, (node) => {
+  walk(file.program, (node, ancestors) => {
     if (node.type === "CallExpression") {
       const callee = unwrapExpression(node.callee);
       const calleeName = expressionText(callee);
       if (calleeName === "flag" && importedFrom(file, "flag", VERCEL_FLAGS)) {
         const entries = objectEntries(node.arguments?.[0]);
-        const key = entries.find((entry) => entry.key === "key");
-        const keyValue = key ? stringLiteral(key.value) : undefined;
+        const keyEntry = entries.find((entry) => entry.key === "key");
+        const keyValue = cleanText(keyEntry ? stringLiteral(keyEntry.value) : undefined);
         if (keyValue) {
           const description = entries.find((entry) => entry.key === "description");
-          const descriptionText = description ? stringLiteral(description.value) : undefined;
           const defaultEntry = entries.find((entry) => entry.key === "defaultValue");
-          const defaultScalar = defaultEntry ? scalarLiteral(defaultEntry.value) : undefined;
-          addCandidate(flags, candidate(file, keyValue, "sdk", key?.node ?? node, {
-            ...(descriptionText ? { description: descriptionText } : {}),
+          const defaultScalar = defaultEntry ? directLiteralDefault(defaultEntry.value) : undefined;
+          addCandidate(state, candidate(file, keyValue, "sdk", keyEntry?.node ?? node, {
+            ...(cleanText(description ? stringLiteral(description.value) : undefined) ? { description: cleanText(stringLiteral(description?.value)) } : {}),
             ...(defaultScalar !== undefined ? { defaultValue: defaultScalar } : {}),
-          }, keyValue));
+          }, keyValue), { explicit: true, file, declarationNames: [keyValue] });
         }
       }
       const sdk = sdkMethodFor(file, node);
       if (sdk) {
-        const key = stringLiteral(node.arguments?.[0]);
+        const key = cleanText(stringLiteral(node.arguments?.[0]));
         if (key) {
-          const defaultValue = sdk.defaultIndex !== undefined ? scalarLiteral(node.arguments?.[sdk.defaultIndex]) : undefined;
-          const flag = addCandidate(flags, candidate(file, key, "sdk", node, {
+          const defaultValue = sdk.defaultIndex !== undefined ? directLiteralDefault(node.arguments?.[sdk.defaultIndex]) : undefined;
+          const flag = addCandidate(state, candidate(file, key, "sdk", node, {
             ...(defaultValue !== undefined ? { defaultValue } : {}),
-          }));
-          addGate(flag, ref(file, node));
+          }), { explicit: true, file, declarationNames: [key] });
+          if (flag) addGate(flag, ref(file, node));
         }
       }
     }
     if (node.type === "MemberExpression") {
       const objectRoot = rootIdentifier(node.object);
-      const key = propertyName(node.property);
-      if (key && objectRoot && flagVars.has(objectRoot)) addCandidate(flags, candidate(file, key, "sdk", node, {}, key));
+      const key = cleanText(propertyName(node.property));
+      if (!key || !objectRoot) return;
+      const usageScopes = scopeNodes(ancestors);
+      const bound = flagVars.find((item) => item.name === objectRoot && [...item.scopes].some((scope) => usageScopes.has(scope) && !bindingIsShadowed(ancestors, objectRoot, scope)));
+      if (bound) addCandidate(state, candidate(file, key, "sdk", node, {}, key), { explicit: true, file, declarationNames: [bound.name, key] });
     }
   });
 }
@@ -423,41 +576,60 @@ function scanSdk(file: FileData, flags: Map<string, FeatureFlag>): void {
 // Pattern B: Effect Config objects and env-var conditional flags.
 // ---------------------------------------------------------------------------
 
-function isConfigNamespace(file: FileData, node: Node): boolean {
-  const name = expressionText(node);
-  if (!name) return false;
-  if (name === "Config" || name === "EffectConfig") return true;
-  const module = file.bindings.get(name);
-  return module === "effect" || module === "effect/Config" || module?.startsWith("effect/Config/") === true;
+function isConfigAll(file: FileData, node: Node): boolean {
+  const expr = unwrapExpression(node);
+  const callee = unwrapExpression(expr?.callee);
+  return expr?.type === "CallExpression" && callee?.type === "MemberExpression" && memberProperty(callee) === "all" && isConfigNamespace(file, callee.object);
 }
 
-function configBooleanInfo(file: FileData, value: Node): { booleanType: boolean; defaultValue?: string | boolean | number } {
+function configBooleanInfo(file: FileData, value: Node): { booleanType: boolean; configKey?: string; defaultValue?: string | boolean | number } {
+  if (!isNode(value) || isConfigAll(file, value)) return { booleanType: false };
   let booleanType = false;
+  let configKey: string | undefined;
   let defaultValue: string | boolean | number | undefined;
-  walk(value, (node) => {
-    if (node.type === "MemberExpression" && (memberProperty(node) === "boolean" || memberProperty(node) === "Boolean") && isConfigNamespace(file, node.object)) booleanType = true;
-    if (node.type === "CallExpression" && unwrapExpression(node.callee)?.type === "MemberExpression") {
-      const method = memberProperty(node.callee);
-      if ((method === "withDefault" || method === "withDecodingDefault") && defaultValue === undefined) defaultValue = firstScalarDeep(node.arguments?.[0]);
-    }
-  });
-  return { booleanType, ...(defaultValue !== undefined ? { defaultValue } : {}) };
-}
-
-function scanConfig(file: FileData, flags: Map<string, FeatureFlag>): void {
-  walk(file.program, (node) => {
+  walkPruned(value, (node) => node !== value && isConfigAll(file, node), (node) => {
     if (node.type === "CallExpression") {
       const callee = unwrapExpression(node.callee);
-      if (callee?.type === "MemberExpression" && memberProperty(callee) === "all" && isConfigNamespace(file, callee.object)) {
-        for (const entry of objectEntries(node.arguments?.[0])) {
-          const info = configBooleanInfo(file, entry.value);
-          if (info.booleanType) addCandidate(flags, candidate(file, entry.key, "env", entry.node, { ...(info.defaultValue !== undefined ? { defaultValue: info.defaultValue } : {}) }, entry.key));
+      if (callee?.type === "MemberExpression") {
+        const method = memberProperty(callee);
+        if ((method === "boolean" || method === "Boolean") && isConfigNamespace(file, callee.object)) {
+          booleanType = true;
+          configKey ??= cleanText(stringLiteral(node.arguments?.[0]));
+        }
+        if ((method === "withDefault" || method === "withDecodingDefault") && defaultValue === undefined) {
+          defaultValue = directLiteralDefault(node.arguments?.[0]);
         }
       }
     }
+    if (node.type === "MemberExpression" && (memberProperty(node) === "boolean" || memberProperty(node) === "Boolean") && isConfigNamespace(file, node.object)) booleanType = true;
+  });
+  return { booleanType, ...(configKey ? { configKey } : {}), ...(defaultValue !== undefined ? { defaultValue } : {}) };
+}
+
+function scanConfig(file: FileData, state: ExtractionState): void {
+  walk(file.program, (node, ancestors) => {
+    if (node.type === "CallExpression" && isConfigAll(file, node)) {
+      const declarator = ancestors.find((ancestor) => ancestor.type === "VariableDeclarator");
+      const declarationName = declarator?.id?.type === "Identifier" ? declarator.id.name : undefined;
+      for (const entry of objectEntries(node.arguments?.[0])) {
+        const info = configBooleanInfo(file, entry.value);
+        if (!info.booleanType) continue;
+        const key = cleanText(info.configKey ?? entry.key);
+        if (!key) continue;
+        addCandidate(state, candidate(file, key, "env", entry.node, {
+          ...(info.defaultValue !== undefined ? { defaultValue: info.defaultValue } : {}),
+        }, entry.key), { explicit: true, file, declarationNames: [entry.key, ...(declarationName ? [declarationName] : [])] });
+      }
+    }
     if (node.type === "VariableDeclarator" && node.id?.type === "Identifier") {
+      if (isConfigAll(file, node.init)) return;
       const info = configBooleanInfo(file, node.init);
-      if (info.booleanType) addCandidate(flags, candidate(file, node.id.name, "env", node, { ...(info.defaultValue !== undefined ? { defaultValue: info.defaultValue } : {}) }, node.id.name));
+      if (!info.booleanType) return;
+      const key = cleanText(info.configKey ?? node.id.name);
+      if (!key) return;
+      addCandidate(state, candidate(file, key, "env", node, {
+        ...(info.defaultValue !== undefined ? { defaultValue: info.defaultValue } : {}),
+      }, node.id.name), { explicit: true, file, declarationNames: [node.id.name] });
     }
   });
 }
@@ -473,38 +645,18 @@ function envReadName(node: Node): string | undefined {
 // Pattern C: typed settings/preferences/flags/capabilities schemas.
 // ---------------------------------------------------------------------------
 
-function indicatesFlags(name: string): boolean {
-  return /(?:settings?|preferences?|feature[-_ ]?flags?|flags?|capabilit(?:y|ies))/i.test(name);
-}
-
-function indicatesCapability(name: string): boolean {
-  return /capabilit(?:y|ies)/i.test(name);
-}
-
-function isSchemaNamespace(file: FileData, node: Node): boolean {
-  const name = expressionText(node);
-  if (!name) return false;
-  if (name === "Schema") return true;
-  return importedFrom(file, name, ["effect/Schema", "effect"]);
-}
-
-function isZodNamespace(file: FileData, node: Node): boolean {
-  const name = expressionText(node);
-  if (!name) return false;
-  if (name === "z") return true;
-  return importedFrom(file, name, ["zod"]);
-}
-
 function schemaContainer(file: FileData, call: Node): boolean {
-  const callee = unwrapExpression(call?.callee);
-  if (callee?.type !== "MemberExpression") return false;
+  const expr = unwrapExpression(call);
+  const callee = unwrapExpression(expr?.callee);
+  if (expr?.type !== "CallExpression" || callee?.type !== "MemberExpression") return false;
   const method = memberProperty(callee);
   return (method === "Struct" && isSchemaNamespace(file, callee.object)) || (method === "object" && isZodNamespace(file, callee.object));
 }
 
 function literalUnionCount(file: FileData, value: Node): number {
+  if (schemaContainer(file, value)) return 0;
   let count = 0;
-  walk(value, (node) => {
+  walkPruned(value, (node) => node !== value && schemaContainer(file, node), (node) => {
     if (node.type !== "CallExpression") return;
     const callee = unwrapExpression(node.callee);
     if (callee?.type !== "MemberExpression") return;
@@ -531,12 +683,13 @@ function literalUnionCount(file: FileData, value: Node): number {
 }
 
 function schemaPropertyInfo(file: FileData, value: Node): SchemaInfo {
+  if (schemaContainer(file, value)) return { booleanType: false, literalCount: 0, hasDefault: false };
   let booleanType = false;
   let hasDefault = false;
   let defaultValue: string | boolean | number | undefined;
   let label: string | undefined;
   let description: string | undefined;
-  walk(value, (node) => {
+  walkPruned(value, (node) => node !== value && schemaContainer(file, node), (node) => {
     if (node.type === "MemberExpression" && memberProperty(node) === "Boolean" && isSchemaNamespace(file, node.object)) booleanType = true;
     if (node.type !== "CallExpression") return;
     const callee = unwrapExpression(node.callee);
@@ -544,17 +697,17 @@ function schemaPropertyInfo(file: FileData, value: Node): SchemaInfo {
     const method = memberProperty(callee);
     if (method === "boolean" && isZodNamespace(file, callee.object)) booleanType = true;
     if ((method === "withDefault" || method === "withDecodingDefault" || method === "default") && !hasDefault) {
-      const literal = firstScalarDeep(node.arguments?.[0]);
+      const literal = directLiteralDefault(node.arguments?.[0]);
       if (literal !== undefined) {
         hasDefault = true;
         defaultValue = literal;
       }
     }
-    if (method === "describe" && description === undefined) description = stringLiteral(node.arguments?.[0]);
+    if (method === "describe" && description === undefined) description = cleanText(stringLiteral(node.arguments?.[0]));
     if (method === "annotations") {
       for (const entry of objectEntries(node.arguments?.[0])) {
-        if (entry.key === "title") label ??= stringLiteral(entry.value);
-        if (entry.key === "description") description ??= stringLiteral(entry.value);
+        if (entry.key === "title") label ??= cleanText(stringLiteral(entry.value));
+        if (entry.key === "description") description ??= cleanText(stringLiteral(entry.value));
       }
     }
   });
@@ -572,29 +725,45 @@ function toggleNamed(key: string): boolean {
   return /(?:Enabled|Flag)$/.test(key) || /^(?:enable|experimental|beta)[A-Z_]/.test(key);
 }
 
-function scanSchemas(file: FileData, flags: Map<string, FeatureFlag>): void {
-  const fileName = file.path.split("/").pop() ?? file.path;
+function explicitlyFlagNamed(key: string, containerName: string): boolean {
+  return /(?:beta|experimental)/i.test(key) || /Flag$/.test(key) || ["flag", "flags", "capability", "capabilities", "beta", "labs"].some((token) => nameTokens(containerName).includes(token));
+}
+
+function scanSchemas(file: FileData, state: ExtractionState): void {
+  const fileName = fileStem(file.path);
   walk(file.program, (node, ancestors) => {
     if (node.type !== "CallExpression" || !schemaContainer(file, node)) return;
     const object = node.arguments?.[0];
     if (unwrapExpression(object)?.type !== "ObjectExpression") return;
-    const declarator = ancestors.find((ancestor) => ancestor.type === "VariableDeclarator");
+    const declaratorIndex = ancestors.findIndex((ancestor) => ancestor.type === "VariableDeclarator");
+    const declarator = declaratorIndex >= 0 ? ancestors[declaratorIndex] : undefined;
+    // A nested object schema is a field type, not a feature/settings declaration of its own.
+    if (declarator && ancestors.slice(0, declaratorIndex).some((ancestor) => ancestor.type === "Property")) return;
     const declarationName = declarator?.id?.type === "Identifier" ? declarator.id.name : undefined;
     const containerName = declarationName ?? fileName;
     if (!indicatesFlags(containerName) && !indicatesFlags(fileName)) return;
     const namingSource = declarationName && indicatesFlags(declarationName) ? declarationName : fileName;
     const kind: FeatureFlagKind = indicatesCapability(namingSource) ? "capability" : "setting";
     for (const entry of objectEntries(object)) {
+      const key = cleanText(entry.key);
+      if (!key) continue;
       const info = schemaPropertyInfo(file, entry.value);
       if (!info.booleanType && info.literalCount === 0) continue;
       const doc = jsdocText(leadingJsdoc(file, entry.node));
-      if (!info.hasDefault && !toggleNamed(entry.key) && !doc.description) continue;
-      addCandidate(flags, candidate(file, entry.key, kind, entry.node, {
+      const unionExplicit = info.literalCount > 0 && (doc.maturity !== undefined || explicitlyFlagNamed(key, namingSource));
+      if (info.booleanType) {
+        if (!info.hasDefault && !toggleNamed(key) && !doc.description && !doc.maturity) continue;
+      } else if (!unionExplicit) continue;
+      addCandidate(state, candidate(file, key, kind, entry.node, {
         ...(info.label ? { label: info.label } : {}),
         ...(doc.description ?? info.description ? { description: doc.description ?? info.description } : {}),
         ...(info.defaultValue !== undefined ? { defaultValue: info.defaultValue } : {}),
         ...(doc.maturity ? { maturity: doc.maturity } : {}),
-      }, entry.key));
+      }, key), {
+        explicit: doc.maturity !== undefined,
+        file,
+        declarationNames: [containerName, fileName, key],
+      });
     }
   });
 }
@@ -613,19 +782,11 @@ function jsxExpression(attribute: Node | undefined): Node | undefined {
   return attribute.value;
 }
 
-function jsxKeyReferences(element: Node): { settingKeys: string[]; checkedKey?: string; updater: boolean } {
-  const settingKeys: string[] = [];
-  const setting = jsxExpression(jsxAttr(element, "settingKeys"));
-  if (unwrapExpression(setting)?.type === "ArrayExpression") {
-    for (const item of unwrapExpression(setting).elements ?? []) {
-      const key = stringLiteral(item);
-      if (key) settingKeys.push(key);
-    }
-  }
-  const checked = unwrapExpression(jsxExpression(jsxAttr(element, "checked")));
-  const checkedKey = checked?.type === "MemberExpression" ? propertyName(checked.property) : undefined;
+function jsxControlKey(element: Node): { key?: string; updater: boolean } {
+  const controlled = unwrapExpression(jsxExpression(jsxAttr(element, "checked")) ?? jsxExpression(jsxAttr(element, "value")));
+  const key = controlled?.type === "MemberExpression" ? cleanText(propertyName(controlled.property)) : undefined;
   const updater = jsxAttr(element, "onCheckedChange") !== undefined || jsxAttr(element, "onChange") !== undefined;
-  return { settingKeys, ...(checkedKey ? { checkedKey } : {}), updater };
+  return { ...(key ? { key } : {}), updater };
 }
 
 function jsxTextProps(element: Node): { label?: string; description?: string } {
@@ -640,32 +801,15 @@ function jsxTextProps(element: Node): { label?: string; description?: string } {
   };
 }
 
-function enrichFromJsx(file: FileData, flags: Map<string, FeatureFlag>): void {
-  if (!JSX_SOURCE.test(file.path) || flags.size === 0) return;
-  const enrich = (key: string, element: Node) => {
-    const flag = flags.get(key);
-    if (!flag) return;
-    const text = jsxTextProps(element);
-    flag.label ??= text.label;
-    flag.description ??= text.description;
-  };
-  walk(file.program, (node) => {
-    if (node.type !== "JSXElement") return;
-    const own = jsxKeyReferences(node);
-    if (own.checkedKey && own.updater) enrich(own.checkedKey, node);
-    if (own.settingKeys.length === 0) return;
-    const controls: Array<{ key: string; node: Node }> = [];
-    walk(node, (descendant) => {
-      if (descendant.type !== "JSXElement") return;
-      const control = jsxKeyReferences(descendant);
-      if (control.updater && control.checkedKey && own.settingKeys.includes(control.checkedKey)) controls.push({ key: control.checkedKey, node: descendant });
-    });
-    for (const key of own.settingKeys) {
-      if (!controls.some((control) => control.key === key)) continue;
-      enrich(key, node);
-      for (const control of controls.filter((item) => item.key === key)) enrich(key, control.node);
-    }
-  });
+function enrichJsxElement(file: FileData, node: Node, state: ExtractionState): void {
+  if (!JSX_SOURCE.test(file.path)) return;
+  const control = jsxControlKey(node);
+  if (!control.updater || !control.key) return;
+  const flag = state.flags.get(control.key);
+  if (!flag) return;
+  const text = jsxTextProps(node);
+  flag.label ??= text.label;
+  flag.description ??= text.description;
 }
 
 function inside(parent: Node | undefined, node: Node): boolean {
@@ -689,77 +833,119 @@ function inGateContext(node: Node, ancestors: Node[]): boolean {
   return false;
 }
 
-function inJsxChecked(node: Node, ancestors: Node[]): boolean {
+function inJsxControl(node: Node, ancestors: Node[]): boolean {
   for (let index = 0; index < Math.min(ancestors.length, 4); index++) {
     const ancestor = ancestors[index];
-    if (ancestor?.type === "JSXAttribute" && ancestor.name?.name === "checked") return true;
+    if (ancestor?.type === "JSXAttribute" && (ancestor.name?.name === "checked" || ancestor.name?.name === "value")) return true;
   }
   return false;
 }
 
-function scanGates(file: FileData, flags: Map<string, FeatureFlag>): void {
-  if (flags.size === 0 || TEST_OR_FIXTURE.test(file.path)) return;
+function receiverEvidenced(file: FileData, object: Node, key: string, state: ExtractionState): boolean {
+  const text = expressionText(object) ?? "";
+  if (GATE_OBJECT_NAME.test(text)) return true;
+  const root = rootIdentifier(object);
+  if (!root) return false;
+  const meta = state.meta.get(key);
+  if (meta?.declarationNames.has(root)) return true;
+  const binding = file.bindings.get(root);
+  if (!binding) return false;
+  if (GATE_OBJECT_NAME.test(root) || indicatesFlags(root) || indicatesFlags(binding.imported)) return true;
+  const importedStem = fileStem(binding.module.split("/").pop() ?? binding.module);
+  if (meta?.declarationNames.has(binding.imported) || meta?.declarationStems.has(importedStem)) return true;
+  return binding.module.split("/").some((segment) => indicatesFlags(fileStem(segment)));
+}
+
+function scanUsage(file: FileData, state: ExtractionState): void {
   walk(file.program, (node, ancestors) => {
-    if (node.type === "MemberExpression") {
-      const key = propertyName(node.property);
-      const flag = key ? flags.get(key) : undefined;
-      const envName = envReadName(node);
-      const envFlag = envName && ENV_FLAG_NAME.test(envName) ? flags.get(envName) : undefined;
-      if (envFlag && inGateContext(node, ancestors)) {
-        // A conditional env read is itself the first declaration of an env-backed flag.
-        addGate(envFlag, ref(file, node));
-      } else if (flag && !inJsxChecked(node, ancestors) && inGateContext(node, ancestors)) {
-        addGate(flag, ref(file, node));
-      }
+    if (node.type === "JSXElement") {
+      enrichJsxElement(file, node, state);
+      return;
     }
-    if (node.type === "CallExpression") {
-      const callee = expressionText(node.callee)?.split(".").pop();
-      if (callee !== "hasFeatureFlag") return;
-      for (const arg of node.arguments ?? []) {
-        const key = stringLiteral(arg);
-        const flag = key ? flags.get(key) : undefined;
-        if (flag) addGate(flag, ref(file, node));
-      }
+    if (node.type !== "MemberExpression") return;
+    const key = cleanText(propertyName(node.property));
+    if (!key) return;
+    const envName = envReadName(node);
+    const envFlag = envName && ENV_FLAG_NAME.test(envName) ? state.flags.get(envName) : undefined;
+    if (envFlag && inGateContext(node, ancestors)) {
+      addGate(envFlag, ref(file, node));
+      return;
     }
+    const flag = state.flags.get(key);
+    if (!flag || inJsxControl(node, ancestors) || !inGateContext(node, ancestors)) return;
+    if (receiverEvidenced(file, node.object, key, state)) addGate(flag, ref(file, node));
   });
 }
 
-function scanEnvDeclarations(file: FileData, flags: Map<string, FeatureFlag>): void {
-  if (TEST_OR_FIXTURE.test(file.path)) return;
+function scanEnvDeclarations(file: FileData, state: ExtractionState): void {
   walk(file.program, (node, ancestors) => {
     const name = envReadName(node);
     if (!name || !ENV_FLAG_NAME.test(name) || !inGateContext(node, ancestors)) return;
-    const flag = addCandidate(flags, candidate(file, name, "env", node));
-    addGate(flag, ref(file, node));
+    const flag = addCandidate(state, candidate(file, name, "env", node), { explicit: true, file, declarationNames: [name] });
+    if (flag) addGate(flag, ref(file, node));
   });
 }
 
-/**
- * Extracts deterministic, high-precision feature flags from the four standard JS/TS
- * activation patterns: SDKs, env/config-backed booleans, typed settings schemas (with
- * JSX toggle literals as enrichment), and conditional/reactive runtime gates.
- */
-export function extractFeatureFlags(input: FeatureFlagSourceFiles): FeatureFlag[] {
-  const files = normalizeFiles(input).map(parseFile).filter((file): file is FileData => file !== undefined);
-  const flags = new Map<string, FeatureFlag>();
-  for (const file of files) {
-    scanSdk(file, flags);
-    scanConfig(file, flags);
-    scanSchemas(file, flags);
-    scanEnvDeclarations(file, flags);
-  }
-  for (const file of files) enrichFromJsx(file, flags);
-  for (const file of files) scanGates(file, flags);
+function scanDeclarationFile(input: FeatureFlagSourceFile, state: ExtractionState): void {
+  if (TEST_OR_FIXTURE.test(input.path) || !JS_TS_SOURCE.test(input.path) || !DECLARATION_PREFILTER.test(input.text)) return;
+  const file = parseFile(input);
+  if (!file) return;
+  scanSdk(file, state);
+  scanConfig(file, state);
+  scanSchemas(file, state);
+  scanEnvDeclarations(file, state);
+}
 
-  return [...flags.values()]
+function scanUsageFile(input: FeatureFlagSourceFile, state: ExtractionState): void {
+  if (TEST_OR_FIXTURE.test(input.path) || !JS_TS_SOURCE.test(input.path) || state.flags.size === 0) return;
+  if (![...state.flags.keys()].some((key) => input.text.includes(key))) return;
+  const file = parseFile(input);
+  if (!file) return;
+  scanUsage(file, state);
+}
+
+function finish(state: ExtractionState): FeatureFlag[] {
+  return [...state.flags.values()]
     .map((flag) => {
       const gates = [...new Map((flag.gates ?? []).map((gate) => [`${gate.path}:${gate.line ?? 0}:${gate.column ?? 0}`, gate])).values()].sort(compareRefs);
-      const out: FeatureFlag = { ...flag };
+      const key = cleanText(flag.key);
+      const out: FeatureFlag = { ...flag, ...(key ? { key, id: makeEntityId("feature-flag", key) } : {}) };
+      delete out.label;
+      delete out.description;
+      const label = cleanText(flag.label);
+      const description = cleanText(flag.description);
+      if (label) out.label = label;
+      if (description) out.description = description;
       if (gates.length > 0) out.gates = gates;
       else delete out.gates;
       return out;
     })
+    .filter((flag) => cleanText(flag.key) !== undefined)
     .sort((a, b) => compare(a.id, b.id));
+}
+
+/** Incremental streaming extraction state: one parsed file enters and leaves this object at a time. */
+export function createFeatureFlagExtraction() {
+  const state: ExtractionState = { flags: new Map(), meta: new Map() };
+  return {
+    scanDeclarationFile: (input: FeatureFlagSourceFile) => scanDeclarationFile(input, state),
+    scanUsageFile: (input: FeatureFlagSourceFile) => scanUsageFile(input, state),
+    hasKeys: () => state.flags.size > 0,
+    finish: () => finish(state),
+  };
+}
+
+/**
+ * Extracts deterministic, high-precision feature flags from standard JS/TS activation patterns.
+ * Parsing is streamed in two passes: declarations first, then only files containing a declared key;
+ * no repository-wide collection of parsed ASTs is retained.
+ */
+export function extractFeatureFlags(input: FeatureFlagSourceFiles): FeatureFlag[] {
+  const files = normalizeFiles(input);
+  const extraction = createFeatureFlagExtraction();
+  for (const file of files) extraction.scanDeclarationFile(file);
+  if (extraction.hasKeys()) for (const file of files) extraction.scanUsageFile(file);
+  return extraction.finish();
 }
 
 /** Built-in extractor recording generic feature flags and settings toggles. */
@@ -768,17 +954,27 @@ export const featureFlagsExtractor = defineExtractor({
   version: "1",
   description: "Feature-flag SDKs, env-backed boolean flags, typed settings schemas, JSX toggle labels, and runtime gates",
   async link(ctx) {
-    const sources: FeatureFlagSourceFile[] = [];
-    for (const path of [...ctx.files].sort(compare)) {
-      if (!JS_TS_SOURCE.test(path)) continue;
+    const paths = [...ctx.files].filter((path) => JS_TS_SOURCE.test(path)).sort(compare);
+    const extraction = createFeatureFlagExtraction();
+    const read = async (path: string): Promise<FeatureFlagSourceFile | undefined> => {
       try {
         const text = await ctx.readFile(path);
         const workspace = ctx.workspaceOf(path);
-        sources.push({ path, text, ...(workspace ? { workspace } : {}) });
+        return { path, text, ...(workspace ? { workspace } : {}) };
       } catch {
-        // Skip unreadable files.
+        return undefined;
+      }
+    };
+    for (const path of paths) {
+      const source = await read(path);
+      if (source) extraction.scanDeclarationFile(source);
+    }
+    if (extraction.hasKeys()) {
+      for (const path of paths) {
+        const source = await read(path);
+        if (source) extraction.scanUsageFile(source);
       }
     }
-    for (const flag of extractFeatureFlags(sources)) ctx.addFeatureFlag?.(flag);
+    for (const flag of extraction.finish()) ctx.addFeatureFlag?.(flag);
   },
 });

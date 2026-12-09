@@ -419,7 +419,7 @@ describe("feature flags and AI summaries", () => {
     expect(markup.indexOf("WORKFLOW_RUNNER")).toBeLessThan(markup.indexOf("workflowBuilder"));
   });
 
-  it("counts gates past the inline cap without claiming the Markdown page, which lists only three per flag", () => {
+  it("counts gates past the inline cap while the Markdown page lists every gate", () => {
     const { snapshot, ctx } = flagged();
     const markup = html(createElement(FeatureBody, { ctx, model: featureModel(ctx, snapshot.features?.[1] as Feature), md: "stable/features/workflow.md" }));
     const flagsSection = markup.slice(markup.indexOf('<h2 id="flags"'), markup.indexOf('<h2 id="flows"'));
@@ -427,7 +427,8 @@ describe("feature flags and AI summaries", () => {
     expect(flagsSection).not.toContain("Markdown page");
     const markdown = renderMarkdownPages(snapshot)["features/workflow.md"] as string;
     expect(markdown).toContain("## Activation & feature flags");
-    expect(markdown).not.toContain(`gate${MAX_FLAG_GATES}.tsx`);
+    expect(markdown).toContain(`gate${MAX_FLAG_GATES}.tsx`);
+    expect(markdown).toContain(`gate${MAX_FLAG_GATES + 1}.tsx`);
   });
 
   it("leaves the flags section, outline entry, and header line out of features without resolvable flags", () => {

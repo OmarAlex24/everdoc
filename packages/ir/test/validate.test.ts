@@ -4,6 +4,8 @@ import {
   SnapshotValidationError,
   assertValidSnapshot,
   computeSnapshotContentHash,
+  formatFlagDefault,
+  resolveFeatureFlags,
   validateSnapshot,
   type Snapshot,
 } from "../src/index.js";
@@ -128,6 +130,19 @@ describe("validateSnapshot", () => {
       }];
     });
     expect(errorsOf(result)).toEqual([]);
+  });
+
+
+  it("resolves feature flags deterministically and formats literal defaults centrally", () => {
+    const base = buildSnapshot();
+    const beta = { id: "feature-flag:zeta", key: "zeta", kind: "setting" as const, defaultValue: "dark", source: { path: "src/settings.ts", line: 2 } };
+    const alpha = { id: "feature-flag:alpha", key: "alpha", kind: "env" as const, defaultValue: false, source: { path: "src/config.ts", line: 3 } };
+    base.featureFlags = [beta, alpha];
+    const feature = { id: "feature:workflow", slug: "workflow", title: "Workflow", seeds: [], workspaces: [], modules: [], entities: [], flows: [], flags: [beta.id, alpha.id, beta.id] };
+    expect(resolveFeatureFlags(base, feature).map((flag) => flag.id)).toEqual([alpha.id, beta.id]);
+    expect(formatFlagDefault("dark")).toBe("\"dark\"");
+    expect(formatFlagDefault(false)).toBe("false");
+    expect(formatFlagDefault(42)).toBe("42");
   });
 
   it("rejects malformed feature flags and dangling feature flag references", () => {
