@@ -472,6 +472,44 @@
   a.ft-status {
     @apply underline-offset-4 hover:underline;
   }
+  /* Maturity a feature flag declares in source, and the flags of a feature: subtle tints, one per maturity. */
+  .ft-tags {
+    @apply flex shrink-0 items-center gap-1.5;
+  }
+  .ft-mat {
+    @apply inline-flex h-5 shrink-0 items-center rounded-md border border-current/16 px-1.5 font-medium text-xs whitespace-nowrap;
+  }
+  .ft-mat[data-maturity="beta"] {
+    @apply bg-info/8 text-info-foreground;
+  }
+  .ft-mat[data-maturity="alpha"] {
+    @apply bg-warning/10 text-warning-foreground;
+  }
+  .ft-mat[data-maturity="experimental"] {
+    @apply border-dashed bg-destructive/6 text-destructive-foreground;
+  }
+  .ft-mat[data-maturity="flagged"] {
+    @apply bg-muted text-muted-foreground;
+  }
+  /* Feature flag rows: label and key with badges, the literal description, then the gate sites. */
+  .ff-row {
+    @apply flex min-w-0 flex-col gap-1.5 px-4 py-3;
+  }
+  .ff-head {
+    @apply flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1;
+  }
+  .ff-label {
+    @apply font-medium text-sm;
+  }
+  .ff-key {
+    @apply min-w-0 break-all rounded bg-muted/72 px-1 font-mono text-[0.8125rem] dark:bg-input/48;
+  }
+  .ff-desc {
+    @apply max-w-prose text-muted-foreground text-sm leading-6 text-pretty;
+  }
+  .ff-gates {
+    @apply flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground text-xs;
+  }
   .ft-chips {
     @apply flex flex-wrap gap-1.5;
   }
@@ -627,11 +665,17 @@
   .cl-group-h {
     @apply flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1;
   }
+  .cl-group-t {
+    @apply flex min-w-0 items-center gap-2;
+  }
   .cl-group-h > a:first-child,
-  .cl-group-h > span:first-child {
+  .cl-group-h > span:first-child:not(.cl-group-t),
+  .cl-group-t > a:first-child,
+  .cl-group-t > span:first-child {
     @apply font-heading font-semibold text-[0.9375rem] tracking-tight;
   }
-  .cl-group-h > a:first-child {
+  .cl-group-h > a:first-child,
+  .cl-group-t > a:first-child {
     @apply hover:underline hover:underline-offset-4;
   }
   .cl-how {

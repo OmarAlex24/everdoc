@@ -46,7 +46,7 @@ export interface ChannelContext {
   baseDiff?: SnapshotDiff;
   /** Entity changes of {@link headDiff}, by head-side ID. */
   changes: Map<Id, EntityChange>;
-  /** AI summaries of this channel (overview, workspaces and families, key flows), when present and fresh. */
+  /** AI summaries of this channel (overview, workspaces and families, key flows, features), when present and fresh. */
   summaries?: ChannelSummaries;
   /** Model that wrote {@link summaries}, e.g. `anthropic claude-haiku-5-5`. */
   summaryModel?: string;

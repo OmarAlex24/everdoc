@@ -1,4 +1,4 @@
-import { REF_ENTITY_KINDS, refEntityKindLabel, type ChangelogBucket, type ChangelogItem, type Snapshot } from "@everdoc/ir";
+import { REF_ENTITY_KINDS, refEntityKindLabel, type ChangelogBucket, type ChangelogItem, type FeatureFlagMaturity, type Snapshot } from "@everdoc/ir";
 import { ArrowUpRightIcon, ChevronRightIcon, TagIcon } from "lucide-react";
 import { EvidenceLink, ExternalLink, Meter, ProtocolDot, SectionHeader, SourceLink, StatGrid, TextLink, Ticks } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";
@@ -10,6 +10,7 @@ import { comparePair, type ChannelContext } from "../lib/context.js";
 import { commitUrl, prUrl } from "../lib/diff.js";
 import { sourceLink } from "../lib/graph.js";
 import { formatDate } from "../lib/page.js";
+import { featureFlags, flagsMaturity, FLAG_MATURITY_LABEL } from "../lib/features.js";
 import { entityProtocol } from "../lib/protocol.js";
 
 type Commit = NonNullable<Snapshot["history"]>["commits"][number];
@@ -31,6 +32,15 @@ export function CommitLine({ repo, commit, date }: { repo: string | undefined; c
         {commit.sha.slice(0, 7)}
       </ExternalLink>
     </li>
+  );
+}
+
+/** Maturity a flag declares in source (`Beta`, `Alpha`, `Experimental`), or `Flagged` when the flags declare none. */
+export function MaturityPill({ maturity, title }: { maturity: FeatureFlagMaturity | undefined; title?: string }) {
+  return (
+    <span className="ft-mat" data-maturity={maturity ?? "flagged"} title={title}>
+      {maturity ? FLAG_MATURITY_LABEL[maturity] : "Flagged"}
+    </span>
   );
 }
 
@@ -76,6 +86,7 @@ export function FeatureChangelog({ ctx }: { ctx: ChannelContext }) {
   const buckets = ctx.snapshot.history?.changelog ?? [];
   const repo = ctx.repoUrl;
   const shown = buckets.slice(0, MAX_CHANGELOG_BUCKETS);
+  const maturityOf = new Map((ctx.snapshot.features ?? []).map((feature) => [feature.id, flagsMaturity(featureFlags(feature, ctx.snapshot))]));
   return (
     <section className="flex flex-col gap-6">
       <SectionHeader id="changelog" title="Feature changelog" description="Newest first. Each release or week groups its commits by the feature they changed; cross-cutting work is folded away at the end." />
@@ -110,6 +121,8 @@ export function FeatureChangelog({ ctx }: { ctx: ChannelContext }) {
             </div>
             {bucket.groups.map((group) => {
               const href = ctx.featureHref(group.featureId ?? group.slug);
+              const maturity = group.featureId ? maturityOf.get(group.featureId) : undefined;
+              const title = href ? <a href={href}>{group.title}</a> : <span>{group.title}</span>;
               const sections: Array<[string, string, readonly ChangelogItem[]]> = [
                 ["breaking", "Breaking", group.breaking],
                 ["features", "New", group.features],
@@ -119,7 +132,14 @@ export function FeatureChangelog({ ctx }: { ctx: ChannelContext }) {
               return (
                 <div key={group.featureId ?? group.slug} className="cl-group">
                   <div className="cl-group-h">
-                    {href ? <a href={href}>{group.title}</a> : <span>{group.title}</span>}
+                    {maturity ? (
+                      <span className="cl-group-t">
+                        {title}
+                        <MaturityPill maturity={maturity} title={`Declared ${maturity} in source`} />
+                      </span>
+                    ) : (
+                      title
+                    )}
                     {href ? (
                       <a className="cl-how" href={href}>
                         How it works →

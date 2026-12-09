@@ -4,20 +4,21 @@
  * configuration behind it. Static HTML (state machines are inline SVG): nothing hydrates.
  */
 import { rankFlows } from "@everdoc/llms";
-import { renderStateMachineDiagram, type Feature, type FeatureDiff, type FeatureDiffStatus, type RefEntity, type StateMachine } from "@everdoc/ir";
+import { renderStateMachineDiagram, type Feature, type FeatureDiff, type FeatureDiffStatus, type FeatureFlag, type FeatureFlagMaturity, type RefEntity, type StateMachine } from "@everdoc/ir";
 import type { ReactNode } from "react";
 import { CompletenessBadge } from "../components/completeness.js";
+import { AiSummary } from "../components/summary.js";
 import { ChipLink, CodeBlock, DiffBadge, EvidenceLink, KindBadge, ProtocolDot, SectionHeader, StatGrid, Ticks } from "../components/site.js";
 import { Badge } from "../components/ui/badge.js";
 import { Frame, FramePanel } from "../components/ui/frame.js";
 import { comparePair, type ChannelContext } from "../lib/context.js";
 import { commitUrl, prUrl } from "../lib/diff.js";
-import { FEATURE_STATUS_GLYPH, FEATURE_STATUS_LABEL, FEATURE_SURFACES, featureAnchors, featureChanges, featureFacts, featureMetrics, featureStatusText, metricText, rankFeatures, splitFeatureDiffs, type FeatureFacts } from "../lib/features.js";
+import { FEATURE_STATUS_GLYPH, FEATURE_STATUS_LABEL, FEATURE_SURFACES, featureAnchors, featureChanges, featureFacts, featureFlags, featureMetrics, featureStatusText, flagDefaultText, flagsMaturity, metricText, rankFeatures, splitFeatureDiffs, type FeatureFacts } from "../lib/features.js";
 import { edgeProtocol, entityProtocol } from "../lib/protocol.js";
 import { drawableStateMachine, layoutStateMachine, STATE_GEOMETRY } from "../lib/state-diagram.js";
 import { byString, plural } from "../lib/utils.js";
 import { Src } from "./findings.js";
-import { CommitLine } from "./project.js";
+import { CommitLine, MaturityPill } from "./project.js";
 
 /** Rows shown inline per list (routes, API surface, tables, configuration, flows); `features/<slug>.md` lists every one. */
 export const MAX_FEATURE_ROWS = 30;
@@ -27,6 +28,8 @@ export const MAX_FEATURE_SCHEMAS = 18;
 export const MAX_FEATURE_MODULES = 40;
 /** Transitions listed per state machine. */
 export const MAX_MACHINE_TRANSITIONS = 40;
+/** Gate sites listed per feature flag (the Markdown page lists only the first three, so the rest is only counted). */
+export const MAX_FLAG_GATES = 6;
 
 function channelLabel(ctx: ChannelContext, channel: string | undefined): string {
   return ctx.data.channels.find((candidate) => candidate.name === channel)?.label ?? channel ?? "";
@@ -50,6 +53,9 @@ export function FeatureStatus({ status, text, href, title }: { status: FeatureDi
     </span>
   );
 }
+
+const flagsTitle = (flags: readonly FeatureFlag[], maturity: FeatureFlagMaturity | undefined) =>
+  `Gated by ${plural(flags.length, "feature flag", "feature flags")}${maturity ? `, declared ${maturity} in source` : ""}`;
 
 /** The metric line of a feature: API surface by protocol, tables, state machines, flows. */
 function FeatureMetrics({ facts }: { facts: FeatureFacts }) {
@@ -93,13 +99,23 @@ export function FeaturesIndex({ ctx }: { ctx: ChannelContext }) {
           const change = changes.get(feature.id);
           const anchors = featureAnchors(feature);
           const workspaces = feature.workspaces.map((id) => ctx.shortName(id) ?? id);
+          const flags = featureFlags(feature, ctx.snapshot);
+          const maturity = flagsMaturity(flags);
+          const status = change ? <FeatureStatus status={change.status} text={featureStatusText(change.status, baseLabel)} title={change.headline} /> : null;
           return (
             <li key={feature.id} className="ft-card">
               <div className="ft-head">
                 <h2 className="ft-title">
                   <a href={ctx.featureHref(feature.id)}>{feature.title}</a>
                 </h2>
-                {change ? <FeatureStatus status={change.status} text={featureStatusText(change.status, baseLabel)} title={change.headline} /> : null}
+                {flags.length > 0 ? (
+                  <span className="ft-tags">
+                    <MaturityPill maturity={maturity} title={flagsTitle(flags, maturity)} />
+                    {status}
+                  </span>
+                ) : (
+                  status
+                )}
               </div>
               {anchors.length > 0 ? (
                 <p className="ft-from">
@@ -127,6 +143,8 @@ export interface FeatureModel {
   change?: FeatureDiff;
   baseLabel: string;
   machines: StateMachine[];
+  /** Feature flags gating this feature, resolved and sorted by key. */
+  flags: FeatureFlag[];
   flows: ChannelContext["snapshot"]["flows"];
   added: Set<string>;
   /** Layers of the "How it works" overview that have something to show, each linked to its section. */
@@ -142,6 +160,7 @@ export function featureModel(ctx: ChannelContext, feature: Feature): FeatureMode
   const flowIds = new Set(feature.flows);
   const flows = rankFlows(ctx.snapshot.flows.filter((flow) => flowIds.has(flow.id)));
   const docs = (feature.docs ?? []).filter((id) => ctx.docs.has(id));
+  const flags = featureFlags(feature, ctx.snapshot);
   const layers = [
     { id: "entrypoints", label: "UI routes", items: facts.routes.map((entity) => entity.name) },
     { id: "api", label: "API surface", items: facts.endpoints.map((entity) => entity.name) },
@@ -157,6 +176,7 @@ export function featureModel(ctx: ChannelContext, feature: Feature): FeatureMode
     { id: "persistence", label: "Persistence", show: facts.tableEntities.length > 0 },
     { id: "state-machines", label: "State machines", show: machines.length > 0 },
     { id: "configuration", label: "Configuration", show: facts.config.length > 0 },
+    { id: "flags", label: "Activation & feature flags", show: flags.length > 0 },
     { id: "flows", label: "Key flows", show: flows.length > 0 },
     { id: "related", label: "Schemas and docs", show: facts.schemas.length + facts.other.length + docs.length > 0 },
     { id: "changes", label: "Recent changes", show: (feature.recentCommits?.length ?? 0) > 0 },
@@ -167,6 +187,7 @@ export function featureModel(ctx: ChannelContext, feature: Feature): FeatureMode
     ...(change ? { change } : {}),
     baseLabel: channelLabel(ctx, ctx.headDiff?.base.channel),
     machines,
+    flags,
     flows,
     added: new Set([...(change?.addedEntities ?? []), ...(change?.addedFlows ?? []), ...(change?.addedTables ?? []), ...(change?.addedStateMachines ?? [])]),
     layers,
@@ -174,15 +195,17 @@ export function featureModel(ctx: ChannelContext, feature: Feature): FeatureMode
   };
 }
 
-/** Header strip of a feature page: change status with its evidence, then the stat strip. */
+/** Header strip of a feature page: the optional AI summary, change status with its evidence, flags, then the stat strip. */
 export function FeatureSummary({ ctx, model }: { ctx: ChannelContext; model: FeatureModel }) {
-  const { feature, facts, change } = model;
+  const { feature, facts, change, flags } = model;
   const repo = ctx.repoUrl;
   const anchors = featureAnchors(feature, 3);
+  const maturity = flagsMaturity(flags);
   const has = (id: string) => model.sections.some((section) => section.id === id);
   return (
     <div className="flex flex-col gap-5">
-      {change || anchors.length > 0 ? (
+      <AiSummary text={ctx.summaries?.features?.[feature.id]?.text} model={ctx.summaryModel} />
+      {change || anchors.length > 0 || flags.length > 0 ? (
         <div className="flex flex-col gap-2 text-sm">
           {change ? (
             <p className="flex flex-wrap items-center gap-2">
@@ -196,6 +219,14 @@ export function FeatureSummary({ ctx, model }: { ctx: ChannelContext; model: Fea
           {anchors.length > 0 ? (
             <p className="text-muted-foreground">
               Clustered from <Ticks text={anchors.join(", ")} />.
+            </p>
+          ) : null}
+          {flags.length > 0 ? (
+            <p className="flex flex-wrap items-center gap-2 text-muted-foreground">
+              <MaturityPill maturity={maturity} />
+              <a className="ui-site-3 hover:decoration-foreground/64" href="#flags">
+                {flagsTitle(flags, maturity)}
+              </a>
             </p>
           ) : null}
         </div>
@@ -402,6 +433,41 @@ function StateMachineBlock({ ctx, machine, id, added }: { ctx: ChannelContext; m
   );
 }
 
+/** One feature flag: label and key, maturity, kind, and default, its literal description, definition, and gate sites. */
+function FlagRow({ ctx, flag }: { ctx: ChannelContext; flag: FeatureFlag }) {
+  const gates = flag.gates ?? [];
+  return (
+    <li className="ff-row">
+      <div className="ff-head">
+        {flag.label ? <span className="ff-label">{flag.label}</span> : null}
+        <code className="ff-key">{flag.key}</code>
+        {flag.maturity ? <MaturityPill maturity={flag.maturity} /> : null}
+        <Badge variant="secondary" size="sm">
+          {flag.kind}
+        </Badge>
+        {flag.defaultValue !== undefined ? (
+          <Badge variant="outline" size="sm" className="font-mono">
+            default: {flagDefaultText(flag.defaultValue)}
+          </Badge>
+        ) : null}
+        <span className="ft-end">
+          <Src ctx={ctx} path={flag.source.path} line={flag.source.line} />
+        </span>
+      </div>
+      {flag.description ? <p className="ff-desc">{flag.description}</p> : null}
+      {gates.length > 0 ? (
+        <p className="ff-gates">
+          <span>Gated at</span>
+          {gates.slice(0, MAX_FLAG_GATES).map((gate) => (
+            <Src key={`${gate.path}:${gate.line ?? 0}`} ctx={ctx} path={gate.path} line={gate.line} />
+          ))}
+          {gates.length > MAX_FLAG_GATES ? <span>+{(gates.length - MAX_FLAG_GATES).toLocaleString("en-US")} more</span> : null}
+        </p>
+      ) : null}
+    </li>
+  );
+}
+
 /** Module buckets the graph synthesizes for files outside any directory module, e.g. `(root)` and `(other)`. */
 export const isSyntheticModule = (label: string): boolean => /^\(.*\)$/.test(label);
 
@@ -544,6 +610,19 @@ export function FeatureBody({ ctx, model, md }: { ctx: ChannelContext; model: Fe
                 : ctx.shortName(entity.workspace)
             }
           />
+        </Section>
+      ) : null}
+      {has("flags") ? (
+        <Section id="flags" title="Activation & feature flags" description="Settings, environment switches, and SDK flags that turn this feature on, with the code that checks them. Labels, defaults, and maturity are quoted from source.">
+          <Frame>
+            <FramePanel className="p-0">
+              <ul className="ft-rows">
+                {model.flags.map((flag) => (
+                  <FlagRow key={flag.id} ctx={ctx} flag={flag} />
+                ))}
+              </ul>
+            </FramePanel>
+          </Frame>
         </Section>
       ) : null}
       {has("flows") ? (

@@ -1,16 +1,16 @@
-import { computeShapeHash, makeEntityId, type ChangelogBucket, type Feature, type FeatureDiff, type RefEntity, type Snapshot, type SnapshotDiff, type StateMachine, type TypeShape } from "@everdoc/ir";
+import { computeShapeHash, makeEntityId, type ChangelogBucket, type Feature, type FeatureDiff, type FeatureFlag, type RefEntity, type Snapshot, type SnapshotDiff, type StateMachine, type TypeShape } from "@everdoc/ir";
 import { renderMarkdownPages } from "@everdoc/llms";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { buildSnapshot } from "../../ir/test/fixture.js";
 import { buildSearchIndex, channelContext, groupSearchResults, packSearchIndex, planSite, searchItems, unpackSearchIndex, type SiteData } from "../src/index.js";
-import { featureDetail, featureFacts, rankFeatures } from "../src/lib/features.js";
+import { featureDetail, featureFacts, featureFlags, flagsMaturity, rankFeatures } from "../src/lib/features.js";
 import { sidebarGroups } from "../src/lib/sidebar.js";
 import { drawableStateMachine, labelBox, layoutStateMachine, MAX_DIAGRAM_STATES, mergedEventLabel, overlaps, type StateLayout } from "../src/lib/state-diagram.js";
 import { MAX_EMPTY_QUERY_FEATURES } from "../src/lib/search-query.js";
 import { CompareFeatures } from "../src/views/compare.js";
-import { FeatureBody, FeatureSummary, FeaturesIndex, featureModel, MAX_FEATURE_MODULES, MAX_FEATURE_ROWS, MAX_FEATURE_SCHEMAS } from "../src/views/features.js";
+import { FeatureBody, FeatureSummary, FeaturesIndex, featureModel, MAX_FEATURE_MODULES, MAX_FEATURE_ROWS, MAX_FEATURE_SCHEMAS, MAX_FLAG_GATES } from "../src/views/features.js";
 import { HomeBody, HomeHero } from "../src/views/home.js";
 import { ChangesView } from "../src/views/project.js";
 
@@ -359,6 +359,127 @@ describe("feature page honesty", () => {
     expect(model.sections).toEqual([]);
     expect(html(createElement(FeatureBody, { ctx, model }))).not.toContain('id="slice"');
     expect(featureModel(ctx, workflow).sections[0]).toEqual({ id: "slice", label: "How it works" });
+  });
+});
+
+describe("feature flags and AI summaries", () => {
+  const gates = Array.from({ length: MAX_FLAG_GATES + 2 }, (_, index) => src(`apps/web/src/workflows/gate${index}.tsx`, index + 4));
+  const flagIds = { builder: makeEntityId("feature-flag", "workflowBuilder"), env: makeEntityId("feature-flag", "WORKFLOW_RUNNER") };
+  const builder: FeatureFlag = {
+    id: flagIds.builder,
+    key: "workflowBuilder",
+    label: "Workflow builder",
+    description: "Beta: compose multi-step workflows from the sidebar.",
+    defaultValue: false,
+    maturity: "beta",
+    kind: "setting",
+    source: src("packages/contracts/src/settings.ts", 12),
+    gates,
+  };
+  const runner: FeatureFlag = { id: flagIds.env, key: "WORKFLOW_RUNNER", defaultValue: "local", kind: "env", source: src("apps/server/src/workflows/runner.ts", 3) };
+  const flagged = (flags: FeatureFlag[] = [builder, runner], ids: string[] = [flagIds.env, flagIds.builder]) => {
+    const snapshot = featured({ featureFlags: flags, features: [billing, { ...workflow, flags: ids }] });
+    return { snapshot, ctx: channelContext(site([{ name: "stable", label: "Stable", snapshot }]), "stable") };
+  };
+
+  it("resolves a feature's flags by key, drops unknown IDs, and reports the least mature declared maturity", () => {
+    const { snapshot } = flagged([builder, runner], [flagIds.env, makeEntityId("feature-flag", "ghost"), flagIds.builder]);
+    const flags = featureFlags(snapshot.features?.[1] as Feature, snapshot);
+    expect(flags.map((flag) => flag.key)).toEqual(["WORKFLOW_RUNNER", "workflowBuilder"]);
+    expect(flagsMaturity(flags)).toBe("beta");
+    expect(flagsMaturity([runner, { ...builder, maturity: "alpha" }, { ...runner, maturity: "experimental" }])).toBe("experimental");
+    expect(flagsMaturity([runner])).toBeUndefined();
+  });
+
+  it("renders Activation & feature flags with label, key, maturity, kind, default, description, source, and gates", () => {
+    const { snapshot, ctx } = flagged();
+    const model = featureModel(ctx, snapshot.features?.[1] as Feature);
+    expect(model.sections.map((section) => section.id)).toContain("flags");
+    expect(model.sections.find((section) => section.id === "flags")).toEqual({ id: "flags", label: "Activation & feature flags" });
+    expect(model.sections.map((section) => section.id).indexOf("flags")).toBe(model.sections.map((section) => section.id).indexOf("configuration") + 1);
+    const markup = html(createElement("div", null, createElement(FeatureSummary, { ctx, model }), createElement(FeatureBody, { ctx, model, md: "stable/features/workflow.md" })));
+    expect(markup).toContain('<h2 id="flags"');
+    expect(markup).toContain('<span class="ff-label">Workflow builder</span>');
+    expect(markup).toContain('<code class="ff-key">workflowBuilder</code>');
+    expect(markup).toContain('<code class="ff-key">WORKFLOW_RUNNER</code>');
+    expect(markup).toContain('data-maturity="beta"');
+    expect(markup).toContain(">Beta</span>");
+    expect(markup).toMatch(/>setting<\/span>/);
+    expect(markup).toMatch(/>env<\/span>/);
+    expect(markup).toContain(">default: false</span>");
+    expect(markup).toContain(">default: &quot;local&quot;</span>");
+    expect(markup).toContain("Beta: compose multi-step workflows from the sidebar.");
+    expect(markup).toContain(`href="https://github.com/acme/acme/blob/${snapshot.meta.commit}/packages/contracts/src/settings.ts#L12"`);
+    expect(markup).toContain("apps/web/src/workflows/gate0.tsx:4");
+    expect(markup).toContain(`apps/web/src/workflows/gate${MAX_FLAG_GATES - 1}.tsx`);
+    expect(markup).not.toContain(`apps/web/src/workflows/gate${MAX_FLAG_GATES}.tsx`);
+    // The header links the section with the declared maturity.
+    expect(markup).toContain('href="#flags">Gated by 2 feature flags, declared beta in source</a>');
+    // The rows are sorted by key: the runner (no label) before the builder.
+    expect(markup.indexOf("WORKFLOW_RUNNER")).toBeLessThan(markup.indexOf("workflowBuilder"));
+  });
+
+  it("counts gates past the inline cap without claiming the Markdown page, which lists only three per flag", () => {
+    const { snapshot, ctx } = flagged();
+    const markup = html(createElement(FeatureBody, { ctx, model: featureModel(ctx, snapshot.features?.[1] as Feature), md: "stable/features/workflow.md" }));
+    const flagsSection = markup.slice(markup.indexOf('<h2 id="flags"'), markup.indexOf('<h2 id="flows"'));
+    expect(flagsSection).toContain("<span>+2 more</span>");
+    expect(flagsSection).not.toContain("Markdown page");
+    const markdown = renderMarkdownPages(snapshot)["features/workflow.md"] as string;
+    expect(markdown).toContain("## Activation & feature flags");
+    expect(markdown).not.toContain(`gate${MAX_FLAG_GATES}.tsx`);
+  });
+
+  it("leaves the flags section, outline entry, and header line out of features without resolvable flags", () => {
+    for (const { snapshot, ctx } of [flagged([], []), flagged([builder], [makeEntityId("feature-flag", "ghost")])]) {
+      const feature = snapshot.features?.[1] as Feature;
+      const model = featureModel(ctx, feature);
+      expect(model.sections.map((section) => section.id)).not.toContain("flags");
+      const markup = html(createElement("div", null, createElement(FeatureSummary, { ctx, model }), createElement(FeatureBody, { ctx, model })));
+      expect(markup).not.toContain('id="flags"');
+      expect(markup).not.toContain("ft-mat");
+      expect(markup).not.toContain("feature flag");
+    }
+  });
+
+  it("renders the cached AI summary of the feature under the header only when the overlay has one", () => {
+    const { snapshot, ctx } = flagged();
+    const feature = snapshot.features?.[1] as Feature;
+    const withSummary = { ...ctx, summaries: { contentHash: snapshot.contentHash, workspaces: {}, flows: {}, features: { [feature.id]: { text: "Workflow lets users chain steps and run them on a schedule.", hash: "h" } } }, summaryModel: "anthropic claude-haiku-5-5" };
+    const markup = html(createElement(FeatureSummary, { ctx: withSummary, model: featureModel(withSummary, feature) }));
+    expect(markup).toContain('aria-label="AI summary"');
+    expect(markup).toContain("Workflow lets users chain steps and run them on a schedule.");
+    expect(markup).toContain("Written by anthropic claude-haiku-5-5");
+    expect(markup.indexOf('aria-label="AI summary"')).toBeLessThan(markup.indexOf("Clustered from"));
+    // Absent overlay, an overlay without features, or one for another feature: nothing.
+    for (const summaries of [undefined, { contentHash: snapshot.contentHash, workspaces: {}, flows: {} }, { contentHash: snapshot.contentHash, workspaces: {}, flows: {}, features: { [ids.billing]: { text: "Billing.", hash: "h" } } }]) {
+      const other = { ...ctx, ...(summaries ? { summaries } : {}) };
+      expect(html(createElement(FeatureSummary, { ctx: other, model: featureModel(other, feature) }))).not.toContain("AI summary");
+    }
+  });
+
+  it("marks flagged features on index cards and beta features in the changelog, leaving the rest unchanged", () => {
+    const plainIndex = html(createElement(FeaturesIndex, { ctx: channelContext(site([{ name: "stable", label: "Stable", snapshot: featured() }]), "stable") }));
+    const plainChanges = html(createElement(ChangesView, { ctx: channelContext(site([{ name: "stable", label: "Stable", snapshot: featured() }]), "stable") }));
+    expect(plainIndex).not.toContain("ft-mat");
+    expect(plainChanges).not.toContain("ft-mat");
+
+    const { ctx } = flagged();
+    const index = html(createElement(FeaturesIndex, { ctx }));
+    expect(index).toContain('<span class="ft-tags"><span class="ft-mat" data-maturity="beta" title="Gated by 2 feature flags, declared beta in source">Beta</span></span>');
+    expect(index.match(/class="ft-mat"/g)).toHaveLength(1);
+    // Billing has no flags: its card is byte-identical to the unflagged index.
+    const card = (markup: string, title: string) => markup.slice(markup.lastIndexOf("<li", markup.indexOf(`>${title}<`)), markup.indexOf("</li>", markup.indexOf(`>${title}<`)));
+    expect(card(index, "Billing")).toBe(card(plainIndex, "Billing"));
+
+    const changes = html(createElement(ChangesView, { ctx }));
+    expect(changes).toContain('<span class="cl-group-t"><a href="/stable/features/workflow">Workflow</a><span class="ft-mat" data-maturity="beta" title="Declared beta in source">Beta</span></span>');
+    expect(changes.match(/class="ft-mat"/g)).toHaveLength(1);
+
+    // Flags without a declared maturity: "Flagged" on the card, nothing in the changelog.
+    const { ctx: undeclared } = flagged([runner], [flagIds.env]);
+    expect(html(createElement(FeaturesIndex, { ctx: undeclared }))).toContain('data-maturity="flagged" title="Gated by 1 feature flag">Flagged</span>');
+    expect(html(createElement(ChangesView, { ctx: undeclared }))).not.toContain("ft-mat");
   });
 });
 
