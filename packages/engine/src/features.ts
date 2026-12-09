@@ -1223,7 +1223,7 @@ export function buildFeatures(input: FeatureBuildInput): FeatureBuildResult {
     let near = 0;
     for (const path of paths) if (nearAssemblyPath(assembly, path) && !index.structuralHub(path)) near++;
     const ratio = near / paths.size;
-    return near > 0 && (ratio >= TABLE_RATIO_STRONG || (near >= 2 && ratio >= TABLE_RATIO_WEAK));
+    return near > 0 && ratio >= 0.6;
   };
   const flagPathConnection = (flag: FeatureFlag, assembly: ClusterAssembly): boolean => {
     const paths = [flag.source.path, ...(flag.gates ?? []).map((gate) => gate.path)].filter((path) => !flagHubs.has(path));

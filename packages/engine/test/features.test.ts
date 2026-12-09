@@ -800,8 +800,9 @@ describe("product feature flags, visuals, tiers, and summaries", () => {
 
   it("is deterministic with canonical serialization across reversed inputs", () => {
     const fixture = productFixture();
-    const forward = harness(fixture.entities, fixture.links, [fixture.machine], [fixture.flow], fixture.docs).features;
-    const reverse = harness([...fixture.entities].reverse(), [...fixture.links].reverse(), [fixture.machine], [fixture.flow], fixture.docs).features;
+    const flag: FeatureFlag = { id: makeEntityId("feature-flag", "workflowsEnabled"), key: "workflowsEnabled", label: "Workflows", maturity: "beta", kind: "setting", source: src("apps/server/src/settings.ts", 2), gates: [src("apps/server/src/workflows/handlers.ts", 8)] };
+    const forward = harness(fixture.entities, fixture.links, [fixture.machine], [fixture.flow], fixture.docs, [], [], [flag]).features;
+    const reverse = harness([...fixture.entities].reverse(), [...fixture.links].reverse(), [fixture.machine], [fixture.flow], fixture.docs, [], [], [flag]).features;
     expect(canonicalStringify(reverse)).toBe(canonicalStringify(forward));
   });
 
